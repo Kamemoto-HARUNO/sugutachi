@@ -258,8 +258,8 @@ export function ActiveUserBookingDock() {
     }, [activeRole, hasRole, isAuthenticated]);
 
     const isMessageScreen = /^\/(user|therapist)\/(?:messages(?:\/|$)|direct-messages(?:\/|$)|bookings\/[^/]+\/messages(?:\/|$))/.test(location.pathname);
-    const isBookingDetail = /^\/(user|therapist)\/bookings\/[^/]+\/?$/.test(location.pathname);
-    const shouldShow = mode !== null && !isMessageScreen && !isBookingDetail;
+    const isBookingScreen = /^\/(user|therapist)\/bookings(?:\/[^/]+)?\/?$/.test(location.pathname);
+    const shouldShow = mode !== null && !isMessageScreen && !isBookingScreen;
 
     const loadItems = useCallback(async () => {
         if (!token || !shouldShow || !mode) {

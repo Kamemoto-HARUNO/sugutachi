@@ -1,46 +1,15 @@
 import type { ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { bookingStatusLabel, bookingStatusTone } from '../../lib/bookingStatus';
 import { canOpenBookingInterruptFlow, canOpenBookingNoShowFlow } from '../../lib/bookingTrouble';
-import { formatJstDate, formatJstDateTime, formatJstTime } from '../../lib/datetime';
+import { bookingTime } from '../../lib/bookingTime';
+import { BookingIcon } from './BookingIcon';
+import { formatJstDateTime } from '../../lib/datetime';
 import { getServiceAddressLabel } from '../../lib/discovery';
 import type { BookingConsentRecord, BookingDetailRecord, BookingHealthCheckRecord } from '../../lib/types';
 import { BlockCancellationStatus } from '../messages/BlockCancellationStatus';
 
 type Role = 'user' | 'therapist';
-const paths = {
-    back: 'M20 12H4m7-7-7 7 7 7',
-    message: 'M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2ZM7 9h10M7 13h6',
-    pin: 'M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Zm-5 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
-    person: 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21a8 7 0 0 1 16 0',
-    menu: 'M8 5h8m-8 0V3h8v4H8V5H5v16h14V5h-3M9 12h6m-6 4h4',
-    money: 'M3 5h18v14H3zM3 10h18M7 15h3',
-    history: 'M3 12a9 9 0 1 0 2.6-6.4L3 8m0-5v5h5m4-1v5l3 2',
-    shield: 'M12 2 4 5v6c0 5 3 9 8 11 5-2 8-6 8-11V5zM8.5 12l2.5 2.5 5-5',
-    arrow: 'm9 6 6 6-6 6',
-    map: 'M14 4h6v6m0-6L10 14m0-9H4v15h15v-6',
-    check: 'm5 12 4 4L19 6',
-    cancel: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM6 6l12 12',
-    clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2',
-    go: 'M3 10 21 3l-7 18-3-8z',
-};
-
-export function BookingIcon({ name, className = 'size-5' }: { name: keyof typeof paths; className?: string }) {
-    return (
-        <svg
-            aria-hidden="true"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className={`shrink-0 ${className}`}
-        >
-            <path d={paths[name]} />
-        </svg>
-    );
-}
 
 export function BookingPanel({
     icon,
@@ -48,7 +17,7 @@ export function BookingPanel({
     value,
     children,
 }: {
-    icon: keyof typeof paths;
+    icon: React.ComponentProps<typeof BookingIcon>['name'];
     title: string;
     value?: ReactNode;
     children: ReactNode;
@@ -64,26 +33,6 @@ export function BookingPanel({
             <div className="space-y-3 px-4 pb-5 text-sm leading-6 text-slate-600 sm:px-5">{children}</div>
         </details>
     );
-}
-
-export function bookingTime(booking: BookingDetailRecord) {
-    const immediate = booking.request_type === 'on_demand';
-    const start = immediate
-        ? (booking.accepted_at ?? booking.created_at)
-        : (booking.scheduled_start_at ?? booking.requested_start_at);
-    const end = immediate ? null : booking.scheduled_end_at;
-    const date = formatJstDate(start, { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' });
-    const endDate =
-        end && formatJstDate(start) !== formatJstDate(end)
-            ? formatJstDate(end, { month: 'long', day: 'numeric' }) + ' '
-            : '';
-    const prefix = immediate ? (booking.accepted_at ? '確定 ' : '受付 ') : '';
-    return {
-        date,
-        time: start
-            ? prefix + formatJstTime(start) + (end ? ' – ' + endDate + formatJstTime(end) : '')
-            : '開始時刻を確認中',
-    };
 }
 
 function Progress({ status }: { status: string }) {
@@ -234,6 +183,8 @@ export function BookingDetailView({
     details: ReactNode;
     cancellation?: ReactNode;
 }) {
+    const { state } = useLocation();
+    const listSearch = typeof state?.bookingListSearch === 'string' ? state.bookingListSearch : '';
     const cast = role === 'therapist';
     const name = (!cast && booking.therapist_profile?.public_name) || booking.counterparty?.display_name || '確認中';
     const { date, time } = bookingTime(booking);
@@ -245,7 +196,7 @@ export function BookingDetailView({
             <header className="mode-sticky-header sticky z-30 border-b border-slate-200 bg-white">
                 <div className="mx-auto grid min-h-15 max-w-[1060px] grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 sm:min-h-17 sm:px-6">
                     <Link
-                        to={base}
+                        to={{ pathname: base, search: listSearch }}
                         className="inline-flex min-h-11 items-center gap-1.5 justify-self-start text-sm font-semibold hover:underline"
                     >
                         <BookingIcon name="back" />

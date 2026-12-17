@@ -83,7 +83,7 @@ import { TherapistIdentityVerificationPage } from './pages/TherapistIdentityVeri
 import { TherapistAvailabilityPage } from './pages/TherapistAvailabilityPage';
 import { TherapistBalancePage } from './pages/TherapistBalancePage';
 import { TherapistBookingDetailPage } from './pages/TherapistBookingDetailPage';
-import { TherapistBookingsPage } from './pages/TherapistBookingsPage';
+import { BookingsPage } from './pages/BookingsPage';
 import { TherapistBookingMessagesPage } from './pages/TherapistBookingMessagesPage';
 import { TherapistOnboardingPage } from './pages/TherapistOnboardingPage';
 import { TherapistPricingPage } from './pages/TherapistPricingPage';
@@ -99,7 +99,6 @@ import { UserBookingMessagesPage } from './pages/UserBookingMessagesPage';
 import { UserBookingCancelPage } from './pages/UserBookingCancelPage';
 import { UserBookingPaymentPage } from './pages/UserBookingPaymentPage';
 import { TherapistBookingReviewPage, UserBookingReviewPage } from './pages/UserBookingReviewPage';
-import { UserBookingsPage } from './pages/UserBookingsPage';
 import { UserBookingQuotePage } from './pages/UserBookingQuotePage';
 import { UserBookingRequestPage } from './pages/UserBookingRequestPage';
 import { UserBookingRefundPage } from './pages/UserBookingRefundPage';
@@ -186,6 +185,7 @@ function AppRoutes() {
                     <Route path="payment" element={<UserBookingPaymentPage />} />
                     <Route path="waiting" element={<UserBookingWaitingPage />} />
                 </Route>
+                <Route path="/user/bookings" element={<BookingsPage role="user" />} />
                 <Route path="/user/bookings/:publicId" element={<BookingDetailRoute role="user" />} />
                 <Route element={<MessagesLayout role="user" />}>
                     <Route path="/user/messages" element={<MessageEmptyPane />} />
@@ -220,7 +220,6 @@ function AppRoutes() {
                     <Route path="offers" element={<UserCampaignOffersPage />} />
                     <Route path="favorites" element={<UserFavoriteTherapistsPage />} />
                     <Route path="notifications" element={<NotificationsPage />} />
-                    <Route path="bookings" element={<UserBookingsPage />} />
                     <Route path="bookings/:publicId/review" element={<UserBookingReviewPage />} />
                     <Route path="bookings/:publicId/interrupt" element={<UserBookingInterruptPage />} />
                     <Route path="bookings/:publicId/cancel" element={<UserBookingCancelPage />} />
@@ -273,6 +272,7 @@ function AppRoutes() {
             <Route
                 element={<RoleRoute role="therapist" hasRole={hasRole} isAuthenticated={isAuthenticated} activeRole={activeRole} selectRole={selectRole} />}
             >
+                <Route path="/therapist/bookings" element={<BookingsPage role="therapist" />} />
                 <Route path="/therapist/bookings/:publicId" element={<BookingDetailRoute role="therapist" />} />
                 <Route element={<MessagesLayout role="therapist" />}>
                     <Route path="/therapist/messages" element={<MessageEmptyPane />} />
@@ -321,7 +321,6 @@ function AppRoutes() {
                     <Route path="requests" element={<Navigate to="/therapist/bookings?group=requested" replace />} />
                     <Route path="requests/:publicId" element={<TherapistRequestsPage />} />
                     <Route path="reviews" element={<TherapistReviewsPage />} />
-                    <Route path="bookings" element={<TherapistBookingsPage />} />
                     <Route path="bookings/:publicId/review" element={<TherapistBookingReviewPage />} />
                     <Route path="bookings/:publicId/interrupt" element={<TherapistBookingInterruptPage />} />
                     <Route path="bookings/:publicId/no-show" element={<TherapistBookingNoShowPage />} />
