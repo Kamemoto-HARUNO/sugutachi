@@ -8,13 +8,8 @@ import {
     type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { BookingIcon } from '../booking/BookingIcon';
-import { ApiError, apiRequest } from '../../lib/api';
-
-interface MapSearchResult {
-    display_name: string;
-    lat: number;
-    lng: number;
-}
+import { ApiError } from '../../lib/api';
+import { normalizeSearchQuery, searchLocations, type AddressCandidate } from '../../lib/addressSearch';
 
 interface LocationMapPickerProps {
     label: string;
@@ -22,6 +17,9 @@ interface LocationMapPickerProps {
     lngValue: string;
     onChange: (lat: string, lng: string) => void;
     initialQuery: string;
+    clearPin: () => void;
+    isSearching: boolean;
+    setIsSearching: (value: boolean) => void;
     locating: boolean;
     setLocating: (value: boolean) => void;
     searchToken?: string | null;
@@ -192,6 +190,9 @@ export function LocationMapPicker({
     lngValue,
     onChange,
     initialQuery,
+    clearPin,
+    isSearching,
+    setIsSearching,
     locating: isLocating,
     setLocating: setIsLocating,
     searchToken,
@@ -199,9 +200,13 @@ export function LocationMapPicker({
 }: LocationMapPickerProps) {
     const [locationMessage, setLocationMessage] = useState('');
     const locateRequest = useRef(0);
+    const searchRequest = useRef<AbortController | null>(null);
+    const queryInput = useRef<HTMLInputElement>(null);
+    const [area, setArea] = useState('');
     useEffect(
         () => () => {
             locateRequest.current++;
+            searchRequest.current?.abort();
         },
         [],
     );
@@ -228,10 +233,9 @@ export function LocationMapPicker({
     } | null>(null);
     const [mapViewportSize, setMapViewportSize] = useState({ width: 320, height: 176 });
     const [searchQuery, setSearchQuery] = useState(initialQuery);
-    const [searchResults, setSearchResults] = useState<MapSearchResult[]>([]);
+    const [searchResults, setSearchResults] = useState<AddressCandidate[]>([]);
     const [tileError, setTileError] = useState(false);
     const [searchMessage, setSearchMessage] = useState<string | null>(null);
-    const [isSearching, setIsSearching] = useState(false);
 
     const mapTiles = useMemo(
         () => buildMapTiles(viewCenter.lat, viewCenter.lng, mapViewportSize.width, mapViewportSize.height, mapZoom),
@@ -263,10 +267,6 @@ export function LocationMapPicker({
     );
 
     useEffect(() => {
-        setViewCenter(initialCenter);
-    }, [initialCenter]);
-
-    useEffect(() => {
         const mapElement = mapRef.current;
 
         if (!mapElement || typeof ResizeObserver === 'undefined') {
@@ -296,13 +296,16 @@ export function LocationMapPicker({
     const selectPosition = useCallback(
         (lat: string, lng: string) => {
             locateRequest.current++;
+            searchRequest.current?.abort();
+            setIsSearching(false);
+            setArea('');
             setIsLocating(false);
             setSearchMessage(null);
             setLocationMessage('');
             setSearchResults([]);
             onChange(lat, lng);
         },
-        [onChange, setIsLocating],
+        [onChange, setIsLocating, setIsSearching],
     );
 
     const updatePinFromClientPosition = useCallback(
@@ -466,72 +469,77 @@ export function LocationMapPicker({
         });
     }, [hasCoordinates, latitude, longitude]);
 
-    const applySearchResult = useCallback(
-        (result: MapSearchResult) => {
+    function applySearchResult(result: AddressCandidate) {
+        if (result.kind === 'area') {
+            // Showing a neighborhood must not commit its center as the meeting place.
+            clearPin();
+            setArea(result.display_name);
+            setLocationMessage('');
+            setSearchResults([]);
+            setMapZoom(16);
+        } else {
             selectPosition(result.lat.toFixed(6), result.lng.toFixed(6));
-            setViewCenter({
-                lat: result.lat,
-                lng: result.lng,
-            });
-            setMapZoom((current) => Math.max(current, 16));
-        },
-        [selectPosition],
-    );
-
-    const handleSearchRequest = useCallback(async () => {
-        const normalizedQuery = searchQuery.trim();
-
-        if (disabled || isSearching || isLocating || normalizedQuery === '') {
-            return;
+            setMapZoom(17);
         }
+        setViewCenter({ lat: result.lat, lng: result.lng });
+        requestAnimationFrame(() => mapRef.current?.scrollIntoView({ block: 'nearest' }));
+    }
 
+    function changeQuery(value: string) {
+        setSearchQuery(value);
+        setArea('');
+        setSearchResults([]);
+        setSearchMessage(null);
+    }
+
+    async function handleSearchRequest() {
+        const query = normalizeSearchQuery(searchQuery);
+        if (disabled || isSearching || isLocating || !query) return;
         if (!searchToken) {
-            setSearchMessage('ログイン状態を確認できなかったため、住所検索を実行できませんでした。');
+            setSearchMessage('ログイン状態を確認してください。');
             return;
         }
-
-        if (normalizedQuery.length > 160) {
+        if (query.length > 160) {
+            setArea('');
             setSearchMessage('検索する住所は160文字以内にしてください。');
             return;
         }
+        queryInput.current?.blur();
+        searchRequest.current?.abort();
+        const controller = new AbortController();
+        searchRequest.current = controller;
         setIsSearching(true);
         setLocationMessage('');
         setSearchResults([]);
         setSearchMessage(null);
-
+        setArea('');
         try {
-            const payload = await apiRequest<{ data: MapSearchResult[] }>(
-                `/me/location-search?q=${encodeURIComponent(normalizedQuery)}`,
-                { token: searchToken },
-            );
-
-            setSearchResults(payload.data);
-            setSearchMessage(
-                payload.data.length === 0 ? '候補が見つかりませんでした。別の地名や住所でお試しください。' : null,
-            );
-        } catch (requestError) {
-            const message =
-                requestError instanceof ApiError
-                    ? requestError.message
-                    : '住所検索に失敗しました。しばらくしてからもう一度お試しください。';
-
-            setSearchMessage(message);
-        } finally {
-            setIsSearching(false);
-        }
-    }, [disabled, searchQuery, searchToken, isSearching, isLocating]);
-
-    const handleSearchInputKeyDown = useCallback(
-        (event: ReactKeyboardEvent<HTMLInputElement>) => {
-            if (event.key !== 'Enter' || event.nativeEvent.isComposing) {
-                return;
+            const results = await searchLocations(query, searchToken, controller.signal);
+            if (controller.signal.aborted) return;
+            if (!results.length) {
+                setSearchMessage(
+                    '候補が見つかりませんでした。近くの駅名や施設名で検索するか、地図をタップして位置を指定してください。',
+                );
+            } else if (results.length === 1 && results[0].kind === 'area') {
+                applySearchResult(results[0]);
+            } else {
+                setSearchResults(results);
             }
+        } catch (e) {
+            if (!controller.signal.aborted)
+                setSearchMessage(
+                    e instanceof ApiError ? e.message : '検索できませんでした。時間をおいて再度お試しください。',
+                );
+        } finally {
+            if (!controller.signal.aborted) setIsSearching(false);
+        }
+    }
 
-            event.preventDefault();
-            void handleSearchRequest();
-        },
-        [handleSearchRequest],
-    );
+    function handleSearchInputKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
+        if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        void handleSearchRequest();
+    }
 
     const handleUseCurrentLocation = useCallback(() => {
         if (disabled) {
@@ -577,15 +585,13 @@ export function LocationMapPicker({
         <div className="space-y-3">
             <div role="search" className="flex gap-2">
                 <input
-                    aria-label="地名や住所で検索"
+                    ref={queryInput}
+                    type="search"
+                    aria-label="住所・駅名・施設名で検索"
                     value={searchQuery}
-                    onChange={(event) => {
-                        setSearchQuery(event.target.value);
-                        setSearchResults([]);
-                        setSearchMessage(null);
-                    }}
+                    onChange={(e) => changeQuery(e.target.value)}
                     onKeyDown={handleSearchInputKeyDown}
-                    placeholder="地名や住所で検索"
+                    placeholder="住所・駅名・施設名"
                     enterKeyHint="search"
                     className="min-h-12 min-w-0 flex-1 rounded-xl border border-slate-300 px-3 text-base font-normal focus:outline-[#a57935]"
                     disabled={disabled || isSearching}
@@ -599,10 +605,49 @@ export function LocationMapPicker({
                     {isSearching ? '検索中…' : '検索'}
                 </button>
             </div>
-            {searchMessage && (
-                <p role="status" className="text-[13px] text-rose-800">
-                    {searchMessage}
+            {isSearching && (
+                <p role="status" className="text-[13px] font-normal text-slate-600">
+                    候補を探しています…
                 </p>
+            )}
+            {(searchMessage || area) && (
+                <div className="rounded-xl bg-[#fff7e8] px-3 py-2.5 text-[13px] leading-5 text-[#674818]">
+                    <div role="status">
+                        {area ? (
+                            <>
+                                <p className="font-bold">{area} 周辺を表示中</p>
+                                <p className="mt-1 font-normal">
+                                    番地までは特定できませんでした。地図をタップしてピンを置いてください。
+                                </p>
+                            </>
+                        ) : (
+                            <p>{searchMessage}</p>
+                        )}
+                    </div>
+                    {searchMessage && (
+                        <button
+                            type="button"
+                            disabled={disabled}
+                            className="min-h-11 font-bold underline"
+                            onClick={() => {
+                                changeQuery('');
+                                queryInput.current?.focus();
+                            }}
+                        >
+                            駅名・施設名で探す
+                        </button>
+                    )}
+                </div>
+            )}
+            {!area && !searchMessage && !isSearching && searchQuery !== initialQuery && (
+                <button
+                    type="button"
+                    disabled={disabled}
+                    className="min-h-11 text-[13px] text-slate-600 underline"
+                    onClick={() => changeQuery(initialQuery)}
+                >
+                    入力した住所に戻す
+                </button>
             )}
             {searchResults.length > 0 && (
                 <div className="divide-y divide-slate-200 rounded-xl border border-slate-200">
@@ -615,7 +660,12 @@ export function LocationMapPicker({
                             className="flex min-h-12 w-full items-center gap-2 p-3 text-left text-[13px] leading-5 hover:bg-slate-50"
                         >
                             <BookingIcon name="pin" className="size-4 text-[#875d21]" />
-                            <span className="flex-1">{result.display_name}</span>
+                            <span className="flex-1">
+                                {result.display_name}
+                                <span className="mt-0.5 block text-xs font-normal text-slate-600">
+                                    {result.kind === 'area' ? 'この周辺を地図で見る' : 'この位置にピンを置く'}
+                                </span>
+                            </span>
                             <BookingIcon name="arrow" className="size-4" />
                         </button>
                     ))}
@@ -733,6 +783,18 @@ export function LocationMapPicker({
                     {locationMessage}
                 </p>
             )}
+            <p className="text-right text-[11px] font-normal text-slate-500">
+                住所データ　
+                <a
+                    href="https://github.com/geolonia/japanese-addresses-v2"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="underline"
+                >
+                    Geolonia
+                </a>
+                （デジタル庁のアドレス・ベース・レジストリを加工）
+            </p>
         </div>
     );
 }

@@ -45,6 +45,7 @@ export function AddressEditor({ address, first, finish }: Props) {
     const [initial] = useState(() => initialDraft(address, first));
     const [draft, setDraft] = useState(initial);
     const [map, setMap] = useState(false);
+    const [searching, setSearching] = useState(false);
     const [locating, setLocating] = useState(false);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -85,7 +86,7 @@ export function AddressEditor({ address, first, finish }: Props) {
             setMap(true);
             return;
         }
-        if (!pin || locating) return;
+        if (!pin || locating || searching) return;
         setBusy(true);
         try {
             const saved = unwrapData(
@@ -155,7 +156,7 @@ export function AddressEditor({ address, first, finish }: Props) {
             mode="user"
             title={address ? '住所を編集' : '住所を追加'}
             action={map ? (address ? '変更を保存' : '住所を保存') : '地図で確認する'}
-            canSubmit={!map || (!!pin && dirty && !locating)}
+            canSubmit={!map || (!!pin && dirty && !locating && !searching)}
             dirty={dirty}
             busy={busy}
             error={error}
@@ -166,6 +167,7 @@ export function AddressEditor({ address, first, finish }: Props) {
                     ? () => {
                           setError('');
                           setLocating(false);
+                          setSearching(false);
                           setMap(false);
                       }
                     : undefined
@@ -236,6 +238,11 @@ export function AddressEditor({ address, first, finish }: Props) {
                                 onChange={(e) => patch({ access_notes: e.target.value })}
                             />
                         </label>
+                        {address && (
+                            <p className={hint + ' mt-3'}>
+                                この住所を使った予約がある場合、変更後の内容もその予約の相手に表示されます。別の場所は新しい住所として追加してください。
+                            </p>
+                        )}
                         {first || address?.is_default ? (
                             <p className={hint + ' mt-3'}>
                                 {first
@@ -296,6 +303,9 @@ export function AddressEditor({ address, first, finish }: Props) {
                             latValue={pin?.lat ?? ''}
                             lngValue={pin?.lng ?? ''}
                             initialQuery={query}
+                            isSearching={searching}
+                            setIsSearching={setSearching}
+                            clearPin={() => patch({ pin: null })}
                             locating={locating}
                             setLocating={setLocating}
                             onChange={(lat, lng) => patch({ pin: { lat, lng, query } })}

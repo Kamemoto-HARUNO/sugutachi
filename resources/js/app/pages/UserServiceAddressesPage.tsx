@@ -11,6 +11,62 @@ import type { ApiEnvelope, ServiceAddress } from '../lib/types';
 
 const container = 'mx-auto w-full max-w-[680px] px-4 sm:px-6';
 
+function AddressPrivacyNotice({ cancel, proceed }: { cancel: () => void; proceed: () => void }) {
+    const ref = useRef<HTMLDialogElement>(null);
+    useEffect(() => {
+        const dialog = ref.current!;
+        dialog.showModal();
+        return () => dialog.close();
+    }, []);
+    return (
+        <dialog
+            ref={ref}
+            aria-labelledby="address-privacy-title"
+            aria-describedby="address-privacy-details"
+            onCancel={cancel}
+            className="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-[420px] overscroll-contain rounded-3xl bg-white p-5 text-[#17202b] shadow-xl backdrop:bg-slate-950/55 sm:p-6"
+        >
+            <div className="mx-auto mb-3 grid size-14 place-items-center rounded-full bg-[#e6f3eb] text-[#19543f]">
+                <BookingIcon name="shield" className="size-8" />
+            </div>
+            <h2
+                id="address-privacy-title"
+                tabIndex={-1}
+                autoFocus
+                className="text-center text-lg font-bold leading-7 outline-none"
+            >
+                住所を登録しただけでは
+                <br />
+                タチキャストに公開されません
+            </h2>
+            <div id="address-privacy-details" className="my-5 space-y-3 text-sm leading-6">
+                <p>タチキャストを検索しても、相手に住所やピンの位置は伝わりません。</p>
+                <div className="rounded-2xl bg-[#fff7e8] px-4 py-3 text-[#674818]">
+                    <h3 className="mb-1 font-bold">予約相手に伝わるタイミング</h3>
+                    <p>
+                        この住所で予約を作成すると、<strong>決済中や予約確定前でも</strong>
+                        、相手は表示名、住所、建物名・部屋番号、補足、ピンの位置を確認できます。
+                    </p>
+                </div>
+            </div>
+            <button
+                type="button"
+                onClick={proceed}
+                className="min-h-12 w-full rounded-xl bg-[#17202b] text-[15px] font-bold text-white hover:bg-slate-700"
+            >
+                確認して住所を入力する
+            </button>
+            <button
+                type="button"
+                onClick={cancel}
+                className="mt-1 min-h-11 w-full text-sm font-semibold text-slate-600"
+            >
+                キャンセル
+            </button>
+        </dialog>
+    );
+}
+
 function AddressCard({
     address,
     edit,
@@ -103,7 +159,7 @@ export function UserServiceAddressesPage() {
     usePageTitle('住所');
     const { token } = useAuth();
     const [addresses, setAddresses] = useState<ServiceAddress[] | null>(null);
-    const [editor, setEditor] = useState<ServiceAddress | 'add' | null>(null);
+    const [editor, setEditor] = useState<ServiceAddress | 'notice' | 'add' | null>(null);
     const [loading, setLoading] = useState(true);
     const [failed, setFailed] = useState(false);
     const [pending, setPending] = useState('');
@@ -270,9 +326,13 @@ export function UserServiceAddressesPage() {
             {!failed && (
                 <div className="shrink-0 border-t border-slate-200 bg-white pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
                     <div className={container}>
+                        <p className="mb-2 flex items-center justify-center gap-1.5 text-center text-xs text-slate-600">
+                            <BookingIcon name="shield" className="size-4" />
+                            住所の登録だけでは相手に公開されません
+                        </p>
                         <button
                             type="button"
-                            onClick={() => open('add')}
+                            onClick={() => open('notice')}
                             disabled={busy}
                             className="flex min-h-13 w-full items-center justify-center gap-2 rounded-xl bg-[#17202b] font-bold text-white hover:bg-slate-700 disabled:opacity-50"
                         >
@@ -284,12 +344,16 @@ export function UserServiceAddressesPage() {
                     </div>
                 </div>
             )}
-            {editor && (
-                <AddressEditor
-                    address={editor === 'add' ? null : editor}
-                    first={addresses?.length === 0}
-                    finish={finish}
-                />
+            {editor === 'notice' ? (
+                <AddressPrivacyNotice cancel={() => finish()} proceed={() => open('add')} />
+            ) : (
+                editor && (
+                    <AddressEditor
+                        address={editor === 'add' ? null : editor}
+                        first={addresses?.length === 0}
+                        finish={finish}
+                    />
+                )
             )}
         </main>
     );
