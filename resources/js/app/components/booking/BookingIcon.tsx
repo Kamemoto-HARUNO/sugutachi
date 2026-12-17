@@ -1,0 +1,36 @@
+const paths = {
+    back: 'M20 12H4m7-7-7 7 7 7',
+    message: 'M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2ZM7 9h10M7 13h6',
+    pin: 'M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Zm-5 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+    person: 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21a8 7 0 0 1 16 0',
+    menu: 'M8 5h8m-8 0V3h8v4H8V5H5v16h14V5h-3M9 12h6m-6 4h4',
+    money: 'M3 5h18v14H3zM3 10h18M7 15h3',
+    history: 'M3 12a9 9 0 1 0 2.6-6.4L3 8m0-5v5h5m4-1v5l3 2',
+    shield: 'M12 2 4 5v6c0 5 3 9 8 11 5-2 8-6 8-11V5zM8.5 12l2.5 2.5 5-5',
+    arrow: 'm9 6 6 6-6 6',
+    map: 'M14 4h6v6m0-6L10 14m0-9H4v15h15v-6',
+    check: 'm5 12 4 4L19 6',
+    cancel: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM6 6l12 12',
+    clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2',
+    refresh: 'M21 4v6h-6M3 20v-6h6M4 9a8.5 8.5 0 0 1 14-3l3 4M20 15a8.5 8.5 0 0 1-14 3l-3-4',
+    filter: 'M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM17 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z',
+    calendar: 'M4 5h16v16H4zM8 3v5m8-5v5M4 11h16M8 15h2m4 0h2',
+    go: 'M3 10 21 3l-7 18-3-8z',
+};
+
+export function BookingIcon({ name, className = 'size-5' }: { name: keyof typeof paths; className?: string }) {
+    return (
+        <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className={`shrink-0 ${className}`}
+        >
+            <path d={paths[name]} />
+        </svg>
+    );
+}
