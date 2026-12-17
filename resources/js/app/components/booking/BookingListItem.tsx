@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { bookingStatusLabel, bookingStatusTone } from '../../lib/bookingStatus';
 import { formatJstDateTime } from '../../lib/datetime';
-import { formatCurrency, getServiceAddressLabel } from '../../lib/discovery';
+import { formatCurrency, getBookingPlaceLabel } from '../../lib/discovery';
 import type { BookingListRecord } from '../../lib/types';
 import { BookingIcon } from './BookingIcon';
 
@@ -97,7 +97,7 @@ export function BookingListItem({
                 <p className="mt-1.5 flex items-center gap-1.5 text-[13px] text-slate-600">
                     <BookingIcon name="pin" className="size-4" />
                     {booking.service_address
-                        ? getServiceAddressLabel(booking.service_address)
+                        ? getBookingPlaceLabel(booking, role)
                         : '待ち合わせ場所は未設定'}
                 </p>
                 {step && (

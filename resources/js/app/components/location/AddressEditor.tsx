@@ -240,7 +240,7 @@ export function AddressEditor({ address, first, finish }: Props) {
                         </label>
                         {address && (
                             <p className={hint + ' mt-3'}>
-                                この住所を使った予約がある場合、変更後の内容もその予約の相手に表示されます。別の場所は新しい住所として追加してください。
+                                この住所で確定した予約がある場合、変更後の詳しい住所もその予約の相手に表示されます。別の場所は新しい住所として追加してください。
                             </p>
                         )}
                         {first || address?.is_default ? (

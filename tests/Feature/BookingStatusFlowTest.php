@@ -56,6 +56,12 @@ class BookingStatusFlowTest extends TestCase
             ->assertJsonPath('data.status', Booking::STATUS_ACCEPTED)
             ->assertJsonPath('data.accepted_at', fn ($value) => filled($value));
 
+        $this->withToken($therapistToken)->getJson("/api/bookings/{$booking->public_id}")
+            ->assertOk()
+            ->assertJsonPath('data.service_address.public_id', $booking->serviceAddress->public_id)
+            ->assertJsonPath('data.service_address.lat', $booking->serviceAddress->lat)
+            ->assertJsonPath('data.service_address.lng', $booking->serviceAddress->lng);
+
         $this->assertDatabaseHas('notifications', [
             'account_id' => $user->id,
             'notification_type' => 'booking_accepted',

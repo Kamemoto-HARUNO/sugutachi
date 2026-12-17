@@ -42,10 +42,12 @@ function AddressPrivacyNotice({ cancel, proceed }: { cancel: () => void; proceed
             <div id="address-privacy-details" className="my-5 space-y-3 text-sm leading-6">
                 <p>タチキャストを検索しても、相手に住所やピンの位置は伝わりません。</p>
                 <div className="rounded-2xl bg-[#fff7e8] px-4 py-3 text-[#674818]">
-                    <h3 className="mb-1 font-bold">予約相手に伝わるタイミング</h3>
+                    <h3 className="mb-1 font-bold">予約を申し込んだ後の公開範囲</h3>
                     <p>
-                        この住所で予約を作成すると、<strong>決済中や予約確定前でも</strong>
-                        、相手は表示名、住所、建物名・部屋番号、補足、ピンの位置を確認できます。
+                        予約確定前に相手に伝わるのは、<strong>都道府県と市区町村だけ</strong>です。
+                    </p>
+                    <p className="mt-2">
+                        予約が確定すると、その予約の相手に詳しい住所、建物名・部屋番号、表示名、補足、ピンの位置が共有されます。
                     </p>
                 </div>
             </div>

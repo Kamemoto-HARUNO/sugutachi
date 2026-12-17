@@ -65,12 +65,70 @@ class BookingListApiTest extends TestCase
             ->getJson("/api/bookings/{$scheduledBooking->public_id}")
             ->assertOk()
             ->assertJsonPath('data.counterparty.role', 'user')
-            ->assertJsonPath('data.service_address.public_id', 'addr_booking_list')
+            ->assertJsonPath('data.service_address', ['prefecture' => 'Tokyo', 'city' => 'Shinjuku'])
             ->assertJsonPath('data.therapist_menu.public_id', 'menu_booking_list_90')
             ->assertJsonPath('data.current_quote.pricing_context.demand_level', 'busy')
             ->assertJsonPath('data.current_quote.pricing_context.walking_time_range', 'within_45_min')
             ->assertJsonPath('data.current_quote.applied_rules.0.rule_type', 'demand_level')
             ->assertJsonPath('data.current_quote.applied_rules.0.applied_adjustment_amount', 2400);
+    }
+
+    public function test_therapist_receives_only_the_municipality_until_this_booking_is_confirmed(): void
+    {
+        [$user, $therapist, $request, $accepted] = $this->createBookingListFixture();
+        $address = $request->serviceAddress;
+        $address->update([
+            'prefecture' => '東京都',
+            'city' => '新宿区西新宿2丁目',
+            'label' => 'Secret label',
+            'postal_code_encrypted' => Crypt::encryptString('123-4567'),
+            'building_encrypted' => Crypt::encryptString('Secret room'),
+            'access_notes_encrypted' => Crypt::encryptString('Secret directions'),
+        ]);
+        $area = ['prefecture' => '東京都', 'city' => '新宿区'];
+        $therapistToken = $therapist->createToken('api')->plainTextToken;
+
+        foreach (['/api/bookings', '/api/bookings?role=therapist'] as $endpoint) {
+            $rows = collect($this->withToken($therapistToken)->getJson($endpoint)->assertOk()->json('data'))->keyBy('public_id');
+            $this->assertSame($area, $rows[$request->public_id]['service_address']);
+            // A previous confirmation for the same account and address must not unlock another request.
+            $this->assertSame('Secret room', $rows[$accepted->public_id]['service_address']['building']);
+        }
+
+        $this->withToken($therapistToken)->getJson('/api/me/therapist/booking-requests')
+            ->assertOk()->assertJsonPath('data.0.service_location', $area);
+
+        $detail = "/api/bookings/{$request->public_id}";
+        $this->withToken($therapistToken)->getJson($detail)->assertOk()
+            ->assertJsonPath('data.service_address', $area)
+            ->assertDontSee('Secret address')->assertDontSee('Secret label')
+            ->assertDontSee('Secret room')->assertDontSee('Secret directions')
+            ->assertDontSee('123-4567')->assertDontSee('35.6895')->assertDontSee('139.6917');
+        auth()->forgetGuards();
+        $this->withToken($user->createToken('api')->plainTextToken)->getJson($detail)->assertOk()
+            ->assertJsonPath('data.service_address.address_line', 'Secret address')
+            ->assertJsonPath('data.service_address.city', '新宿区西新宿2丁目')
+            ->assertJsonPath('data.service_address.access_notes', 'Secret directions');
+
+        auth()->forgetGuards();
+        $address->update(['prefecture' => 'non-public input', 'city' => 'Secret street 123']);
+        $this->withToken($therapistToken)->getJson($detail)->assertOk()
+            ->assertJsonPath('data.service_address', ['prefecture' => null, 'city' => null]);
+    }
+
+    public function test_unconfirmed_and_unsuccessful_bookings_do_not_disclose_the_meeting_place(): void
+    {
+        [, $therapist, $booking] = $this->createBookingListFixture();
+        $token = $therapist->createToken('api')->plainTextToken;
+        $booking->serviceAddress->update(['prefecture' => '福岡県', 'city' => '福岡市中央区天神1丁目']);
+
+        foreach ([Booking::STATUS_PAYMENT_AUTHORIZING, Booking::STATUS_REQUESTED, Booking::STATUS_CANCELED,
+            Booking::STATUS_EXPIRED, Booking::STATUS_REJECTED, Booking::STATUS_PAYMENT_CANCELED,
+            Booking::STATUS_ACCEPTED] as $status) {
+            $booking->update(['status' => $status, 'confirmed_at' => null]);
+            $this->withToken($token)->getJson("/api/bookings/{$booking->public_id}")
+                ->assertOk()->assertJsonPath('data.service_address', ['prefecture' => '福岡県', 'city' => '福岡市中央区']);
+        }
     }
 
     public function test_due_scheduled_request_is_expired_on_list_and_detail_fetch(): void

@@ -198,6 +198,30 @@ class Booking extends Model
         return $this->belongsTo(TherapistMenu::class);
     }
 
+    public function canViewFullServiceAddress(?int $accountId): bool
+    {
+        if ($accountId === null) {
+            return false;
+        }
+
+        if ($accountId === $this->user_account_id) {
+            return true;
+        }
+
+        return $accountId === $this->therapist_account_id
+            && $this->confirmed_at !== null
+            && in_array($this->status, [
+                self::STATUS_ACCEPTED,
+                self::STATUS_MOVING,
+                self::STATUS_ARRIVED,
+                self::STATUS_IN_PROGRESS,
+                self::STATUS_THERAPIST_COMPLETED,
+                self::STATUS_COMPLETED,
+                self::STATUS_INTERRUPTED,
+                self::STATUS_CANCELED,
+            ], true);
+    }
+
     public function serviceAddress(): BelongsTo
     {
         return $this->belongsTo(ServiceAddress::class);

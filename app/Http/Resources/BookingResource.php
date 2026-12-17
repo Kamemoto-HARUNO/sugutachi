@@ -98,9 +98,11 @@ class BookingResource extends JsonResource
             'counterparty' => $this->counterparty($request),
             'therapist_profile' => $this->therapistProfileSummary(),
             'therapist_menu' => $this->therapistMenuSummary(),
-            'service_address' => $this->whenLoaded('serviceAddress', fn () => $this->serviceAddress
-                ? new ServiceAddressResource($this->serviceAddress)
-                : null),
+            'service_address' => $this->whenLoaded('serviceAddress', fn ($address) =>
+                $this->resource->canViewFullServiceAddress($request->user()?->id)
+                    ? new ServiceAddressResource($address)
+                    : new ServiceAreaResource($address)
+            ),
             'current_quote' => $this->whenLoaded('currentQuote', fn () => new BookingQuoteResource($this->currentQuote)),
             'current_payment_intent' => $this->whenLoaded('currentPaymentIntent', fn () => $this->currentPaymentIntent
                 ? new PaymentIntentResource($this->currentPaymentIntent)
