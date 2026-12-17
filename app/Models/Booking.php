@@ -103,9 +103,7 @@ class Booking extends Model
 
     public function canSendMessagesForRole(?string $role): bool
     {
-        return ! $this->isMessageThreadClosed()
-            && in_array($role, ['user', 'therapist'], true)
-            && ! app(RelationshipPolicy::class)->blocked($this->user_account_id, $this->therapist_account_id);
+        return $this->messageThreadStateForRole($role)['can_send'];
     }
 
     public function canCloseMessageThreadForRole(?string $role): bool
@@ -115,12 +113,17 @@ class Booking extends Model
 
     public function messageThreadStateForRole(?string $role): array
     {
+        $block = in_array($role, ['user', 'therapist'], true)
+            ? app(RelationshipPolicy::class)->blockState($this->user_account_id, $this->therapist_account_id, $role)
+            : null;
+
         return [
             'is_closed' => $this->isMessageThreadClosed(),
             'closed_at' => $this->messages_closed_at,
             'closed_by_role' => $this->messageThreadClosedByRole(),
             'can_view' => $this->canViewMessageThreadForRole($role),
-            'can_send' => $this->canSendMessagesForRole($role),
+            'can_send' => ! $this->isMessageThreadClosed() && $block !== null && ! $block['contact_unavailable'],
+            'blocked_by_me' => $block['blocked_by_me'] ?? false,
             'can_close' => $this->canCloseMessageThreadForRole($role),
         ];
     }

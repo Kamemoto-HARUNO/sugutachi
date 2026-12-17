@@ -9,6 +9,7 @@ import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useToastOnMessage } from '../hooks/useToastOnMessage';
 import { ApiError, apiRequest, unwrapData } from '../lib/api';
+import { bookingStatusLabel, bookingStatusTone } from '../lib/bookingStatus';
 import { notifyBookingMessageSummaryChanged } from '../lib/bookingMessages';
 import { prepareBookingMessageImage } from '../lib/bookingMessageImages';
 import { formatJstDateTime } from '../lib/datetime';
@@ -23,63 +24,6 @@ import type {
 type BookingMessagesResponse = ApiEnvelope<BookingMessageRecord[]> & {
     meta?: BookingMessagesMeta;
 };
-
-function statusLabel(status: string): string {
-    switch (status) {
-        case 'payment_authorizing':
-            return '与信確認中';
-        case 'requested':
-            return '承諾待ち';
-        case 'accepted':
-            return '予約確定';
-        case 'moving':
-            return '移動中';
-        case 'arrived':
-            return '到着';
-        case 'in_progress':
-            return '対応中';
-        case 'therapist_completed':
-            return '利用者の完了確認待ち';
-        case 'completed':
-            return '完了';
-        case 'rejected':
-            return '辞退';
-        case 'expired':
-            return '期限切れ';
-        case 'payment_canceled':
-            return '与信取消';
-        case 'canceled':
-            return 'キャンセル';
-        case 'interrupted':
-            return '中断';
-        default:
-            return status;
-    }
-}
-
-function statusTone(status: string): string {
-    switch (status) {
-        case 'completed':
-            return 'bg-[#e9f4ea] text-[#24553a]';
-        case 'requested':
-        case 'payment_authorizing':
-        case 'therapist_completed':
-            return 'bg-[#fff2dd] text-[#8b5a16]';
-        case 'accepted':
-        case 'moving':
-        case 'arrived':
-        case 'in_progress':
-            return 'bg-[#eaf2ff] text-[#30527a]';
-        case 'rejected':
-        case 'expired':
-        case 'payment_canceled':
-        case 'canceled':
-        case 'interrupted':
-            return 'bg-[#f7e7e3] text-[#8c4738]';
-        default:
-            return 'bg-[#f1efe8] text-[#48505a]';
-    }
-}
 
 function formatDateTime(value: string | null): string {
     return formatJstDateTime(value, {
@@ -381,7 +325,7 @@ export function TherapistBookingMessagesPage() {
     async function handleImageChange(event: ChangeEvent<HTMLInputElement>) {
         if (!canSendMessages) {
             event.target.value = '';
-            setComposeError('このチャットはクローズ済みのため新しいメッセージを送れません。');
+            setComposeError('現在このチャットでは新しいメッセージを送れません。');
             return;
         }
 
@@ -428,7 +372,7 @@ export function TherapistBookingMessagesPage() {
         const trimmedDraft = draft.trim();
 
         if (!canSendMessages) {
-            setComposeError('このチャットはクローズ済みのため新しいメッセージを送れません。');
+            setComposeError('現在このチャットでは新しいメッセージを送れません。');
             return;
         }
 
@@ -640,15 +584,21 @@ export function TherapistBookingMessagesPage() {
 
     return (
         <div className="flex h-full min-h-0 flex-col bg-white text-[#17202b]">
-            <ConversationHeader role="therapist" kind="bookings" name={counterpartyName} subtitle={statusLabel(booking.status)}>
+            <ConversationHeader
+                role="therapist"
+                kind="bookings"
+                name={counterpartyName}
+                blockedByMe={messageThread?.blocked_by_me}
+                subtitle={bookingStatusLabel(booking, 'therapist')}
+            >
                 <BookingConversationDetails
                     role="therapist"
                     bookingId={booking.public_id}
                     time={buildPrimaryTime(booking)}
                     place={booking.service_address ? getServiceAddressLabel(booking.service_address) : '未設定'}
-                    status={statusLabel(booking.status)}
-                    statusClass={statusTone(booking.status)}
-                    chatStatus={isThreadClosed ? `クローズ済み${closedAtLabel ? `（${closedAtLabel}）` : ''}` : '送受信可能'}
+                    status={bookingStatusLabel(booking, 'therapist')}
+                    statusClass={bookingStatusTone(booking)}
+                    chatStatus={isThreadClosed ? `クローズ済み${closedAtLabel ? `（${closedAtLabel}）` : ''}` : canSendMessages ? '送受信可能' : '送信不可'}
                     onRefresh={() => { void loadData({ refresh: true }); }}
                     isRefreshing={isRefreshing}
                     stageHint={stageHint(booking.status)}
@@ -751,8 +701,8 @@ export function TherapistBookingMessagesPage() {
                         }) : !meta?.counterparty_typing ? (
                             <div className="rounded-[24px] bg-[#f8f4ed] px-5 py-6 text-sm leading-7 text-[#68707a]">
                                 {canSendMessages
-                                    ? 'この予約ではまだメッセージがありません。必要な連絡があれば下のフォームから送れます。'
-                                    : 'このチャットはクローズ済みです。必要な連絡が残っていても新しいメッセージは送れません。'}
+                                    ? 'この予約ではまだメッセージがありません。必要な連絡があれば下の入力欄から送れます。'
+                                    : '表示できるメッセージはありません。'}
                             </div>
                         ) : null}
 
@@ -806,10 +756,12 @@ export function TherapistBookingMessagesPage() {
                     ) : (
                         <div className="mt-6 rounded-[24px] border border-[#ead9bc] bg-[#fffaf1] px-5 py-5 text-sm leading-7 text-[#6f5a43]">
                             <p className="font-semibold text-[#17202b]">新しいメッセージは送れません。</p>
-                            <p>
-                                チャットをクローズしたため、ここから先は履歴の確認のみ可能です。
-                                {closedAtLabel ? ` クローズ日時: ${closedAtLabel}` : ''}
-                            </p>
+                            {isThreadClosed && (
+                                <p>
+                                    チャットをクローズしたため、ここから先は履歴の確認のみ可能です。
+                                    {closedAtLabel ? ` クローズ日時: ${closedAtLabel}` : ''}
+                                </p>
+                            )}
                         </div>
                     )}
                 </section>

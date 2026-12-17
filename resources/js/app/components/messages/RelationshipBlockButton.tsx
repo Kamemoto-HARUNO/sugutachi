@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useAuth } from "../../hooks/useAuth";
 import { apiRequest } from "../../lib/api";
 import {
+    dmChanged,
     dmError,
     loadRelationship,
     type MessageRole,
@@ -11,13 +12,11 @@ import {
 export function RelationshipBlockButton({
     role,
     relationshipId,
-    onChange,
     className,
     children,
 }: {
     role: MessageRole;
     relationshipId: string;
-    onChange: () => void;
     className?: string;
     children?: ReactNode;
 }) {
@@ -48,13 +47,20 @@ export function RelationshipBlockButton({
         setBusy(true);
         setError("");
         try {
-            await apiRequest(`/${role}/relationships/${relationshipId}/block`, {
-                token,
-                method: preview.blocked_by_me ? "DELETE" : "POST",
-                body: preview.blocked_by_me ? undefined : { confirm: true },
-            });
+            const { data } = await apiRequest<{ data: RelationshipPreview }>(
+                `/${role}/relationships/${relationshipId}/block`,
+                {
+                    token,
+                    method: preview.blocked_by_me ? "DELETE" : "POST",
+                    body: preview.blocked_by_me ? undefined : { confirm: true },
+                },
+            );
             setPreview(null);
-            onChange();
+            dmChanged({
+                role,
+                relationshipId,
+                blockedByMe: data.blocked_by_me,
+            });
         } catch (e) {
             setError(dmError(e));
         } finally {

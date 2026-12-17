@@ -24,6 +24,7 @@ import {
     dmBase,
     dmChanged,
     dmError,
+    onBlockChange,
     type DmMessage,
     type DmPage,
     type DmParticipant,
@@ -431,6 +432,18 @@ function DirectMessageConversation({
             clearInterval(timer);
         };
     }, [token, role, threadId, targetId, refresh, navigate]);
+    useEffect(
+        () =>
+            onBlockChange(role, ({ relationshipId, blockedByMe }) => {
+                if (relationshipId !== thread?.relationship_id) return;
+                setThread(
+                    (current) =>
+                        current && { ...current, blocked_by_me: blockedByMe },
+                );
+                void refresh();
+            }),
+        [role, thread?.relationship_id, refresh],
+    );
     const markRead = useCallback(
         (id: string) => {
             if (!token || !threadId || reading.current.has(id)) return;
@@ -628,6 +641,7 @@ function DirectMessageConversation({
                 key={threadId ?? targetId}
                 role={role}
                 kind="dm"
+                blockedByMe={thread?.blocked_by_me}
                 name={
                     participants?.counterparty.display_name ?? "DMを読み込み中…"
                 }
@@ -708,10 +722,6 @@ function DirectMessageConversation({
                         <RelationshipBlockButton
                             role={role}
                             relationshipId={thread.relationship_id}
-                            onChange={() => {
-                                void refresh();
-                                dmChanged();
-                            }}
                             className={conversationActionClass}
                         >
                             <ConversationActionIcon kind="block" />

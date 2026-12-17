@@ -1,4 +1,6 @@
 import { apiRequest } from "./api";
+import { bookingMessageSummaryRefreshEvent } from "./bookingMessages";
+
 export type MessageRole = "user" | "therapist";
 export interface DmParticipant {
     public_id: string;
@@ -63,8 +65,30 @@ export interface RelationshipPreview {
         requires_review: boolean;
     }[];
 }
-export const dmChanged = () =>
-    window.dispatchEvent(new Event("booking-message-summary:refresh"));
+type BlockChange = {
+    role: MessageRole;
+    relationshipId: string;
+    blockedByMe: boolean;
+};
+export const dmChanged = (change?: BlockChange) =>
+    window.dispatchEvent(
+        new CustomEvent<BlockChange>(bookingMessageSummaryRefreshEvent, {
+            detail: change,
+        }),
+    );
+
+export function onBlockChange(
+    role: MessageRole,
+    callback: (change: BlockChange) => void,
+) {
+    const handle = (event: Event) => {
+        if (event instanceof CustomEvent && event.detail?.role === role)
+            callback(event.detail);
+    };
+    window.addEventListener(bookingMessageSummaryRefreshEvent, handle);
+    return () =>
+        window.removeEventListener(bookingMessageSummaryRefreshEvent, handle);
+}
 export const dmBase = (role: MessageRole) => `/${role}/direct-messages`;
 export const dmError = (error: unknown) =>
     error instanceof Error
