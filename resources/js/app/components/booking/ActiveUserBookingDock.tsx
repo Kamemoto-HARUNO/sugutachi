@@ -259,8 +259,8 @@ export function ActiveUserBookingDock() {
 
     const isMessageScreen = /^\/(user|therapist)\/(?:messages(?:\/|$)|direct-messages(?:\/|$)|bookings\/[^/]+\/messages(?:\/|$))/.test(location.pathname);
     const isBookingScreen = /^\/(user|therapist)\/bookings(?:\/[^/]+)?\/?$/.test(location.pathname);
-    const isMenuScreen = /^\/therapist\/menus\/?$/.test(location.pathname);
-    const shouldShow = mode !== null && !isMessageScreen && !isBookingScreen && !isMenuScreen;
+    const isTherapistSettingsScreen = /^\/therapist\/(?:menus|pricing)\/?$/.test(location.pathname);
+    const shouldShow = mode !== null && !isMessageScreen && !isBookingScreen && !isTherapistSettingsScreen;
 
     const loadItems = useCallback(async () => {
         if (!token || !shouldShow || !mode) {
