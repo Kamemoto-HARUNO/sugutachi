@@ -121,6 +121,13 @@ import { NotificationProvider } from './providers/NotificationProvider';
 import { ToastProvider } from './providers/ToastProvider';
 import { TherapistSettingsOverviewPanel } from './components/therapist/TherapistSettingsOverviewPanel';
 
+function BookingDetailRoute({ role }: { role: 'user' | 'therapist' }) {
+    const { publicId } = useParams();
+    const Page = role === 'user' ? UserBookingDetailPage : TherapistBookingDetailPage;
+
+    return <Page key={publicId} />;
+}
+
 function AppRoutes() {
     const { account, activeRole, hasRole, isAuthenticated, isBootstrapping, selectRole } = useAuth();
 
@@ -179,6 +186,7 @@ function AppRoutes() {
                     <Route path="payment" element={<UserBookingPaymentPage />} />
                     <Route path="waiting" element={<UserBookingWaitingPage />} />
                 </Route>
+                <Route path="/user/bookings/:publicId" element={<BookingDetailRoute role="user" />} />
                 <Route element={<MessagesLayout role="user" />}>
                     <Route path="/user/messages" element={<MessageEmptyPane />} />
                     <Route path="/user/direct-messages/new" element={<DirectMessagePage role="user" />} />
@@ -213,7 +221,6 @@ function AppRoutes() {
                     <Route path="favorites" element={<UserFavoriteTherapistsPage />} />
                     <Route path="notifications" element={<NotificationsPage />} />
                     <Route path="bookings" element={<UserBookingsPage />} />
-                    <Route path="bookings/:publicId" element={<UserBookingDetailPage />} />
                     <Route path="bookings/:publicId/review" element={<UserBookingReviewPage />} />
                     <Route path="bookings/:publicId/interrupt" element={<UserBookingInterruptPage />} />
                     <Route path="bookings/:publicId/cancel" element={<UserBookingCancelPage />} />
@@ -266,6 +273,7 @@ function AppRoutes() {
             <Route
                 element={<RoleRoute role="therapist" hasRole={hasRole} isAuthenticated={isAuthenticated} activeRole={activeRole} selectRole={selectRole} />}
             >
+                <Route path="/therapist/bookings/:publicId" element={<BookingDetailRoute role="therapist" />} />
                 <Route element={<MessagesLayout role="therapist" />}>
                     <Route path="/therapist/messages" element={<MessageEmptyPane />} />
                     <Route path="/therapist/direct-messages/:publicId" element={<DirectMessagePage role="therapist" />} />
@@ -314,7 +322,6 @@ function AppRoutes() {
                     <Route path="requests/:publicId" element={<TherapistRequestsPage />} />
                     <Route path="reviews" element={<TherapistReviewsPage />} />
                     <Route path="bookings" element={<TherapistBookingsPage />} />
-                    <Route path="bookings/:publicId" element={<TherapistBookingDetailPage />} />
                     <Route path="bookings/:publicId/review" element={<TherapistBookingReviewPage />} />
                     <Route path="bookings/:publicId/interrupt" element={<TherapistBookingInterruptPage />} />
                     <Route path="bookings/:publicId/no-show" element={<TherapistBookingNoShowPage />} />
