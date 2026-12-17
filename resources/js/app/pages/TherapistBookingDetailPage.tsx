@@ -1,4 +1,4 @@
-import {BlockCancellationStatus} from '../components/messages/BlockCancellationStatus';
+import { BookingDetailView, BookingIcon, BookingPanel, bookingTime } from '../components/booking/BookingDetailView';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { LoadingScreen } from '../components/LoadingScreen';
@@ -13,7 +13,6 @@ import {
     formatDemandFeeRuleLabel,
     getDemandFeeAppliedRules,
 } from '../lib/bookingPricing';
-import { canOpenBookingInterruptFlow, canOpenBookingNoShowFlow } from '../lib/bookingTrouble';
 import {
     formatJstDateTime,
     formatJstDateTimeLocalValue,
@@ -22,10 +21,8 @@ import {
 import { formatCurrency, getServiceAddressLabel } from '../lib/discovery';
 import type {
     ApiEnvelope,
-    BookingConsentRecord,
     BookingCounterpartyUserProfile,
     BookingDetailRecord,
-    BookingHealthCheckRecord,
     BookingRefundRecord,
 } from '../lib/types';
 
@@ -93,77 +90,6 @@ const genderIdentityLabels: Record<string, string> = {
     other: 'その他',
     no_answer: '回答しない',
 };
-
-function statusLabel(
-    booking: Pick<BookingDetailRecord, 'status' | 'pending_no_show_report'>,
-): string {
-    if (booking.pending_no_show_report?.reported_by_role === 'therapist') {
-        return '利用者の返答待ち';
-    }
-
-    const status = booking.status;
-
-    switch (status) {
-        case 'payment_authorizing':
-            return '与信確認中';
-        case 'requested':
-            return '承諾待ち';
-        case 'accepted':
-            return '予約確定';
-        case 'moving':
-            return '移動中';
-        case 'arrived':
-            return '到着';
-        case 'in_progress':
-            return '対応中';
-        case 'therapist_completed':
-            return '利用者の完了確認待ち';
-        case 'completed':
-            return '完了';
-        case 'rejected':
-            return '辞退';
-        case 'expired':
-            return '期限切れ';
-        case 'payment_canceled':
-            return '与信取消';
-        case 'canceled':
-            return 'キャンセル';
-        case 'interrupted':
-            return '中断';
-        default:
-            return status;
-    }
-}
-
-function statusTone(booking: Pick<BookingDetailRecord, 'status' | 'pending_no_show_report'>): string {
-    if (booking.pending_no_show_report?.reported_by_role === 'therapist') {
-        return 'bg-[#fff2dd] text-[#8b5a16]';
-    }
-
-    const status = booking.status;
-
-    switch (status) {
-        case 'completed':
-            return 'bg-[#e9f4ea] text-[#24553a]';
-        case 'requested':
-        case 'payment_authorizing':
-        case 'therapist_completed':
-            return 'bg-[#fff2dd] text-[#8b5a16]';
-        case 'accepted':
-        case 'moving':
-        case 'arrived':
-        case 'in_progress':
-            return 'bg-[#eaf2ff] text-[#30527a]';
-        case 'rejected':
-        case 'expired':
-        case 'payment_canceled':
-        case 'canceled':
-        case 'interrupted':
-            return 'bg-[#f7e7e3] text-[#8c4738]';
-        default:
-            return 'bg-[#f1efe8] text-[#48505a]';
-    }
-}
 
 function therapistRewardAmount(
     booking: Pick<BookingDetailRecord, 'therapist_net_amount' | 'platform_fee_amount'>,
@@ -357,10 +283,6 @@ function formatDateTime(value: string | null): string {
     }) ?? '未設定';
 }
 
-function formatBooleanLabel(value: boolean): string {
-    return value ? 'あり' : 'なし';
-}
-
 function formatProfileValue(
     value: string | null | undefined,
     labels: Record<string, string>,
@@ -419,68 +341,37 @@ function buildSharedProfileItems(profile: BookingCounterpartyUserProfile | null 
     ].filter((item): item is { label: string; value: string } => Boolean(item.value));
 }
 
-function buildPrimaryTime(booking: BookingDetailRecord): string {
-    if (booking.request_type === 'on_demand') {
-        return booking.accepted_at
-            ? `確定 ${formatDateTime(booking.accepted_at)}`
-            : `受付 ${formatDateTime(booking.created_at)}`;
-    }
-
-    if (!booking.scheduled_start_at) {
-        return '開始時刻を確認中';
-    }
-
-    return `${formatDateTime(booking.scheduled_start_at)} - ${formatDateTime(booking.scheduled_end_at)}`;
-}
-
-function buildTimeline(booking: BookingDetailRecord): Array<{ key: string; label: string; value: string | null; isActive: boolean }> {
-    return [
-        { key: 'created', label: '予約作成', value: booking.created_at, isActive: true },
-        { key: 'accepted', label: '予約確定', value: booking.accepted_at, isActive: Boolean(booking.accepted_at) },
-        { key: 'moving', label: '移動開始', value: booking.moving_at, isActive: Boolean(booking.moving_at) },
-        { key: 'arrived', label: '到着', value: booking.arrived_at, isActive: Boolean(booking.arrived_at) },
-        { key: 'started', label: '対応開始', value: booking.started_at, isActive: Boolean(booking.started_at) },
-        { key: 'ended', label: '対応終了', value: booking.ended_at, isActive: Boolean(booking.ended_at) },
-        { key: 'completed', label: '完了', value: booking.completed_at ?? null, isActive: Boolean(booking.completed_at) },
-    ];
-}
-
-function renderConsentLabel(consent: BookingConsentRecord): string {
-    switch (consent.consent_type) {
-        case 'terms':
-            return '利用規約';
-        case 'privacy':
-            return 'プライバシーポリシー';
-        case 'booking_safety':
-            return '安全確認';
-        default:
-            return consent.consent_type;
-    }
-}
-
-function renderHealthCheckSummary(check: BookingHealthCheckRecord): string {
-    const parts = [
-        `飲酒 ${check.drinking_status ?? '未回答'}`,
-        `怪我 ${formatBooleanLabel(check.has_injury)}`,
-        `発熱 ${formatBooleanLabel(check.has_fever)}`,
-    ];
-
-    return parts.join(' / ');
-}
-
 function renderRefundSummary(refund: BookingRefundRecord): string {
     const amount = refund.processed_amount || refund.approved_amount || refund.requested_amount || 0;
     return `${refundStatusLabel(refund.status)} ${formatCurrency(amount)}`;
 }
 
-function nextStageAction(booking: BookingDetailRecord): { label: string; path: string } | null {
+function nextStageAction(booking: BookingDetailRecord) {
     switch (booking.status) {
         case 'accepted':
-            return { label: '移動開始を記録', path: 'moving' };
+            return {
+                path: 'moving',
+                title: '出発の連絡',
+                help: '待ち合わせ場所へ向かうときに押してください。次の画面で確定すると、利用者に出発を通知します。',
+                label: '待ち合わせ場所へ出発する',
+                success: '利用者に出発を通知しました。',
+            };
         case 'moving':
-            return { label: '到着を記録', path: 'arrived' };
+            return {
+                path: 'arrived',
+                title: '利用者と合流したら',
+                help: '利用者の予約詳細に表示された4桁の到着確認コードを入力してください。',
+                label: 'コードを確認して到着を伝える',
+                success: '到着を記録しました。',
+            };
         case 'arrived':
-            return { label: '対応開始を記録', path: 'start' };
+            return {
+                path: 'start',
+                title: '対応を始めるときに',
+                help: '実際に対応を始めるタイミングで押してください。現在の時刻を開始時刻として記録します。',
+                label: '対応を開始する',
+                success: '対応開始を記録しました。',
+            };
         default:
             return null;
     }
@@ -610,7 +501,8 @@ export function TherapistBookingDetailPage() {
     const completionEndedAtRef = useRef<HTMLInputElement | null>(null);
 
     usePageTitle(booking ? `${booking.counterparty?.display_name ?? '予約'}の詳細` : 'タチキャスト予約詳細');
-    useToastOnMessage(successMessage, 'success');
+    const stageFeedback = booking && ['moving', 'arrived', 'in_progress'].includes(booking.status);
+    useToastOnMessage(stageFeedback ? null : successMessage, 'success');
     useToastOnMessage(error, 'error');
 
     const loadBooking = useCallback(async () => {
@@ -701,20 +593,12 @@ export function TherapistBookingDetailPage() {
         };
     }, [booking, token]);
 
-    const timeline = useMemo(() => (booking ? buildTimeline(booking) : []), [booking]);
     const pendingTherapistNoShowReport = useMemo(
         () => (booking?.pending_no_show_report?.reported_by_role === 'therapist' ? booking.pending_no_show_report : null),
         [booking],
     );
-    const canOpenNoShowFlow = useMemo(
-        () => (booking ? canOpenBookingNoShowFlow(booking, 'therapist') : false),
-        [booking],
-    );
-    const canOpenInterruptFlow = useMemo(
-        () => (booking ? canOpenBookingInterruptFlow(booking) : false),
-        [booking],
-    );
-    const nextAction = booking ? nextStageAction(booking) : null;
+    const departureDialog = useRef<HTMLDialogElement>(null);
+    const nextAction = booking && !pendingTherapistNoShowReport ? nextStageAction(booking) : null;
     const canEditCompletionWindow = booking ? canManageCompletionWindow(booking.status) : false;
     const chargeLines = useMemo(() => (booking ? bookingChargeLines(booking) : []), [booking]);
     const currentQuote = booking?.current_quote ?? null;
@@ -797,14 +681,7 @@ export function TherapistBookingDetailPage() {
                     : undefined,
             });
 
-            const messageMap: Record<string, string> = {
-                moving: '移動開始を記録しました。利用者の画面に到着確認コードを表示しています。',
-                arrived: '到着を記録しました。',
-                start: '対応開始を記録しました。',
-                complete: '対応終了を記録しました。利用者の確認待ちになります。',
-            };
-
-            await reloadAfterMutation(messageMap[nextAction.path] ?? '予約状態を更新しました。');
+            await reloadAfterMutation(nextAction.success);
             setArrivalConfirmationCode('');
         } catch (requestError) {
             const message =
@@ -915,12 +792,12 @@ export function TherapistBookingDetailPage() {
     }
 
     if (isLoading) {
-        return <LoadingScreen title="予約詳細を読み込み中" message="進行状況、決済、返金、安全記録をまとめています。" />;
+        return <LoadingScreen title="予約詳細を読み込み中" message="予約内容を確認しています。" />;
     }
 
     if (!booking) {
         return (
-            <div className="space-y-6">
+            <div className="mx-auto max-w-xl space-y-6 p-6">
                 <section className="rounded-[28px] border border-[#f1d4b5] bg-[#fff4e8] px-6 py-5 text-sm text-[#9a4b35]">
                     {error ?? '予約詳細を表示できませんでした。'}
                 </section>
@@ -938,287 +815,25 @@ export function TherapistBookingDetailPage() {
     const basicUserProfileItems = buildUserProfileItems(counterpartyUserProfile);
     const sharedUserProfileItems = buildSharedProfileItems(counterpartyUserProfile);
 
+    const address = buildDetailedServiceAddress(booking.service_address);
+    const { date, time } = bookingTime(booking);
+    const mapEmbedUrl = buildServiceAddressMapEmbedUrl(booking.service_address);
+
+    const isInactive = ['canceled', 'rejected', 'expired', 'payment_canceled', 'interrupted'].includes(booking.status);
+
     return (
-        <div className="space-y-6">
-            <BlockCancellationStatus status={booking.block_cancellation?.status}/>
-            <section className="rounded-[32px] bg-[linear-gradient(117deg,#17202b_0%,#243447_52%,#2b4158_100%)] p-7 text-white shadow-[0_24px_60px_rgba(15,23,42,0.22)]">
-                <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-                    <div className="space-y-3">
-                        <div className="flex flex-wrap items-center gap-2">
-                            <span className={`rounded-full px-3 py-1 text-xs font-semibold ${statusTone(booking)}`}>
-                                {statusLabel(booking)}
-                            </span>
-                        </div>
-                        <div className="space-y-2">
-                            <h1 className="text-3xl font-semibold">
-                                {booking.counterparty?.display_name ?? '利用者情報を確認中'}
-                            </h1>
-                            <p className="max-w-3xl text-sm leading-7 text-slate-300">
-                                {booking.therapist_menu
-                                    ? `${booking.therapist_menu.name} / ${booking.therapist_menu.duration_minutes}分`
-                                    : 'メニュー情報を確認中'}
-                            </p>
-                        </div>
-                    </div>
-
-                    <div className="flex flex-wrap gap-3">
-                        <Link
-                            to="/therapist/bookings"
-                            className="inline-flex items-center rounded-full border border-white/15 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/8"
-                        >
-                            予約一覧へ戻る
-                        </Link>
-                        <Link
-                            to={`/therapist/bookings/${booking.public_id}/messages`}
-                            className="inline-flex items-center rounded-full bg-[linear-gradient(168deg,#d2b179_0%,#b5894d_100%)] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:brightness-105"
-                        >
-                            メッセージを見る
-                        </Link>
-                    </div>
-                </div>
-            </section>
-
-
-
-            <div className="grid gap-6 xl:grid-cols-[minmax(0,0.95fr)_minmax(360px,0.82fr)]">
-                <section className="space-y-5">
-                    <article className="rounded-[28px] bg-white p-6 shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                        <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
-                            <div className="space-y-2">
-                                <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">予約サマリー</p>
-                                <h2 className="text-2xl font-semibold text-[#17202b]">{buildPrimaryTime(booking)}</h2>
-                                <p className="text-sm leading-7 text-[#68707a]">
-                                    待ち合わせ場所: {booking.service_address
-                                        ? buildDetailedServiceAddress(booking.service_address) ?? getServiceAddressLabel(booking.service_address)
-                                        : '未設定'}
-                                </p>
-                            </div>
-
-                            <div className="rounded-[22px] bg-[#f8f4ed] px-5 py-4">
-                                <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">受取見込み</p>
-                                <p className="mt-2 text-2xl font-semibold text-[#17202b]">{formatCurrency(booking.therapist_net_amount)}</p>
-                            </div>
-                        </div>
-                    </article>
-
-                    <article className="rounded-[28px] bg-white p-6 shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                        <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">進行状況</p>
-                        <div className="mt-5 grid gap-4">
-                            {timeline.map((item) => (
-                                <div key={item.key} className="flex items-start gap-4">
-                                    <div className={`mt-1 h-3 w-3 rounded-full ${item.isActive ? 'bg-[#b5894d]' : 'bg-[#d9d3c8]'}`} />
-                                    <div>
-                                        <p className="text-sm font-semibold text-[#17202b]">{item.label}</p>
-                                        <p className="mt-1 text-sm text-[#68707a]">{formatDateTime(item.value)}</p>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    </article>
-
-                    {(booking.consents.length > 0 || booking.health_checks.length > 0) ? (
-                        <article className="rounded-[28px] bg-white p-6 shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                            <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">安全記録</p>
-                            <div className="mt-5 grid gap-5 md:grid-cols-2">
-                                <div className="space-y-3">
-                                    <h3 className="text-lg font-semibold text-[#17202b]">同意記録</h3>
-                                    {booking.consents.length > 0 ? booking.consents.map((consent) => (
-                                        <div key={consent.id} className="rounded-[20px] bg-[#f8f4ed] px-4 py-4">
-                                            <p className="text-sm font-semibold text-[#17202b]">{renderConsentLabel(consent)}</p>
-                                            <p className="mt-1 text-sm text-[#68707a]">{formatDateTime(consent.consented_at ?? consent.created_at)}</p>
-                                        </div>
-                                    )) : (
-                                        <p className="text-sm text-[#68707a]">まだ同意記録はありません。</p>
-                                    )}
-                                </div>
-
-                                <div className="space-y-3">
-                                    <h3 className="text-lg font-semibold text-[#17202b]">体調確認</h3>
-                                    {booking.health_checks.length > 0 ? booking.health_checks.map((check) => (
-                                        <div key={check.id} className="rounded-[20px] bg-[#f8f4ed] px-4 py-4">
-                                            <p className="text-sm font-semibold text-[#17202b]">{check.role === 'user' ? '利用者' : 'タチキャスト'}</p>
-                                            <p className="mt-1 text-sm text-[#68707a]">{renderHealthCheckSummary(check)}</p>
-                                            {check.notes ? (
-                                                <p className="mt-2 text-sm leading-7 text-[#68707a]">{check.notes}</p>
-                                            ) : null}
-                                        </div>
-                                    )) : (
-                                        <p className="text-sm text-[#68707a]">まだ体調確認はありません。</p>
-                                    )}
-                                </div>
-                            </div>
-                        </article>
-                    ) : null}
-                </section>
-
-                <aside className="space-y-5">
-                    <section className="rounded-[28px] bg-[#fffcf7] p-6 shadow-[0_18px_36px_rgba(23,32,43,0.1)]">
-                        <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">進行アクション</p>
-                        <div className="mt-4 space-y-4">
-                            {nextAction ? (
-                                <>
-                                    <div className="rounded-[22px] bg-[#f8f4ed] px-4 py-4">
-                                        <p className="text-sm font-semibold text-[#17202b]">{nextAction.label}</p>
-                                        <p className="mt-2 text-sm leading-7 text-[#68707a]">
-                                            {nextAction.path === 'arrived'
-                                                ? '利用者の画面に表示されている4桁コードを入力すると、到着ステータスに進めます。'
-                                                : '進行ステータスを更新すると、予約一覧や相手側の表示もすぐに追従します。'}
-                                        </p>
-                                        {nextAction.path === 'arrived' ? (
-                                            <label className="mt-4 block space-y-2">
-                                                <span className="text-xs font-semibold tracking-wide text-[#7d6852]">到着確認コード</span>
-                                                <input
-                                                    type="text"
-                                                    inputMode="numeric"
-                                                    pattern="[0-9]*"
-                                                    maxLength={4}
-                                                    value={arrivalConfirmationCode}
-                                                    onChange={(event) => setArrivalConfirmationCode(event.target.value.replace(/\D/g, '').slice(0, 4))}
-                                                    className="w-full rounded-[18px] border border-[#e4d7c2] bg-white px-4 py-3 text-lg font-semibold tracking-[0.3em] text-[#17202b] outline-none transition focus:border-[#c6a16a]"
-                                                    placeholder="0000"
-                                                />
-                                            </label>
-                                        ) : null}
-                                    </div>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            void handleStageAction();
-                                        }}
-                                        disabled={isSubmittingStage || (nextAction.path === 'arrived' && arrivalConfirmationCode.trim().length !== 4)}
-                                        className="inline-flex w-full items-center justify-center rounded-full bg-[#17202b] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#243447] disabled:cursor-not-allowed disabled:opacity-60"
-                                    >
-                                        {isSubmittingStage ? '更新中...' : nextAction.label}
-                                    </button>
-                                </>
-                            ) : (
-                                <div className="rounded-[22px] bg-[#f8f4ed] px-4 py-4">
-                                    <p className="text-sm font-semibold text-[#17202b]">この予約の進行アクションはありません。</p>
-                                    <p className="mt-2 text-sm leading-7 text-[#68707a]">
-                                        進行が完了したか、キャンセル・終了済みの状態です。必要ならメッセージや返金状況を確認します。
-                                    </p>
-                                </div>
-                            )}
-
-                            {canEditCompletionWindow ? (
-                                <div className="rounded-[22px] bg-[#f8f4ed] px-4 py-4">
-                                    <p className="text-sm font-semibold text-[#17202b]">
-                                        {booking.status === 'therapist_completed' ? '対応時間を見直す' : '対応終了を記録する'}
-                                    </p>
-                                    <p className="mt-2 text-sm leading-7 text-[#68707a]">
-                                        開始時刻と終了時刻から15分単位で切り捨てて最終金額を計算します。延長は予約時間に対して最大60分までです。
-                                    </p>
-
-                                    <div className="mt-4 grid gap-3">
-                                        <label className="space-y-2">
-                                            <span className="text-xs font-semibold tracking-wide text-[#7d6852]">開始時刻</span>
-                                            <div className="relative">
-                                                <input
-                                                    ref={completionStartedAtRef}
-                                                    type="datetime-local"
-                                                    value={completionStartedAtInput}
-                                                    min={completionWindowBounds?.startedAtMin}
-                                                    max={completionWindowBounds?.startedAtMax}
-                                                    onChange={(event) => setCompletionStartedAtInput(event.target.value)}
-                                                    className="w-full rounded-[16px] border border-[#e4d7c2] bg-white px-4 py-3 pr-12 text-sm text-[#17202b] outline-none transition focus:border-[#c6a16a]"
-                                                />
-                                                <button
-                                                    type="button"
-                                                    onClick={() => openDateTimePicker(completionStartedAtRef.current)}
-                                                    className="absolute inset-y-0 right-3 inline-flex items-center justify-center text-[#7d6852] transition hover:text-[#17202b]"
-                                                    aria-label="開始時刻の日時ピッカーを開く"
-                                                >
-                                                    <svg
-                                                        aria-hidden="true"
-                                                        viewBox="0 0 24 24"
-                                                        className="h-5 w-5"
-                                                        fill="none"
-                                                        stroke="currentColor"
-                                                        strokeWidth="1.8"
-                                                        strokeLinecap="round"
-                                                        strokeLinejoin="round"
-                                                    >
-                                                        <path d="M8 2v4" />
-                                                        <path d="M16 2v4" />
-                                                        <rect x="3" y="5" width="18" height="16" rx="3" />
-                                                        <path d="M3 10h18" />
-                                                    </svg>
-                                                </button>
-                                            </div>
-                                        </label>
-                                        <label className="space-y-2">
-                                            <span className="text-xs font-semibold tracking-wide text-[#7d6852]">終了時刻</span>
-                                            <div className="relative">
-                                                <input
-                                                    ref={completionEndedAtRef}
-                                                    type="datetime-local"
-                                                    value={completionEndedAtInput}
-                                                    min={completionWindowBounds?.endedAtMin}
-                                                    max={completionWindowBounds?.endedAtMax}
-                                                    onChange={(event) => setCompletionEndedAtInput(event.target.value)}
-                                                    className="w-full rounded-[16px] border border-[#e4d7c2] bg-white px-4 py-3 pr-12 text-sm text-[#17202b] outline-none transition focus:border-[#c6a16a]"
-                                                />
-                                                <button
-                                                    type="button"
-                                                    onClick={() => openDateTimePicker(completionEndedAtRef.current)}
-                                                    className="absolute inset-y-0 right-3 inline-flex items-center justify-center text-[#7d6852] transition hover:text-[#17202b]"
-                                                    aria-label="終了時刻の日時ピッカーを開く"
-                                                >
-                                                    <svg
-                                                        aria-hidden="true"
-                                                        viewBox="0 0 24 24"
-                                                        className="h-5 w-5"
-                                                        fill="none"
-                                                        stroke="currentColor"
-                                                        strokeWidth="1.8"
-                                                        strokeLinecap="round"
-                                                        strokeLinejoin="round"
-                                                    >
-                                                        <path d="M8 2v4" />
-                                                        <path d="M16 2v4" />
-                                                        <rect x="3" y="5" width="18" height="16" rx="3" />
-                                                        <path d="M3 10h18" />
-                                                    </svg>
-                                                </button>
-                                            </div>
-                                        </label>
-                                    </div>
-
-                                    <p className="mt-3 text-xs leading-6 text-[#7d6852]">
-                                        入力欄右のカレンダーから日時を選べます。開始時刻は到着時刻より前にできません。終了時刻は、最初に対応終了を記録した時刻より後にはできません。
-                                    </p>
-
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            void handleCompletionWindowSubmit();
-                                        }}
-                                        disabled={
-                                            isSubmittingCompletionWindow
-                                            || completionStartedAtInput.trim().length === 0
-                                            || completionEndedAtInput.trim().length === 0
-                                        }
-                                        className="mt-4 inline-flex w-full items-center justify-center rounded-full bg-[#17202b] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#243447] disabled:cursor-not-allowed disabled:opacity-60"
-                                    >
-                                        {isSubmittingCompletionWindow ? '更新中...' : completionActionLabel(booking.status)}
-                                    </button>
-                                </div>
-                            ) : null}
-                        </div>
-                    </section>
-
-                    <section className="rounded-[28px] bg-[#fffcf7] p-6 shadow-[0_18px_36px_rgba(23,32,43,0.1)]">
-                        <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">決済と返金</p>
-                        <div className="mt-5 grid gap-4">
-                            <div className="rounded-[22px] bg-[#f8f4ed] p-4">
-                                <p className="text-sm font-semibold text-[#17202b]">決済</p>
+        <BookingDetailView
+            role="therapist"
+            booking={booking}
+            address={address}
+            mapUrl={buildServiceAddressGoogleMapUrl(booking.service_address)}
+            details={
+                <>
+                    <BookingPanel icon="money" title={isInactive ? '予約時の受取予定額' : '受取予定額'} value={<span className="text-lg tabular-nums">{formatCurrency(booking.therapist_net_amount)}</span>}>
+                        <div className="grid gap-4">
+                            <div className="rounded-xl bg-slate-50 p-3">
+                                <p className="text-sm font-semibold text-[#17202b]">料金の内訳</p>
                                 <div className="mt-3 space-y-3">
-                                    <div className="rounded-[18px] bg-white/70 px-4 py-3">
-                                        <p className="text-xs font-semibold tracking-wide text-[#7d6852]">受取予定額</p>
-                                        <p className="mt-2 text-2xl font-semibold text-[#17202b]">
-                                            {formatCurrency(booking.therapist_net_amount)}
-                                        </p>
-                                    </div>
                                     <div className="space-y-2 text-sm text-[#48505a]">
                                         {chargeLines.map((line) => (
                                             <div key={line.label} className="flex items-center justify-between gap-4">
@@ -1293,7 +908,7 @@ export function TherapistBookingDetailPage() {
                                 ) : null}
                             </div>
 
-                            <div className="rounded-[22px] bg-[#f8f4ed] p-4">
+                            <div className="rounded-xl bg-slate-50 p-3">
                                 <p className="text-sm font-semibold text-[#17202b]">返金</p>
                                 <div className="mt-3 space-y-2 text-sm text-[#48505a]">
                                     <div className="flex items-center justify-between gap-4">
@@ -1331,270 +946,313 @@ export function TherapistBookingDetailPage() {
                                 ))}
                             </div>
                         ) : null}
-                    </section>
-
-                    <section className="rounded-[28px] bg-[#fffcf7] p-6 shadow-[0_18px_36px_rgba(23,32,43,0.1)]">
-                        <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">詳細情報</p>
-                        <div className="mt-4 space-y-4 text-sm text-[#48505a]">
-                            <div>
-                                <p className="text-xs font-semibold text-[#7d6852]">利用者</p>
-                                <p className="mt-1 font-semibold text-[#17202b]">
-                                    {booking.counterparty?.display_name ?? '確認中'}
-                                </p>
+                    </BookingPanel>
+                    <BookingPanel icon="person" title="利用者プロフィール">
+                        <div className="space-y-4">
+                            <div className="flex flex-wrap items-center gap-2">
+                                <span className={`rounded-full px-3 py-1 text-xs font-semibold ${counterpartyUserProfile?.identity_verified ? 'bg-[#e4f3e8] text-[#2f7047]' : 'bg-[#f7e7e3] text-[#8c4738]'}`}>
+                                    本人確認 {counterpartyUserProfile?.identity_verified ? '完了' : '未完了'}
+                                </span>
+                                <span className={`rounded-full px-3 py-1 text-xs font-semibold ${counterpartyUserProfile?.age_verified ? 'bg-[#e4f3e8] text-[#2f7047]' : 'bg-[#f7e7e3] text-[#8c4738]'}`}>
+                                    年齢確認 {counterpartyUserProfile?.age_verified ? '完了' : '未完了'}
+                                </span>
                             </div>
-                            <div>
-                                <p className="text-xs font-semibold text-[#7d6852]">利用者プロフィール</p>
-                                <div className="mt-2 space-y-3 rounded-[20px] bg-[#f8f4ed] px-4 py-4">
-                                    <div className="flex flex-wrap items-center gap-2">
-                                        <span className={`rounded-full px-3 py-1 text-xs font-semibold ${counterpartyUserProfile?.identity_verified ? 'bg-[#e4f3e8] text-[#2f7047]' : 'bg-[#f7e7e3] text-[#8c4738]'}`}>
-                                            本人確認 {counterpartyUserProfile?.identity_verified ? '完了' : '未完了'}
-                                        </span>
-                                        <span className={`rounded-full px-3 py-1 text-xs font-semibold ${counterpartyUserProfile?.age_verified ? 'bg-[#e4f3e8] text-[#2f7047]' : 'bg-[#f7e7e3] text-[#8c4738]'}`}>
-                                            年齢確認 {counterpartyUserProfile?.age_verified ? '完了' : '未完了'}
-                                        </span>
-                                    </div>
 
-                                    {basicUserProfileItems.length > 0 ? (
-                                        <div className="grid gap-3 sm:grid-cols-2">
-                                            {basicUserProfileItems.map((item) => (
+                            {basicUserProfileItems.length > 0 ? (
+                                <div className="grid gap-3 grid-cols-2">
+                                    {basicUserProfileItems.map((item) => (
+                                        <div key={item.label}>
+                                            <p className="text-xs font-semibold text-[#7d6852]">{item.label}</p>
+                                            <p className="mt-1 font-semibold text-[#17202b]">{item.value}</p>
+                                        </div>
+                                    ))}
+                                </div>
+                            ) : (
+                                <p className="text-sm leading-7 text-[#48505a]">
+                                    利用者プロフィールの基本情報はまだ設定されていません。
+                                </p>
+                            )}
+
+                            {counterpartyUserProfile?.disclose_sensitive_profile_to_therapist ? (
+                                sharedUserProfileItems.length > 0 ? (
+                                    <div className="space-y-3 border-t border-[#e7dccb] pt-3">
+                                        <p className="text-xs font-semibold text-[#7d6852]">共有されている希望条件</p>
+                                        <div className="space-y-2">
+                                            {sharedUserProfileItems.map((item) => (
                                                 <div key={item.label}>
                                                     <p className="text-xs font-semibold text-[#7d6852]">{item.label}</p>
-                                                    <p className="mt-1 font-semibold text-[#17202b]">{item.value}</p>
+                                                    <p className="mt-1 text-sm leading-7 text-[#48505a]">{item.value}</p>
                                                 </div>
                                             ))}
                                         </div>
-                                    ) : (
-                                        <p className="text-sm leading-7 text-[#48505a]">
-                                            利用者プロフィールの基本情報はまだ設定されていません。
-                                        </p>
-                                    )}
-
-                                    {counterpartyUserProfile?.disclose_sensitive_profile_to_therapist ? (
-                                        sharedUserProfileItems.length > 0 ? (
-                                            <div className="space-y-3 border-t border-[#e7dccb] pt-3">
-                                                <p className="text-xs font-semibold text-[#7d6852]">共有されている希望条件</p>
-                                                <div className="space-y-2">
-                                                    {sharedUserProfileItems.map((item) => (
-                                                        <div key={item.label}>
-                                                            <p className="text-xs font-semibold text-[#7d6852]">{item.label}</p>
-                                                            <p className="mt-1 text-sm leading-7 text-[#48505a]">{item.value}</p>
-                                                        </div>
-                                                    ))}
-                                                </div>
-                                            </div>
-                                        ) : null
-                                    ) : (
-                                        <p className="text-sm leading-7 text-[#48505a]">
-                                            希望条件や健康メモなどの詳細プロフィールは、この利用者からは共有されていません。
-                                        </p>
-                                    )}
-                                </div>
-                            </div>
-                            <div>
-                                <p className="text-xs font-semibold text-[#7d6852]">待ち合わせ場所</p>
-                                <p className="mt-1 font-semibold text-[#17202b]">
-                                    {booking.service_address ? getServiceAddressLabel(booking.service_address) : '未設定'}
+                                    </div>
+                                ) : null
+                            ) : (
+                                <p className="text-sm leading-7 text-[#48505a]">
+                                    希望条件や健康メモなどの詳細プロフィールは、この利用者からは共有されていません。
                                 </p>
-                                {buildDetailedServiceAddress(booking.service_address) ? (
-                                    <p className="mt-2 text-sm leading-7 text-[#48505a]">
-                                        {buildDetailedServiceAddress(booking.service_address)}
-                                    </p>
-                                ) : null}
-                                {booking.service_address?.access_notes ? (
-                                    <p className="mt-2 text-sm leading-7 text-[#48505a]">補足: {booking.service_address.access_notes}</p>
-                                ) : null}
-                                {buildServiceAddressGoogleMapUrl(booking.service_address) ? (
-                                    <a
-                                        href={buildServiceAddressGoogleMapUrl(booking.service_address) ?? undefined}
-                                        target="_blank"
-                                        rel="noreferrer"
-                                        className="mt-3 inline-flex items-center rounded-full border border-[#d9c9ae] px-4 py-2 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee]"
-                                    >
-                                        マップで開く
-                                    </a>
-                                ) : null}
-                                {buildServiceAddressMapEmbedUrl(booking.service_address) ? (
-                                    <div className="mt-3 overflow-hidden rounded-[20px] border border-[#e6dccd] bg-[#f8f4ed]">
-                                        <iframe
-                                            title="待ち合わせ場所の地図"
-                                            src={buildServiceAddressMapEmbedUrl(booking.service_address) ?? undefined}
-                                            className="h-48 w-full border-0"
-                                            loading="lazy"
-                                            referrerPolicy="no-referrer-when-downgrade"
-                                        />
-                                    </div>
-                                ) : null}
-                            </div>
-                            {booking.request_type === 'scheduled' ? (
-                                <div>
-                                    <p className="text-xs font-semibold text-[#7d6852]">予約前後の移動・準備時間</p>
-                                    <p className="mt-1 font-semibold text-[#17202b]">{formatBufferSummary(booking)}</p>
-                                </div>
-                            ) : null}
-                            {booking.cancel_reason_note ? (
-                                <div>
-                                    <p className="text-xs font-semibold text-[#7d6852]">キャンセル理由</p>
-                                    <p className="mt-1 text-sm leading-7 text-[#48505a]">{booking.cancel_reason_note}</p>
-                                </div>
-                            ) : null}
+                            )}
                         </div>
-
-                        <div className="mt-6 space-y-3">
-                            <div className="rounded-[20px] border border-[#f0d6a4] bg-[#fff7e8] px-4 py-4 text-sm text-[#48505a]">
-                                <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">緊急時の連絡先</p>
-                                <p className="mt-2 leading-7">
-                                    身の危険や体調急変がある場合は、アプリ内通報よりも先に警察・救急へ連絡してください。
-                                </p>
-                                <div className="mt-3 flex flex-wrap gap-2">
-                                    <a
-                                        href="tel:110"
-                                        className="inline-flex items-center rounded-full bg-[#17202b] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#243140]"
-                                    >
-                                        警察 110
-                                    </a>
-                                    <a
-                                        href="tel:119"
-                                        className="inline-flex items-center rounded-full border border-[#d9c9ae] bg-white px-4 py-2 text-xs font-semibold text-[#17202b] transition hover:bg-[#fff8ee]"
-                                    >
-                                        救急 119
-                                    </a>
+                    </BookingPanel>
+                    {(mapEmbedUrl || booking.request_type === 'scheduled') && (
+                        <BookingPanel icon="pin" title={mapEmbedUrl ? '地図・移動と準備' : '移動・準備時間'}>
+                            {booking.request_type === 'scheduled' && <p>{formatBufferSummary(booking)}</p>}
+                            {mapEmbedUrl && <iframe title="待ち合わせ場所の地図" src={mapEmbedUrl} className="h-48 w-full rounded-lg border-0" loading="lazy" referrerPolicy="no-referrer" />}
+                        </BookingPanel>
+                    )}
+                </>
+            }
+            cancellation={canTherapistCancel(booking.status) && !pendingTherapistNoShowReport && (
+                <div className="border-b border-slate-100">
+                    <BookingPanel icon="cancel" title="予約のキャンセル">
+                        <div className="space-y-4">
+                            <p className="mt-2 text-sm leading-7 text-[#475569]">
+                                利用者へ理由を通知し、状況に応じた返金処理を自動で進めます。キャンセル回数はプロフィール側の運用指標にも反映されます。
+                            </p>
+                            {isLoadingCancelPreview ? (
+                                <div className="rounded-[20px] border border-[#e0cda8] bg-white px-4 py-4 text-sm text-[#475569]">
+                                    キャンセル条件を確認中...
                                 </div>
-                            </div>
-                            {pendingTherapistNoShowReport ? (
-                                <div className="rounded-[20px] border border-[#ead8b8] bg-[#fff9ef] px-4 py-4 text-sm text-[#48505a]">
-                                    <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">未着申告の確認待ち</p>
-                                    <p className="mt-2 leading-7">
-                                        利用者へ未着申告を送信済みです。返答があるまで請求は確定しません。
-                                    </p>
-                                    {pendingTherapistNoShowReport.reason_note ? (
-                                        <p className="mt-2 text-sm leading-7 text-[#48505a]">
-                                            送信したメモ: {pendingTherapistNoShowReport.reason_note}
-                                        </p>
-                                    ) : null}
-                                </div>
-                            ) : null}
-                            {canOpenInterruptFlow ? (
-                                <Link
-                                    to={`/therapist/bookings/${booking.public_id}/interrupt`}
-                                    className="inline-flex w-full items-center justify-center rounded-full border border-[#d9c9ae] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee]"
-                                >
-                                    対応を中断する
-                                </Link>
-                            ) : null}
-                            {canOpenNoShowFlow ? (
-                                <Link
-                                    to={`/therapist/bookings/${booking.public_id}/no-show`}
-                                    className="inline-flex w-full items-center justify-center rounded-full border border-[#e6b36d] bg-[#fff8ee] px-5 py-3 text-sm font-semibold text-[#8c5b19] transition hover:bg-[#fff1d9]"
-                                >
-                                    来ない・連絡が取れない
-                                </Link>
-                            ) : null}
-                            <Link
-                                to={`/therapist/bookings/${booking.public_id}/messages`}
-                                className="inline-flex w-full items-center justify-center rounded-full bg-[linear-gradient(168deg,#d2b179_0%,#b5894d_100%)] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:brightness-105"
-                            >
-                                メッセージを見る
-                            </Link>
-                            {(booking.status === 'therapist_completed' || booking.status === 'completed') ? (
-                                <Link
-                                    to={`/therapist/bookings/${booking.public_id}/review`}
-                                    className="inline-flex w-full items-center justify-center rounded-full border border-[#d9c9ae] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee]"
-                                >
-                                    利用者をレビューする
-                                </Link>
-                            ) : null}
-                            <Link
-                                to={`/therapist/bookings/${booking.public_id}/report`}
-                                className="inline-flex w-full items-center justify-center rounded-full border border-[#d9c9ae] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee]"
-                            >
-                                通報する
-                            </Link>
-                            <Link
-                                to="/therapist/bookings"
-                                className="inline-flex w-full items-center justify-center rounded-full border border-[#d9c9ae] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee]"
-                            >
-                                予約一覧へ戻る
-                            </Link>
-                        </div>
-                    </section>
-
-                    {canTherapistCancel(booking.status) && !pendingTherapistNoShowReport ? (
-                        <section className="rounded-[28px] border border-[#f0d6a4] bg-[#fff7e8] p-6">
-                            <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">タチキャスト都合キャンセル</p>
-                            <div className="mt-4 space-y-4">
-                                <div>
-                                    <h2 className="text-xl font-semibold text-[#17202b]">タチキャスト都合キャンセル</h2>
-                                    <p className="mt-2 text-sm leading-7 text-[#475569]">
-                                        利用者へ理由を通知し、状況に応じた返金処理を自動で進めます。キャンセル回数はプロフィール側の運用指標にも反映されます。
-                                    </p>
-                                </div>
-
-                                {isLoadingCancelPreview ? (
-                                    <div className="rounded-[20px] border border-[#e0cda8] bg-white px-4 py-4 text-sm text-[#475569]">
-                                        キャンセル条件を確認中...
+                            ) : cancellationPreview ? (
+                                <div className="rounded-[20px] border border-[#e0cda8] bg-white px-4 py-4 text-sm text-[#48505a]">
+                                    <div className="flex items-center justify-between gap-4">
+                                        <span>ポリシー</span>
+                                        <span className="font-semibold text-[#17202b]">{cancellationPreview.policy_label}</span>
                                     </div>
-                                ) : cancellationPreview ? (
-                                    <div className="rounded-[20px] border border-[#e0cda8] bg-white px-4 py-4 text-sm text-[#48505a]">
-                                        <div className="flex items-center justify-between gap-4">
-                                            <span>ポリシー</span>
-                                            <span className="font-semibold text-[#17202b]">{cancellationPreview.policy_label}</span>
-                                        </div>
-                                        <div className="mt-2 flex items-center justify-between gap-4">
-                                            <span>利用者への返金額</span>
-                                            <span className="font-semibold text-[#17202b]">{formatCurrency(cancellationPreview.refund_amount)}</span>
-                                        </div>
-                                        <div className="mt-2 flex items-center justify-between gap-4">
-                                            <span>決済処理</span>
-                                            <span className="font-semibold text-[#17202b]">{paymentActionLabel(cancellationPreview.payment_action)}</span>
-                                        </div>
+                                    <div className="mt-2 flex items-center justify-between gap-4">
+                                        <span>利用者への返金額</span>
+                                        <span className="font-semibold text-[#17202b]">{formatCurrency(cancellationPreview.refund_amount)}</span>
                                     </div>
-                                ) : null}
+                                    <div className="mt-2 flex items-center justify-between gap-4">
+                                        <span>決済処理</span>
+                                        <span className="font-semibold text-[#17202b]">{paymentActionLabel(cancellationPreview.payment_action)}</span>
+                                    </div>
+                                </div>
+                            ) : null}
 
-                                <label className="space-y-2">
-                                    <span className="text-sm font-semibold text-[#17202b]">理由カテゴリ</span>
-                                    <select
-                                        value={cancelReasonCode}
-                                        onChange={(event) => {
-                                            setCancelReasonCode(event.target.value);
-                                        }}
-                                        className="w-full rounded-[16px] border border-[#d8c39b] bg-white px-4 py-3 text-sm text-[#17202b] outline-none transition focus:border-[#b38a44]"
-                                    >
-                                        {cancelReasonOptions.map((option) => (
-                                            <option key={option.value} value={option.value}>
-                                                {option.label}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </label>
-
-                                <label className="space-y-2">
-                                    <span className="text-sm font-semibold text-[#17202b]">利用者へ伝える理由</span>
-                                    <textarea
-                                        value={cancelReasonNote}
-                                        onChange={(event) => {
-                                            setCancelReasonNote(event.target.value);
-                                        }}
-                                        rows={5}
-                                        placeholder="例: 体調不良のため本日の対応が難しくなりました。ご迷惑をおかけして申し訳ありません。"
-                                        className="w-full rounded-[18px] border border-[#d8c39b] bg-white px-4 py-3 text-sm leading-7 text-[#17202b] outline-none transition focus:border-[#b38a44]"
-                                    />
-                                </label>
-
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        void handleCancel();
+                            <label className="space-y-2">
+                                <span className="text-sm font-semibold text-[#17202b]">理由カテゴリ</span>
+                                <select
+                                    value={cancelReasonCode}
+                                    onChange={(event) => {
+                                        setCancelReasonCode(event.target.value);
                                     }}
-                                    disabled={isCanceling || cancelReasonNote.trim().length === 0}
-                                    className="inline-flex w-full items-center justify-center rounded-full bg-[#17202b] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#243447] disabled:cursor-not-allowed disabled:opacity-60"
+                                    className="w-full rounded-[16px] border border-[#d8c39b] bg-white px-4 py-3 text-sm text-[#17202b] outline-none transition focus:border-[#b38a44]"
                                 >
-                                    {isCanceling ? 'キャンセル処理中...' : 'この予約をキャンセルする'}
-                                </button>
-                            </div>
-                        </section>
+                                    {cancelReasonOptions.map((option) => (
+                                        <option key={option.value} value={option.value}>
+                                            {option.label}
+                                        </option>
+                                    ))}
+                                </select>
+                            </label>
+
+                            <label className="space-y-2">
+                                <span className="text-sm font-semibold text-[#17202b]">利用者へ伝える理由</span>
+                                <textarea
+                                    value={cancelReasonNote}
+                                    onChange={(event) => {
+                                        setCancelReasonNote(event.target.value);
+                                    }}
+                                    rows={5}
+                                    placeholder="例: 体調不良のため本日の対応が難しくなりました。ご迷惑をおかけして申し訳ありません。"
+                                    className="w-full rounded-[18px] border border-[#d8c39b] bg-white px-4 py-3 text-sm leading-7 text-[#17202b] outline-none transition focus:border-[#b38a44]"
+                                />
+                            </label>
+
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    void handleCancel();
+                                }}
+                                disabled={isCanceling || cancelReasonNote.trim().length === 0}
+                                className="inline-flex w-full items-center justify-center rounded-full bg-[#17202b] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#243447] disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                                {isCanceling ? 'キャンセル処理中...' : 'この予約をキャンセルする'}
+                            </button>
+                        </div>
+                    </BookingPanel>
+                </div>
+            )}
+        >
+            {pendingTherapistNoShowReport ? (
+                <div className="rounded-[20px] border border-[#ead8b8] bg-[#fff9ef] px-4 py-4 text-sm text-[#48505a]">
+                    <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">未着申告の確認待ち</p>
+                    <p className="mt-2 leading-7">
+                        利用者へ未着申告を送信済みです。返答があるまで請求は確定しません。
+                    </p>
+                    {pendingTherapistNoShowReport.reason_note ? (
+                        <p className="mt-2 text-sm leading-7 text-[#48505a]">
+                            送信したメモ: {pendingTherapistNoShowReport.reason_note}
+                        </p>
                     ) : null}
-                </aside>
-            </div>
-        </div>
+                </div>
+            ) : null}
+            {booking.status === 'requested' && (
+                <Link to={`/therapist/requests/${booking.public_id}`} className="flex min-h-12 items-center justify-center rounded-xl bg-[#17202b] text-sm font-semibold text-white">
+                    {booking.pending_adjustment_proposal ? '提案内容を確認する' : '依頼内容を確認する'}
+                </Link>
+            )}
+            {stageFeedback && successMessage && (
+                <p role="status" className="flex items-center gap-2 px-2 text-sm font-semibold text-[#21664e]">
+                    <BookingIcon name="check" />{successMessage}
+                </p>
+            )}
+            {nextAction && (
+                <section className="rounded-2xl border border-[#cde2d7] bg-[#f1f8f4] p-5 sm:p-6">
+                    <h2 className="text-base font-bold text-[#174b38]">{nextAction.title}</h2>
+                    <p className="mt-1.5 text-sm leading-6 text-slate-700">{nextAction.help}</p>
+                    {nextAction.path === 'arrived' ? (
+                        <label className="mt-4 block space-y-2">
+                            <span className="text-xs font-semibold tracking-wide text-[#7d6852]">到着確認コード</span>
+                            <input
+                                type="text"
+                                inputMode="numeric"
+                                pattern="[0-9]*"
+                                maxLength={4}
+                                value={arrivalConfirmationCode}
+                                onChange={(event) => setArrivalConfirmationCode(event.target.value.replace(/\D/g, '').slice(0, 4))}
+                                className="w-full rounded-[18px] border border-[#e4d7c2] bg-white px-4 py-3 text-lg font-semibold tracking-[0.3em] text-[#17202b] outline-none transition focus:border-[#c6a16a]"
+                                placeholder="0000"
+                            />
+                        </label>
+                    ) : null}
+                    <button
+                        type="button"
+                        onClick={() => {
+                            if (nextAction.path === 'moving') departureDialog.current?.showModal();
+                            else void handleStageAction();
+                        }}
+                        disabled={isSubmittingStage || (nextAction.path === 'arrived' && arrivalConfirmationCode.length !== 4)}
+                        className="mt-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#19543f] px-3 py-3 text-sm font-bold text-white hover:bg-[#113e2e] disabled:opacity-50"
+                    >
+                        {nextAction.path === 'moving' && <BookingIcon name="go" />}
+                        {isSubmittingStage ? '更新中…' : nextAction.label}
+                    </button>
+                    {nextAction.path === 'moving' && (
+                        <dialog ref={departureDialog} aria-labelledby="departure-title" className="m-auto w-[min(420px,calc(100vw-32px))] rounded-2xl bg-white p-5 text-[#17202b] shadow-xl backdrop:bg-slate-950/50 sm:p-6">
+                            <h2 id="departure-title" className="text-lg font-bold">今から出発しますか？</h2>
+                            <div className="my-4 space-y-2 rounded-xl bg-slate-50 p-4 text-sm">
+                                <p className="flex flex-wrap gap-x-3 font-semibold"><span>{date}</span><span>{time}</span></p>
+                                <p>{booking.counterparty?.display_name ?? '利用者'}さん</p>
+                                <p>{booking.service_address ? getServiceAddressLabel(booking.service_address) : '場所未設定'}</p>
+                                {address && <p>{address}</p>}
+                            </div>
+                            <p className="text-sm leading-6 text-slate-600">利用者に出発を通知し、予約を「移動中」に変更します。利用者の画面に4桁の到着確認コードが表示されます。</p>
+                            <div className="mt-5 flex gap-3">
+                                <button type="button" onClick={() => departureDialog.current?.close()} className="min-h-12 flex-1 rounded-xl border border-slate-300 text-sm font-bold">戻る</button>
+                                <button type="button" disabled={isSubmittingStage} onClick={() => {
+                                    departureDialog.current?.close();
+                                    void handleStageAction();
+                                }} className="min-h-12 flex-[2] rounded-xl bg-[#19543f] text-sm font-bold text-white">出発を通知する</button>
+                            </div>
+                        </dialog>
+                    )}
+                </section>
+            )}
+            {canEditCompletionWindow && (
+                <div className="rounded-2xl border border-slate-200 bg-white">
+                    <BookingPanel key={booking.status} icon="clock" title={booking.status === 'therapist_completed' ? '対応時間を修正する' : '対応終了を報告する'}>
+                        <p className="mt-2 text-sm leading-7 text-[#68707a]">
+                            開始時刻と終了時刻から15分単位で切り捨てて最終金額を計算します。延長は予約時間に対して最大60分までです。
+                        </p>
+
+                        <div className="mt-4 grid gap-3">
+                            <label className="space-y-2">
+                                <span className="text-xs font-semibold tracking-wide text-[#7d6852]">開始時刻</span>
+                                <div className="relative">
+                                    <input
+                                        ref={completionStartedAtRef}
+                                        type="datetime-local"
+                                        value={completionStartedAtInput}
+                                        min={completionWindowBounds?.startedAtMin}
+                                        max={completionWindowBounds?.startedAtMax}
+                                        onChange={(event) => setCompletionStartedAtInput(event.target.value)}
+                                        className="w-full rounded-[16px] border border-[#e4d7c2] bg-white px-4 py-3 pr-12 text-sm text-[#17202b] outline-none transition focus:border-[#c6a16a]"
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={() => openDateTimePicker(completionStartedAtRef.current)}
+                                        className="absolute inset-y-0 right-3 inline-flex items-center justify-center text-[#7d6852] transition hover:text-[#17202b]"
+                                        aria-label="開始時刻の日時ピッカーを開く"
+                                    >
+                                        <svg
+                                            aria-hidden="true"
+                                            viewBox="0 0 24 24"
+                                            className="h-5 w-5"
+                                            fill="none"
+                                            stroke="currentColor"
+                                            strokeWidth="1.8"
+                                            strokeLinecap="round"
+                                            strokeLinejoin="round"
+                                        >
+                                            <path d="M8 2v4" />
+                                            <path d="M16 2v4" />
+                                            <rect x="3" y="5" width="18" height="16" rx="3" />
+                                            <path d="M3 10h18" />
+                                        </svg>
+                                    </button>
+                                </div>
+                            </label>
+                            <label className="space-y-2">
+                                <span className="text-xs font-semibold tracking-wide text-[#7d6852]">終了時刻</span>
+                                <div className="relative">
+                                    <input
+                                        ref={completionEndedAtRef}
+                                        type="datetime-local"
+                                        value={completionEndedAtInput}
+                                        min={completionWindowBounds?.endedAtMin}
+                                        max={completionWindowBounds?.endedAtMax}
+                                        onChange={(event) => setCompletionEndedAtInput(event.target.value)}
+                                        className="w-full rounded-[16px] border border-[#e4d7c2] bg-white px-4 py-3 pr-12 text-sm text-[#17202b] outline-none transition focus:border-[#c6a16a]"
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={() => openDateTimePicker(completionEndedAtRef.current)}
+                                        className="absolute inset-y-0 right-3 inline-flex items-center justify-center text-[#7d6852] transition hover:text-[#17202b]"
+                                        aria-label="終了時刻の日時ピッカーを開く"
+                                    >
+                                        <svg
+                                            aria-hidden="true"
+                                            viewBox="0 0 24 24"
+                                            className="h-5 w-5"
+                                            fill="none"
+                                            stroke="currentColor"
+                                            strokeWidth="1.8"
+                                            strokeLinecap="round"
+                                            strokeLinejoin="round"
+                                        >
+                                            <path d="M8 2v4" />
+                                            <path d="M16 2v4" />
+                                            <rect x="3" y="5" width="18" height="16" rx="3" />
+                                            <path d="M3 10h18" />
+                                        </svg>
+                                    </button>
+                                </div>
+                            </label>
+                        </div>
+
+                        <p className="mt-3 text-xs leading-6 text-[#7d6852]">
+                            入力欄右のカレンダーから日時を選べます。開始時刻は到着時刻より前にできません。終了時刻は、最初に対応終了を記録した時刻より後にはできません。
+                        </p>
+
+                        <button
+                            type="button"
+                            onClick={() => {
+                                void handleCompletionWindowSubmit();
+                            }}
+                            disabled={
+                                isSubmittingCompletionWindow
+                                || completionStartedAtInput.trim().length === 0
+                                || completionEndedAtInput.trim().length === 0
+                            }
+                            className="mt-4 inline-flex w-full items-center justify-center rounded-full bg-[#17202b] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#243447] disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                            {isSubmittingCompletionWindow ? '更新中...' : completionActionLabel(booking.status)}
+                        </button>
+                    </BookingPanel>
+                </div>
+            )}
+        </BookingDetailView>
     );
 }

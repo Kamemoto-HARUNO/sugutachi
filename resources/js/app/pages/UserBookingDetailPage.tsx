@@ -1,4 +1,4 @@
-import {BlockCancellationStatus} from '../components/messages/BlockCancellationStatus';
+import { BookingDetailView, BookingIcon, BookingPanel } from '../components/booking/BookingDetailView';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { LoadingScreen } from '../components/LoadingScreen';
@@ -6,14 +6,11 @@ import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useToastOnMessage } from '../hooks/useToastOnMessage';
 import { ApiError, apiRequest, unwrapData } from '../lib/api';
-import { canOpenBookingInterruptFlow, canOpenBookingNoShowFlow } from '../lib/bookingTrouble';
 import { formatJstDateTime } from '../lib/datetime';
-import { formatCurrency, getServiceAddressLabel } from '../lib/discovery';
+import { formatCurrency } from '../lib/discovery';
 import type {
     ApiEnvelope,
-    BookingConsentRecord,
     BookingDetailRecord,
-    BookingHealthCheckRecord,
     BookingRefundRecord,
 } from '../lib/types';
 
@@ -21,87 +18,6 @@ interface BookingAmountLine {
     label: string;
     amount: number;
     note?: string | null;
-}
-
-function statusLabel(status: string): string {
-    switch (status) {
-        case 'payment_authorizing':
-            return '与信確認中';
-        case 'requested':
-            return '承諾待ち';
-        case 'accepted':
-            return '予約確定';
-        case 'moving':
-            return '移動中';
-        case 'arrived':
-            return '到着';
-        case 'in_progress':
-            return '対応中';
-        case 'therapist_completed':
-            return 'あなたの完了確認待ち';
-        case 'completed':
-            return '完了';
-        case 'rejected':
-            return '辞退';
-        case 'expired':
-            return '期限切れ';
-        case 'payment_canceled':
-            return '与信取消';
-        case 'canceled':
-            return 'キャンセル';
-        case 'interrupted':
-            return '中断';
-        default:
-            return status;
-    }
-}
-
-function bookingStatusLabel(
-    booking: Pick<BookingDetailRecord, 'status' | 'pending_adjustment_proposal' | 'pending_no_show_report'>,
-): string {
-    if (booking.pending_no_show_report?.reported_by_role === 'therapist') {
-        return '未着申告の確認待ち';
-    }
-
-    if (booking.status === 'requested' && booking.pending_adjustment_proposal) {
-        return '時間変更の確認待ち';
-    }
-
-    return statusLabel(booking.status);
-}
-
-function statusTone(status: string): string {
-    switch (status) {
-        case 'completed':
-            return 'bg-[#e9f4ea] text-[#24553a]';
-        case 'requested':
-        case 'payment_authorizing':
-        case 'therapist_completed':
-            return 'bg-[#fff2dd] text-[#8b5a16]';
-        case 'accepted':
-        case 'moving':
-        case 'arrived':
-        case 'in_progress':
-            return 'bg-[#eaf2ff] text-[#30527a]';
-        case 'rejected':
-        case 'expired':
-        case 'payment_canceled':
-        case 'canceled':
-        case 'interrupted':
-            return 'bg-[#f7e7e3] text-[#8c4738]';
-        default:
-            return 'bg-[#f1efe8] text-[#48505a]';
-    }
-}
-
-function bookingStatusTone(
-    booking: Pick<BookingDetailRecord, 'status' | 'pending_no_show_report'>,
-): string {
-    if (booking.pending_no_show_report?.reported_by_role === 'therapist') {
-        return 'bg-[#fff2dd] text-[#8b5a16]';
-    }
-
-    return statusTone(booking.status);
 }
 
 function therapistRewardAmount(booking: Pick<BookingDetailRecord, 'total_amount' | 'matching_fee_amount'>): number {
@@ -204,63 +120,6 @@ function formatDateTime(value: string | null): string {
     }) ?? '未設定';
 }
 
-function formatBooleanLabel(value: boolean): string {
-    return value ? 'あり' : 'なし';
-}
-
-function buildPrimaryTime(booking: BookingDetailRecord): string {
-    if (booking.request_type === 'on_demand') {
-        return booking.accepted_at
-            ? `確定 ${formatDateTime(booking.accepted_at)}`
-            : `受付 ${formatDateTime(booking.created_at)}`;
-    }
-
-    if (!booking.scheduled_start_at) {
-        return '開始時刻を確認中';
-    }
-
-    return `${formatDateTime(booking.scheduled_start_at)} - ${formatDateTime(booking.scheduled_end_at)}`;
-}
-
-function buildTimeline(booking: BookingDetailRecord): Array<{ key: string; label: string; value: string | null; isActive: boolean }> {
-    return [
-        { key: 'created', label: '予約作成', value: booking.created_at, isActive: true },
-        { key: 'accepted', label: '予約確定', value: booking.accepted_at, isActive: Boolean(booking.accepted_at) },
-        { key: 'moving', label: '移動中', value: booking.moving_at, isActive: Boolean(booking.moving_at) },
-        { key: 'arrived', label: '到着', value: booking.arrived_at, isActive: Boolean(booking.arrived_at) },
-        { key: 'started', label: '対応開始', value: booking.started_at, isActive: Boolean(booking.started_at) },
-        { key: 'ended', label: '対応終了', value: booking.ended_at, isActive: Boolean(booking.ended_at) },
-        { key: 'completed', label: '完了', value: booking.completed_at ?? null, isActive: Boolean(booking.completed_at) },
-    ];
-}
-
-function isReviewableStatus(status: string): boolean {
-    return status === 'therapist_completed' || status === 'completed';
-}
-
-function renderConsentLabel(consent: BookingConsentRecord): string {
-    switch (consent.consent_type) {
-        case 'terms':
-            return '利用規約';
-        case 'privacy':
-            return 'プライバシーポリシー';
-        case 'booking_safety':
-            return '安全確認';
-        default:
-            return consent.consent_type;
-    }
-}
-
-function renderHealthCheckSummary(check: BookingHealthCheckRecord): string {
-    const parts = [
-        `飲酒 ${check.drinking_status ?? '未回答'}`,
-        `怪我 ${formatBooleanLabel(check.has_injury)}`,
-        `発熱 ${formatBooleanLabel(check.has_fever)}`,
-    ];
-
-    return parts.join(' / ');
-}
-
 function renderRefundSummary(refund: BookingRefundRecord): string {
     const amount = refund.processed_amount || refund.approved_amount || refund.requested_amount || 0;
     return `${refundStatusLabel(refund.status)} ${formatCurrency(amount)}`;
@@ -273,6 +132,7 @@ export function UserBookingDetailPage() {
     const [error, setError] = useState<string | null>(null);
     const [successMessage, setSuccessMessage] = useState<string | null>(null);
     const [isLoading, setIsLoading] = useState(true);
+    const [isRefreshing, setIsRefreshing] = useState(false);
     const [isConfirmingCompletion, setIsConfirmingCompletion] = useState(false);
     const [isResolvingAdjustment, setIsResolvingAdjustment] = useState(false);
     const [isResolvingNoShow, setIsResolvingNoShow] = useState(false);
@@ -295,6 +155,18 @@ export function UserBookingDetailPage() {
         setBooking(unwrapData(payload));
         setError(null);
     }, [publicId, token]);
+
+    async function refreshBooking() {
+        setIsRefreshing(true);
+        setError(null);
+        try {
+            await loadBooking();
+        } catch {
+            setError('最新の予約情報を取得できませんでした。');
+        } finally {
+            setIsRefreshing(false);
+        }
+    }
 
     useEffect(() => {
         let isMounted = true;
@@ -323,17 +195,8 @@ export function UserBookingDetailPage() {
         };
     }, [loadBooking]);
 
-    const timeline = useMemo(() => (booking ? buildTimeline(booking) : []), [booking]);
     const pendingTherapistNoShowReport = useMemo(
         () => (booking?.pending_no_show_report?.reported_by_role === 'therapist' ? booking.pending_no_show_report : null),
-        [booking],
-    );
-    const canOpenNoShowFlow = useMemo(
-        () => (booking ? canOpenBookingNoShowFlow(booking, 'user') : false),
-        [booking],
-    );
-    const canOpenInterruptFlow = useMemo(
-        () => (booking ? canOpenBookingInterruptFlow(booking) : false),
         [booking],
     );
     const chargeLines = useMemo(() => (booking ? bookingChargeLines(booking) : []), [booking]);
@@ -508,12 +371,12 @@ export function UserBookingDetailPage() {
     }
 
     if (isLoading) {
-        return <LoadingScreen title="予約詳細を読み込み中" message="決済状態、返金、同意記録、安全確認をまとめています。" />;
+        return <LoadingScreen title="予約詳細を読み込み中" message="予約内容を確認しています。" />;
     }
 
     if (!booking) {
         return (
-            <div className="space-y-6">
+            <div className="mx-auto max-w-xl space-y-6 p-6">
                 <section className="rounded-[28px] border border-[#f1d4b5] bg-[#fff4e8] px-6 py-5 text-sm text-[#9a4b35]">
                     {error ?? '予約詳細を表示できませんでした。'}
                 </section>
@@ -527,254 +390,19 @@ export function UserBookingDetailPage() {
         );
     }
 
+    const isInactive = ['canceled', 'rejected', 'expired', 'payment_canceled', 'interrupted'].includes(booking.status);
+
     return (
-        <div className="space-y-6">
-            <BlockCancellationStatus status={booking.block_cancellation?.status}/>
-            <section className="rounded-[32px] bg-[linear-gradient(117deg,#17202b_0%,#243447_52%,#2b4158_100%)] p-7 text-white shadow-[0_24px_60px_rgba(15,23,42,0.22)]">
-                <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-                    <div className="space-y-3">
-                        <div className="flex flex-wrap items-center gap-2">
-                            <span className={`rounded-full px-3 py-1 text-xs font-semibold ${bookingStatusTone(booking)}`}>
-                                {bookingStatusLabel(booking)}
-                            </span>
-                        </div>
-                        <div className="space-y-2">
-                            <h1 className="text-3xl font-semibold">
-                                {booking.therapist_profile?.public_name ?? booking.counterparty?.display_name ?? '予約詳細'}
-                            </h1>
-                            <p className="max-w-3xl text-sm leading-7 text-slate-300">
-                                {booking.therapist_menu
-                                    ? `${booking.therapist_menu.name} / ${booking.therapist_menu.duration_minutes}分`
-                                    : 'メニュー情報を確認中'}
-                            </p>
-                        </div>
-                    </div>
-
-                    <div className="flex flex-wrap gap-3">
-                        <Link
-                            to="/user/bookings"
-                            className="inline-flex items-center rounded-full border border-white/15 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/8"
-                        >
-                            予約一覧へ戻る
-                        </Link>
-                        {isReviewableStatus(booking.status) ? (
-                            <Link
-                                to={`/user/bookings/${booking.public_id}/review`}
-                                className="inline-flex items-center rounded-full border border-white/15 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/8"
-                            >
-                                {booking.status === 'therapist_completed' ? 'レビューを書いて完了する' : 'レビューを書く'}
-                            </Link>
-                        ) : null}
-                        {booking.message_thread.can_view ? (
-                            <Link
-                                to={`/user/bookings/${booking.public_id}/messages`}
-                                className="inline-flex items-center rounded-full bg-[linear-gradient(168deg,#d2b179_0%,#b5894d_100%)] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:brightness-105"
-                            >
-                                メッセージを見る
-                            </Link>
-                        ) : (
-                            <div className="inline-flex items-center rounded-full border border-white/15 px-5 py-3 text-sm font-semibold text-slate-200">
-                                チャットはクローズ済み
-                            </div>
-                        )}
-                    </div>
-                </div>
-            </section>
-
-
-            <div className="grid gap-6 xl:grid-cols-[minmax(0,0.95fr)_minmax(340px,0.78fr)]">
-                <section className="space-y-5">
-                    <article className="rounded-[28px] bg-white p-6 shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                        <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
-                            <div className="space-y-2">
-                                <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">予約サマリー</p>
-                                <h2 className="text-2xl font-semibold text-[#17202b]">{buildPrimaryTime(booking)}</h2>
-                                <p className="text-sm leading-7 text-[#68707a]">
-                                    待ち合わせ場所: {booking.service_address ? getServiceAddressLabel(booking.service_address) : '未設定'}
-                                </p>
-                            </div>
-
-                            <div className="rounded-[22px] bg-[#f8f4ed] px-5 py-4">
-                                <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">支払い予定額</p>
-                                <p className="mt-2 text-2xl font-semibold text-[#17202b]">{formatCurrency(booking.total_amount)}</p>
-                            </div>
-                        </div>
-                    </article>
-
-                    {booking.status === 'requested' && booking.pending_adjustment_proposal ? (
-                        <article className="rounded-[28px] border border-[#d7e5ff] bg-[#f6f9ff] p-6 shadow-[0_18px_36px_rgba(23,32,43,0.08)]">
-                            <p className="text-xs font-semibold tracking-wide text-[#5472a0]">時間変更の提案</p>
-                            <h2 className="mt-2 text-2xl font-semibold text-[#17202b]">この条件で進めるか確認してください</h2>
-                            <p className="mt-2 text-sm leading-7 text-[#68707a]">
-                                タチキャストから時間調整の提案が届いています。問題なければこの条件で予約を確定できます。
-                            </p>
-                            <div className="mt-5 grid gap-4 md:grid-cols-2">
-                                <div className="rounded-[20px] bg-white px-4 py-4">
-                                    <p className="text-xs font-semibold tracking-wide text-[#7d6852]">あなたの希望時間</p>
-                                    <p className="mt-2 text-sm font-semibold text-[#17202b]">
-                                        {formatDateTime(booking.scheduled_start_at ?? booking.requested_start_at)} - {formatDateTime(booking.scheduled_end_at)}
-                                    </p>
-                                </div>
-                                <div className="rounded-[20px] bg-white px-4 py-4">
-                                    <p className="text-xs font-semibold tracking-wide text-[#7d6852]">タチキャストの提案時間</p>
-                                    <p className="mt-2 text-sm font-semibold text-[#17202b]">
-                                        {formatDateTime(booking.pending_adjustment_proposal.scheduled_start_at)} - {formatDateTime(booking.pending_adjustment_proposal.scheduled_end_at)}
-                                    </p>
-                                </div>
-                                <div className="rounded-[20px] bg-white px-4 py-4">
-                                    <p className="text-xs font-semibold tracking-wide text-[#7d6852]">もとの金額</p>
-                                    <p className="mt-2 text-sm font-semibold text-[#17202b]">
-                                        {formatCurrency(booking.total_amount)}
-                                    </p>
-                                </div>
-                                <div className="rounded-[20px] bg-white px-4 py-4">
-                                    <p className="text-xs font-semibold tracking-wide text-[#7d6852]">提案後の金額</p>
-                                    <p className="mt-2 text-sm font-semibold text-[#17202b]">
-                                        {formatCurrency(booking.pending_adjustment_proposal.total_amount)}
-                                    </p>
-                                </div>
-                            </div>
-                            <div className="mt-5 flex flex-col gap-3 sm:flex-row">
-                                <button
-                                    type="button"
-                                    onClick={() => void handleAcceptAdjustment()}
-                                    disabled={isResolvingAdjustment}
-                                    className="inline-flex items-center justify-center rounded-full bg-[#17202b] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#243140] disabled:cursor-not-allowed disabled:opacity-60"
-                                >
-                                    {isResolvingAdjustment ? '確認中...' : 'この条件で進める'}
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => void handleRejectAdjustment()}
-                                    disabled={isResolvingAdjustment}
-                                    className="inline-flex items-center justify-center rounded-full border border-[#d9c9ae] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee] disabled:cursor-not-allowed disabled:opacity-60"
-                                >
-                                    今回は見送る
-                                </button>
-                            </div>
-                        </article>
-                    ) : null}
-
-                    {pendingTherapistNoShowReport ? (
-                        <article className="rounded-[28px] border border-[#f0d6a4] bg-[#fff7e8] p-6 shadow-[0_18px_36px_rgba(23,32,43,0.08)]">
-                            <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">未着申告の確認</p>
-                            <h2 className="mt-2 text-2xl font-semibold text-[#17202b]">タチキャストから未着申告が届いています</h2>
-                            <p className="mt-2 text-sm leading-7 text-[#68707a]">
-                                タチキャストから「現地で待機したが会えなかった」という申告が届いています。請求はまだ確定していません。内容を確認して、今回は会えなかったか、または現地にいたかを選んでください。
-                            </p>
-                            <div className="mt-5 grid gap-4 md:grid-cols-2">
-                                <div className="rounded-[20px] bg-white px-4 py-4">
-                                    <p className="text-xs font-semibold tracking-wide text-[#7d6852]">申告された時刻</p>
-                                    <p className="mt-2 text-sm font-semibold text-[#17202b]">
-                                        {formatDateTime(pendingTherapistNoShowReport.reported_at)}
-                                    </p>
-                                </div>
-                                <div className="rounded-[20px] bg-white px-4 py-4">
-                                    <p className="text-xs font-semibold tracking-wide text-[#7d6852]">タチキャストのメモ</p>
-                                    <p className="mt-2 text-sm leading-7 text-[#17202b]">
-                                        {pendingTherapistNoShowReport.reason_note || 'メモはありません。'}
-                                    </p>
-                                </div>
-                            </div>
-                            <label className="mt-5 block space-y-2">
-                                <span className="text-sm font-semibold text-[#17202b]">異議がある場合のメモ</span>
-                                <textarea
-                                    value={noShowDisputeNote}
-                                    onChange={(event) => setNoShowDisputeNote(event.target.value)}
-                                    rows={4}
-                                    placeholder="例: 現地に到着しており、メッセージも送っていました。"
-                                    className="w-full rounded-[18px] border border-[#d8c39b] bg-white px-4 py-3 text-sm leading-7 text-[#17202b] outline-none transition focus:border-[#b38a44]"
-                                />
-                            </label>
-                            <div className="mt-5 flex flex-col gap-3 sm:flex-row">
-                                <button
-                                    type="button"
-                                    onClick={() => void handleConfirmPendingNoShow()}
-                                    disabled={isResolvingNoShow}
-                                    className="inline-flex items-center justify-center rounded-full bg-[#17202b] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#243140] disabled:cursor-not-allowed disabled:opacity-60"
-                                >
-                                    {isResolvingNoShow ? '確認中...' : '今回は会えなかった'}
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => void handleDisputePendingNoShow()}
-                                    disabled={isResolvingNoShow}
-                                    className="inline-flex items-center justify-center rounded-full border border-[#d9c9ae] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee] disabled:cursor-not-allowed disabled:opacity-60"
-                                >
-                                    {isResolvingNoShow ? '送信中...' : '私は現地にいた・異議を申し立てる'}
-                                </button>
-                            </div>
-                        </article>
-                    ) : null}
-
-                    {booking.status === 'therapist_completed' ? (
-                        <article className="rounded-[28px] border border-[#ead8b8] bg-[#fff9ef] p-6 shadow-[0_18px_36px_rgba(23,32,43,0.08)]">
-                            <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">完了確認</p>
-                            <h2 className="mt-2 text-2xl font-semibold text-[#17202b]">対応終了の確認</h2>
-                            <p className="mt-2 text-sm leading-7 text-[#68707a]">
-                                タチキャストが対応終了を報告しています。問題がなければ、レビュー送信または完了確認でこの予約を完了にできます。
-                            </p>
-                            <div className="mt-5 flex flex-col gap-3 sm:flex-row">
-                                <Link
-                                    to={`/user/bookings/${booking.public_id}/review`}
-                                    className="inline-flex items-center justify-center rounded-full bg-[linear-gradient(168deg,#d2b179_0%,#b5894d_100%)] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:brightness-105"
-                                >
-                                    レビューを書いて完了する
-                                </Link>
-                                <button
-                                    type="button"
-                                    onClick={() => void handleCompleteConfirmation()}
-                                    disabled={isConfirmingCompletion}
-                                    className="inline-flex items-center justify-center rounded-full border border-[#d9c9ae] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee] disabled:cursor-not-allowed disabled:opacity-60"
-                                >
-                                    {isConfirmingCompletion ? '確認中...' : 'レビューせずに完了を確認する'}
-                                </button>
-                            </div>
-                        </article>
-                    ) : null}
-
-                    {booking.status === 'moving' && booking.arrival_confirmation_code ? (
-                        <article className="rounded-[28px] border border-[#cfdff8] bg-[#f6f9ff] p-6 shadow-[0_18px_36px_rgba(23,32,43,0.08)]">
-                            <p className="text-xs font-semibold tracking-wide text-[#5472a0]">到着確認コード</p>
-                            <h2 className="mt-2 text-2xl font-semibold text-[#17202b]">到着確認コード</h2>
-                            <p className="mt-2 text-sm leading-7 text-[#68707a]">
-                                タチキャストが到着したら、この4桁コードを伝えてください。コードが一致すると到着ステータスに進みます。
-                            </p>
-                            <div className="mt-5 inline-flex rounded-[24px] bg-white px-6 py-4 shadow-[0_12px_24px_rgba(48,82,122,0.12)]">
-                                <span className="text-4xl font-semibold tracking-[0.4em] text-[#17202b]">
-                                    {booking.arrival_confirmation_code}
-                                </span>
-                            </div>
-                        </article>
-                    ) : null}
-
-                    <article className="rounded-[28px] bg-white p-6 shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                        <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">進行状況</p>
-                        <div className="mt-5 grid gap-4">
-                            {timeline.map((item) => (
-                                <div key={item.key} className="flex items-start gap-4">
-                                    <div className={`mt-1 h-3 w-3 rounded-full ${item.isActive ? 'bg-[#b5894d]' : 'bg-[#d9d3c8]'}`} />
-                                    <div>
-                                        <p className="text-sm font-semibold text-[#17202b]">{item.label}</p>
-                                        <p className="mt-1 text-sm text-[#68707a]">{formatDateTime(item.value)}</p>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    </article>
-
-                    <article className="rounded-[28px] bg-white p-6 shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                        <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">決済と返金</p>
-                        <div className="mt-5 grid gap-4 md:grid-cols-2">
-                            <div className="rounded-[22px] bg-[#f8f4ed] p-4">
-                                <p className="text-sm font-semibold text-[#17202b]">決済</p>
+        <BookingDetailView
+            role="user"
+            booking={booking}
+            details={
+                <>
+                    <BookingPanel icon="money" title={isInactive ? '予約時の金額' : '支払い予定額'} value={<span className="text-lg tabular-nums">{formatCurrency(booking.total_amount)}</span>}>
+                        <div className="grid gap-4">
+                            <div className="rounded-xl bg-slate-50 p-3">
+                                <p className="text-sm font-semibold text-[#17202b]">料金の内訳</p>
                                 <div className="mt-3 space-y-3">
-                                    <div className="rounded-[18px] bg-white/70 px-4 py-3">
-                                        <p className="text-xs font-semibold tracking-wide text-[#7d6852]">支払い予定額</p>
-                                        <p className="mt-2 text-lg font-semibold text-[#17202b]">
-                                            {formatCurrency(booking.total_amount)}
-                                        </p>
-                                    </div>
                                     <div className="space-y-2 text-sm text-[#48505a]">
                                         {chargeLines.map((line) => (
                                             <div key={line.label} className="flex items-center justify-between gap-4">
@@ -794,7 +422,7 @@ export function UserBookingDetailPage() {
                                 </div>
                             </div>
 
-                            <div className="rounded-[22px] bg-[#f8f4ed] p-4">
+                            <div className="rounded-xl bg-slate-50 p-3">
                                 <p className="text-sm font-semibold text-[#17202b]">返金</p>
                                 <div className="mt-3 space-y-2 text-sm text-[#48505a]">
                                     <div className="flex items-center justify-between gap-4">
@@ -832,168 +460,170 @@ export function UserBookingDetailPage() {
                                 ))}
                             </div>
                         ) : null}
-                    </article>
-
-                    {(booking.consents.length > 0 || booking.health_checks.length > 0) ? (
-                        <article className="rounded-[28px] bg-white p-6 shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                            <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">安全記録</p>
-                            <div className="mt-5 grid gap-5 md:grid-cols-2">
-                                <div className="space-y-3">
-                                    <h3 className="text-lg font-semibold text-[#17202b]">同意記録</h3>
-                                    {booking.consents.length > 0 ? booking.consents.map((consent) => (
-                                        <div key={consent.id} className="rounded-[20px] bg-[#f8f4ed] px-4 py-4">
-                                            <p className="text-sm font-semibold text-[#17202b]">{renderConsentLabel(consent)}</p>
-                                            <p className="mt-1 text-sm text-[#68707a]">{formatDateTime(consent.consented_at ?? consent.created_at)}</p>
-                                        </div>
-                                    )) : (
-                                        <p className="text-sm text-[#68707a]">まだ同意記録はありません。</p>
-                                    )}
-                                </div>
-
-                                <div className="space-y-3">
-                                    <h3 className="text-lg font-semibold text-[#17202b]">体調確認</h3>
-                                    {booking.health_checks.length > 0 ? booking.health_checks.map((check) => (
-                                        <div key={check.id} className="rounded-[20px] bg-[#f8f4ed] px-4 py-4">
-                                            <p className="text-sm font-semibold text-[#17202b]">{check.role === 'user' ? '利用者' : 'タチキャスト'}</p>
-                                            <p className="mt-1 text-sm text-[#68707a]">{renderHealthCheckSummary(check)}</p>
-                                            {check.notes ? (
-                                                <p className="mt-2 text-sm leading-7 text-[#68707a]">{check.notes}</p>
-                                            ) : null}
-                                        </div>
-                                    )) : (
-                                        <p className="text-sm text-[#68707a]">まだ体調確認はありません。</p>
-                                    )}
-                                </div>
-                            </div>
-                        </article>
-                    ) : null}
+                    </BookingPanel>
+                </>
+            }
+            cancellation={['payment_authorizing', 'requested', 'accepted', 'moving', 'arrived'].includes(booking.status) && !pendingTherapistNoShowReport && (
+                <Link to={`/user/bookings/${booking.public_id}/cancel`} className="flex min-h-14 items-center gap-3 border-b border-slate-100 px-4 text-sm font-semibold hover:bg-slate-50 sm:px-5">
+                    <BookingIcon name="cancel" className="size-5 text-slate-500" />
+                    キャンセル条件を確認
+                    <BookingIcon name="arrow" className="ml-auto size-4 text-slate-400" />
+                </Link>
+            )}
+        >
+            {booking.status === 'accepted' && !pendingTherapistNoShowReport && (
+                <section className="rounded-2xl border border-[#e9ddc7] bg-[#fffcf6] p-5 sm:p-6">
+                    <h2 className="font-bold">タチキャストの出発をお待ちください</h2>
+                    <p className="mt-2 text-sm leading-6 text-slate-600">出発の連絡が届いたら、画面を更新してください。合流時に使う4桁の到着確認コードが表示されます。</p>
+                    <button
+                        type="button"
+                        className="mt-3 min-h-11 rounded-xl border border-[#deceae] bg-white px-4 text-sm font-semibold hover:bg-amber-50 disabled:opacity-60"
+                        onClick={() => void refreshBooking()}
+                        disabled={isRefreshing}
+                    >
+                        {isRefreshing ? '確認中…' : '最新の状態に更新'}
+                    </button>
                 </section>
-
-                <aside className="space-y-5">
-                    <section className="rounded-[28px] bg-[#fffcf7] p-6 shadow-[0_18px_36px_rgba(23,32,43,0.1)]">
-                        <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">詳細情報</p>
-                        <div className="mt-4 space-y-4 text-sm text-[#48505a]">
-                            <div>
-                                <p className="text-xs font-semibold text-[#7d6852]">相手</p>
-                                <p className="mt-1 font-semibold text-[#17202b]">
-                                    {booking.counterparty?.display_name ?? booking.therapist_profile?.public_name ?? '確認中'}
-                                </p>
-                            </div>
-                            <div>
-                                <p className="text-xs font-semibold text-[#7d6852]">待ち合わせ場所</p>
-                                <p className="mt-1 font-semibold text-[#17202b]">
-                                    {booking.service_address ? getServiceAddressLabel(booking.service_address) : '未設定'}
-                                </p>
-                            </div>
-                            {booking.request_expires_at ? (
-                                <div>
-                                    <p className="text-xs font-semibold text-[#7d6852]">応答期限</p>
-                                    <p className="mt-1 font-semibold text-[#17202b]">
-                                        {formatDateTime(booking.request_expires_at)}
-                                    </p>
-                                </div>
-                            ) : null}
-                            {booking.cancel_reason_note ? (
-                                <div>
-                                    <p className="text-xs font-semibold text-[#7d6852]">キャンセル理由</p>
-                                    <p className="mt-1 text-sm leading-7 text-[#48505a]">{booking.cancel_reason_note}</p>
-                                </div>
-                            ) : null}
+            )}
+            {booking.status === 'requested' && booking.pending_adjustment_proposal ? (
+                <article className="rounded-2xl border border-[#d7e5ff] bg-[#f6f9ff] p-5 sm:p-6">
+                    <p className="text-xs font-semibold tracking-wide text-[#5472a0]">時間変更の提案</p>
+                    <h2 className="mt-2 text-lg font-bold text-[#17202b]">この条件で進めるか確認してください</h2>
+                    <p className="mt-2 text-sm leading-7 text-[#68707a]">
+                        タチキャストから時間調整の提案が届いています。問題なければこの条件で予約を確定できます。
+                    </p>
+                    <div className="mt-5 grid gap-4 md:grid-cols-2">
+                        <div className="rounded-[20px] bg-white px-4 py-4">
+                            <p className="text-xs font-semibold tracking-wide text-[#7d6852]">あなたの希望時間</p>
+                            <p className="mt-2 text-sm font-semibold text-[#17202b]">
+                                {formatDateTime(booking.scheduled_start_at ?? booking.requested_start_at)} - {formatDateTime(booking.scheduled_end_at)}
+                            </p>
                         </div>
-
-                        <div className="mt-6 space-y-3">
-                            <div className="rounded-[20px] border border-[#f0d6a4] bg-[#fff7e8] px-4 py-4 text-sm text-[#48505a]">
-                                <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">緊急時の連絡先</p>
-                                <p className="mt-2 leading-7">
-                                    身の危険や体調急変がある場合は、アプリ内通報よりも先に警察・救急へ連絡してください。
-                                </p>
-                                <div className="mt-3 flex flex-wrap gap-2">
-                                    <a
-                                        href="tel:110"
-                                        className="inline-flex items-center rounded-full bg-[#17202b] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#243140]"
-                                    >
-                                        警察 110
-                                    </a>
-                                    <a
-                                        href="tel:119"
-                                        className="inline-flex items-center rounded-full border border-[#d9c9ae] bg-white px-4 py-2 text-xs font-semibold text-[#17202b] transition hover:bg-[#fff8ee]"
-                                    >
-                                        救急 119
-                                    </a>
-                                </div>
-                            </div>
-                            {canOpenInterruptFlow ? (
-                                <Link
-                                    to={`/user/bookings/${booking.public_id}/interrupt`}
-                                    className="inline-flex w-full items-center justify-center rounded-full border border-[#d9c9ae] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee]"
-                                >
-                                    対応を中断する
-                                </Link>
-                            ) : null}
-                            {canOpenNoShowFlow ? (
-                                <Link
-                                    to={`/user/bookings/${booking.public_id}/no-show`}
-                                    className="inline-flex w-full items-center justify-center rounded-full border border-[#e6b36d] bg-[#fff8ee] px-5 py-3 text-sm font-semibold text-[#8c5b19] transition hover:bg-[#fff1d9]"
-                                >
-                                    来ない・連絡が取れない
-                                </Link>
-                            ) : null}
-                            {['payment_authorizing', 'requested', 'accepted', 'moving', 'arrived'].includes(booking.status) && !pendingTherapistNoShowReport ? (
-                                <Link
-                                    to={`/user/bookings/${booking.public_id}/cancel`}
-                                    className="inline-flex w-full items-center justify-center rounded-full border border-[#d9c9ae] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee]"
-                                >
-                                    キャンセル条件を確認
-                                </Link>
-                            ) : null}
-                            {['therapist_completed', 'completed', 'canceled'].includes(booking.status) && !booking.is_free_booking ? (
-                                <Link
-                                    to={`/user/bookings/${booking.public_id}/refund`}
-                                    className="inline-flex w-full items-center justify-center rounded-full border border-[#d9c9ae] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee]"
-                                >
-                                    返金申請を見る
-                                </Link>
-                            ) : null}
-                            {isReviewableStatus(booking.status) ? (
-                                <Link
-                                    to={`/user/bookings/${booking.public_id}/review`}
-                                    className="inline-flex w-full items-center justify-center rounded-full border border-[#d9c9ae] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee]"
-                                >
-                                    {booking.status === 'therapist_completed' ? 'レビューを書いて完了する' : 'レビューを書く'}
-                                </Link>
-                            ) : null}
-                            {booking.status === 'therapist_completed' ? (
-                                <button
-                                    type="button"
-                                    onClick={() => void handleCompleteConfirmation()}
-                                    disabled={isConfirmingCompletion}
-                                    className="inline-flex w-full items-center justify-center rounded-full border border-[#d9c9ae] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee] disabled:cursor-not-allowed disabled:opacity-60"
-                                >
-                                    {isConfirmingCompletion ? '確認中...' : 'レビューせずに完了を確認する'}
-                                </button>
-                            ) : null}
-                            {booking.message_thread.can_view ? (
-                                <Link
-                                    to={`/user/bookings/${booking.public_id}/messages`}
-                                    className="inline-flex w-full items-center justify-center rounded-full bg-[linear-gradient(168deg,#d2b179_0%,#b5894d_100%)] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:brightness-105"
-                                >
-                                    メッセージを見る
-                                </Link>
-                            ) : (
-                                <div className="rounded-[22px] border border-[#e8dccd] bg-[#f8f4ed] px-5 py-4 text-sm leading-7 text-[#68707a]">
-                                    タチキャスト側でこのチャットはクローズされました。履歴は表示できません。
-                                </div>
-                            )}
-                            <Link
-                                to={`/user/bookings/${booking.public_id}/report`}
-                                className="inline-flex w-full items-center justify-center rounded-full border border-[#d9c9ae] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee]"
-                            >
-                                通報する
-                            </Link>
+                        <div className="rounded-[20px] bg-white px-4 py-4">
+                            <p className="text-xs font-semibold tracking-wide text-[#7d6852]">タチキャストの提案時間</p>
+                            <p className="mt-2 text-sm font-semibold text-[#17202b]">
+                                {formatDateTime(booking.pending_adjustment_proposal.scheduled_start_at)} - {formatDateTime(booking.pending_adjustment_proposal.scheduled_end_at)}
+                            </p>
                         </div>
-                    </section>
-                </aside>
-            </div>
-        </div>
+                        <div className="rounded-[20px] bg-white px-4 py-4">
+                            <p className="text-xs font-semibold tracking-wide text-[#7d6852]">もとの金額</p>
+                            <p className="mt-2 text-sm font-semibold text-[#17202b]">
+                                {formatCurrency(booking.total_amount)}
+                            </p>
+                        </div>
+                        <div className="rounded-[20px] bg-white px-4 py-4">
+                            <p className="text-xs font-semibold tracking-wide text-[#7d6852]">提案後の金額</p>
+                            <p className="mt-2 text-sm font-semibold text-[#17202b]">
+                                {formatCurrency(booking.pending_adjustment_proposal.total_amount)}
+                            </p>
+                        </div>
+                    </div>
+                    <div className="mt-5 flex flex-col gap-3 sm:flex-row">
+                        <button
+                            type="button"
+                            onClick={() => void handleAcceptAdjustment()}
+                            disabled={isResolvingAdjustment}
+                            className="inline-flex items-center justify-center rounded-full bg-[#17202b] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#243140] disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                            {isResolvingAdjustment ? '確認中...' : 'この条件で進める'}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => void handleRejectAdjustment()}
+                            disabled={isResolvingAdjustment}
+                            className="inline-flex items-center justify-center rounded-full border border-[#d9c9ae] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee] disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                            今回は見送る
+                        </button>
+                    </div>
+                </article>
+            ) : null}
+
+            {pendingTherapistNoShowReport ? (
+                <article className="rounded-2xl border border-[#f0d6a4] bg-[#fff7e8] p-5 sm:p-6">
+                    <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">未着申告の確認</p>
+                    <h2 className="mt-2 text-lg font-bold text-[#17202b]">タチキャストから未着申告が届いています</h2>
+                    <p className="mt-2 text-sm leading-7 text-[#68707a]">
+                        タチキャストから「現地で待機したが会えなかった」という申告が届いています。請求はまだ確定していません。内容を確認して、今回は会えなかったか、または現地にいたかを選んでください。
+                    </p>
+                    <div className="mt-5 grid gap-4 md:grid-cols-2">
+                        <div className="rounded-[20px] bg-white px-4 py-4">
+                            <p className="text-xs font-semibold tracking-wide text-[#7d6852]">申告された時刻</p>
+                            <p className="mt-2 text-sm font-semibold text-[#17202b]">
+                                {formatDateTime(pendingTherapistNoShowReport.reported_at)}
+                            </p>
+                        </div>
+                        <div className="rounded-[20px] bg-white px-4 py-4">
+                            <p className="text-xs font-semibold tracking-wide text-[#7d6852]">タチキャストのメモ</p>
+                            <p className="mt-2 text-sm leading-7 text-[#17202b]">
+                                {pendingTherapistNoShowReport.reason_note || 'メモはありません。'}
+                            </p>
+                        </div>
+                    </div>
+                    <label className="mt-5 block space-y-2">
+                        <span className="text-sm font-semibold text-[#17202b]">異議がある場合のメモ</span>
+                        <textarea
+                            value={noShowDisputeNote}
+                            onChange={(event) => setNoShowDisputeNote(event.target.value)}
+                            rows={4}
+                            placeholder="例: 現地に到着しており、メッセージも送っていました。"
+                            className="w-full rounded-[18px] border border-[#d8c39b] bg-white px-4 py-3 text-sm leading-7 text-[#17202b] outline-none transition focus:border-[#b38a44]"
+                        />
+                    </label>
+                    <div className="mt-5 flex flex-col gap-3 sm:flex-row">
+                        <button
+                            type="button"
+                            onClick={() => void handleConfirmPendingNoShow()}
+                            disabled={isResolvingNoShow}
+                            className="inline-flex items-center justify-center rounded-full bg-[#17202b] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#243140] disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                            {isResolvingNoShow ? '確認中...' : '今回は会えなかった'}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => void handleDisputePendingNoShow()}
+                            disabled={isResolvingNoShow}
+                            className="inline-flex items-center justify-center rounded-full border border-[#d9c9ae] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee] disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                            {isResolvingNoShow ? '送信中...' : '私は現地にいた・異議を申し立てる'}
+                        </button>
+                    </div>
+                </article>
+            ) : null}
+
+            {booking.status === 'therapist_completed' ? (
+                <article className="rounded-2xl border border-[#ead8b8] bg-[#fff9ef] p-5 sm:p-6">
+                    <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">完了確認</p>
+                    <h2 className="mt-2 text-lg font-bold text-[#17202b]">対応終了の確認</h2>
+                    <p className="mt-2 text-sm leading-7 text-[#68707a]">
+                        タチキャストが対応終了を報告しています。問題がなければ、レビュー送信または完了確認でこの予約を完了にできます。
+                    </p>
+                    <div className="mt-5 flex flex-col gap-3 sm:flex-row">
+                        <Link
+                            to={`/user/bookings/${booking.public_id}/review`}
+                            className="inline-flex items-center justify-center rounded-full bg-[linear-gradient(168deg,#d2b179_0%,#b5894d_100%)] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:brightness-105"
+                        >
+                            レビューを書いて完了する
+                        </Link>
+                        <button
+                            type="button"
+                            onClick={() => void handleCompleteConfirmation()}
+                            disabled={isConfirmingCompletion}
+                            className="inline-flex items-center justify-center rounded-full border border-[#d9c9ae] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee] disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                            {isConfirmingCompletion ? '確認中...' : 'レビューせずに完了を確認する'}
+                        </button>
+                    </div>
+                </article>
+            ) : null}
+
+            {booking.status === 'moving' && booking.arrival_confirmation_code && !pendingTherapistNoShowReport && (
+                <section className="rounded-2xl border border-[#e9ddc7] bg-[#fffcf6] p-5 sm:p-6">
+                    <h2 className="font-bold">到着確認コード</h2>
+                    <p className="mt-2 text-sm leading-6 text-slate-600">タチキャストと合流したら、次の4桁を直接伝えてください。</p>
+                    <p className="mt-4 text-3xl font-bold tracking-[0.3em] tabular-nums">{booking.arrival_confirmation_code}</p>
+                </section>
+            )}
+        </BookingDetailView>
     );
 }
