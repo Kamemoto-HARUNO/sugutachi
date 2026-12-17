@@ -94,9 +94,20 @@ export const dmError = (error: unknown) =>
     error instanceof Error
         ? error.message
         : "読み込みに失敗しました。もう一度お試しください。";
-export function loadRelationship(token: string, role: MessageRole, id: string) {
+export type RelationshipTarget =
+    | { relationshipId: string; bookingId?: never }
+    | { bookingId: string; relationshipId?: never };
+
+export function loadRelationship(
+    token: string,
+    role: MessageRole,
+    target: RelationshipTarget,
+) {
+    const path = target.bookingId !== undefined
+        ? `for-booking/${target.bookingId}`
+        : target.relationshipId;
     return apiRequest<{ data: RelationshipPreview }>(
-        `/${role}/relationships/${id}`,
+        `/${role}/relationships/${path}`,
         { token },
     );
 }
