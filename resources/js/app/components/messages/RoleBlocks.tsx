@@ -4,6 +4,7 @@ import { useAuth } from "../../hooks/useAuth";
 import { apiRequest } from "../../lib/api";
 import {
     dmError,
+    onBlockChange,
     type DmParticipant,
     type MessageRole,
 } from "../../lib/directMessages";
@@ -39,8 +40,12 @@ export function RoleBlocks({ role }: { role: MessageRole }) {
     useEffect(() => {
         const c = new AbortController();
         void load(c.signal);
-        return () => c.abort();
-    }, [load]);
+        const unsubscribe = onBlockChange(role, () => void load(c.signal));
+        return () => {
+            c.abort();
+            unsubscribe();
+        };
+    }, [load, role]);
     return (
         <details className="group rounded-2xl border border-slate-200 bg-white">
             <summary className="flex min-h-14 cursor-pointer list-none items-center gap-2 rounded-2xl px-4 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b5894d] [&::-webkit-details-marker]:hidden">
@@ -99,7 +104,6 @@ export function RoleBlocks({ role }: { role: MessageRole }) {
                         <RelationshipBlockButton
                             role={role}
                             relationshipId={r.public_id}
-                            onChange={() => void load()}
                             className="min-h-10 shrink-0 rounded-full border border-slate-200 px-3 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 disabled:opacity-50"
                         >
                             解除

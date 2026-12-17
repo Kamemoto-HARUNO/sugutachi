@@ -112,7 +112,7 @@ export function MessagesPage({ role }: { role: MessageRole }) {
                         onClick={() =>
                             navigate(`/${role}/messages?tab=${value}`)
                         }
-                        className={`inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#b5894d] ${tab === value ? "bg-white font-bold text-[#17202b] shadow-sm" : "font-medium text-slate-500 hover:text-slate-900"}`}
+                        className={`inline-flex min-h-11 flex-1 items-center justify-center gap-1 rounded-lg px-1 py-2 text-sm min-[360px]:gap-2 min-[360px]:px-3 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#b5894d] ${tab === value ? "bg-white font-bold text-[#17202b] shadow-sm" : "font-medium text-slate-500 hover:text-slate-900"}`}
                     >
                         <span aria-hidden="true" className="h-4 w-4 shrink-0">
                             {tab === value && (

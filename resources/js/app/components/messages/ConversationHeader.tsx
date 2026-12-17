@@ -1,10 +1,12 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { MessageRole } from '../../lib/directMessages';
+import { BlockedBadge } from './BlockedBadge';
 
 export function ConversationHeader({
     role,
     name,
+    blockedByMe,
     avatar,
     kind,
     subtitle,
@@ -13,6 +15,7 @@ export function ConversationHeader({
 }: {
     role: MessageRole;
     name: string;
+    blockedByMe?: boolean;
     avatar?: ReactNode;
     kind: 'dm' | 'bookings';
     subtitle?: string;
@@ -70,7 +73,10 @@ export function ConversationHeader({
                 </span>
             )}
             <div className="min-w-0 flex-1">
-                <h1 className="truncate text-base font-bold">{name}</h1>
+                <h1 className="flex items-center gap-2 text-base font-bold">
+                    <span className="truncate">{name}</span>
+                    {blockedByMe && <BlockedBadge />}
+                </h1>
                 <p className="truncate text-xs text-slate-500">
                     {role === 'user' ? '利用者' : 'タチキャスト'}として・
                     {kind === 'dm' ? 'DM' : '予約の連絡'}
@@ -101,7 +107,7 @@ export function ConversationHeader({
                 {profileUrl ? (
                     <Link
                         to={profileUrl}
-                        aria-label={`${name}のプロフィールを見る`}
+                        aria-label={`${name}のプロフィールを見る${blockedByMe ? '（ブロック済み）' : ''}`}
                         className="flex min-w-0 flex-1 items-center gap-3 rounded-xl outline-none transition hover:opacity-75 focus-visible:ring-2 focus-visible:ring-[#b5894d]"
                     >
                         {identity}

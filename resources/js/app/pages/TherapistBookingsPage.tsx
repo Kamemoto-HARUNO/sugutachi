@@ -5,6 +5,7 @@ import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useToastOnMessage } from '../hooks/useToastOnMessage';
 import { ApiError, apiRequest, unwrapData } from '../lib/api';
+import { bookingStatusLabel, bookingStatusTone } from '../lib/bookingStatus';
 import { buildCurrentJstDateValue, buildJstDateValue, formatJstDateTime } from '../lib/datetime';
 import { formatCurrency, getServiceAddressLabel } from '../lib/discovery';
 import type { ApiEnvelope, BookingListRecord } from '../lib/types';
@@ -51,73 +52,6 @@ function normalizeRequestType(value: string | null): RequestTypeFilter {
 
 function normalizeSort(value: string | null): SortMode {
     return value === 'recent' ? 'recent' : 'upcoming';
-}
-
-function statusLabel(booking: Pick<BookingListRecord, 'status' | 'pending_adjustment_proposal' | 'pending_no_show_report'>): string {
-    if (booking.pending_no_show_report?.reported_by_role === 'therapist') {
-        return '利用者の返答待ち';
-    }
-
-    switch (booking.status) {
-        case 'payment_authorizing':
-            return '与信確認中';
-        case 'requested':
-            return booking.pending_adjustment_proposal ? '利用者の確認待ち' : '承諾待ち';
-        case 'accepted':
-            return '予約確定';
-        case 'moving':
-            return '移動中';
-        case 'arrived':
-            return '到着';
-        case 'in_progress':
-            return '対応中';
-        case 'therapist_completed':
-            return '利用者の完了確認待ち';
-        case 'completed':
-            return '完了';
-        case 'rejected':
-            return '辞退';
-        case 'expired':
-            return '期限切れ';
-        case 'payment_canceled':
-            return '与信取消';
-        case 'canceled':
-            return 'キャンセル';
-        case 'interrupted':
-            return '中断';
-        default:
-            return booking.status;
-    }
-}
-
-function statusTone(status: string): string {
-    switch (status) {
-        case 'completed':
-            return 'bg-[#e9f4ea] text-[#24553a]';
-        case 'therapist_completed':
-            return 'bg-[#fff2dd] text-[#8b5a16]';
-        case 'accepted':
-        case 'moving':
-        case 'arrived':
-        case 'in_progress':
-            return 'bg-[#eaf2ff] text-[#30527a]';
-        case 'rejected':
-        case 'expired':
-        case 'payment_canceled':
-        case 'canceled':
-        case 'interrupted':
-            return 'bg-[#f7e7e3] text-[#8c4738]';
-        default:
-            return 'bg-[#f1efe8] text-[#48505a]';
-    }
-}
-
-function bookingStatusTone(booking: Pick<BookingListRecord, 'status' | 'pending_no_show_report'>): string {
-    if (booking.pending_no_show_report?.reported_by_role === 'therapist') {
-        return 'bg-[#fff2dd] text-[#8b5a16]';
-    }
-
-    return statusTone(booking.status);
 }
 
 function requestTypeLabel(value: BookingListRecord['request_type']): string {
@@ -526,7 +460,7 @@ export function TherapistBookingsPage() {
                                     <div className="space-y-4">
                                         <div className="flex flex-wrap items-center gap-2">
                                             <span className={`rounded-full px-3 py-1 text-xs font-semibold ${bookingStatusTone(booking)}`}>
-                                                {statusLabel(booking)}
+                                                {bookingStatusLabel(booking, 'therapist')}
                                             </span>
                                             <span className="rounded-full bg-[#f5efe4] px-3 py-1 text-xs font-semibold text-[#48505a]">
                                                 {requestTypeLabel(booking.request_type)}

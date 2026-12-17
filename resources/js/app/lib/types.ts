@@ -1281,6 +1281,7 @@ export interface BookingLatestMessageSummary {
 }
 
 export interface BookingMessageThreadState {
+    blocked_by_me: boolean;
     is_closed: boolean;
     closed_at: string | null;
     closed_by_role: string | null;

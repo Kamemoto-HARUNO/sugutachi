@@ -1,3 +1,4 @@
+import { BlockedBadge } from '../components/messages/BlockedBadge';
 import { useConversationSearch } from '../hooks/useConversationSearch';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
@@ -9,12 +10,9 @@ import {
     buildBookingMessagesDetailPath,
     fetchBookingInboxThreads,
 } from '../lib/bookingMessages';
+import { bookingStatusLabel, bookingStatusTone } from '../lib/bookingStatus';
 import { formatJstDateTime } from '../lib/datetime';
 import type { BookingListRecord } from '../lib/types';
-
-function requestTypeLabel(value: BookingListRecord['request_type']): string {
-    return value === 'scheduled' ? '予定予約' : '今すぐ';
-}
 
 function formatDateTime(value: string | null): string {
     return (
@@ -250,15 +248,20 @@ export function BookingMessagesPage({ role }: { role: 'user' | 'therapist' }) {
                                         <p className="truncate font-semibold">
                                             {buildCounterpartyName(booking)}
                                         </p>
+                                        {booking.message_thread.blocked_by_me && <BlockedBadge />}
                                         {booking.unread_message_count > 0 && (
                                             <span className="h-2 w-2 shrink-0 rounded-full bg-[#d67c7c]">
                                                 <span className="sr-only">未読 {booking.unread_message_count}件</span>
                                             </span>
                                         )}
                                     </div>
-                                    <p className="mt-0.5 truncate text-xs text-slate-400">
-                                        {buildScheduleLine(booking)}
-                                    </p>
+                                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                                        <span className={`rounded-md px-2 py-0.5 font-semibold ${bookingStatusTone(booking)}`}>
+                                            <span className="sr-only">予約状況 </span>
+                                            {bookingStatusLabel(booking, role)}
+                                        </span>
+                                        <span className="text-slate-500">{buildScheduleLine(booking)}</span>
+                                    </div>
                                     <p
                                         className={`mt-1 ${booking.search_preview ? 'line-clamp-2' : 'truncate'} text-sm text-slate-600`}
                                     >
