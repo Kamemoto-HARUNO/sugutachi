@@ -87,6 +87,7 @@ import { BookingsPage } from './pages/BookingsPage';
 import { TherapistBookingMessagesPage } from './pages/TherapistBookingMessagesPage';
 import { TherapistOnboardingPage } from './pages/TherapistOnboardingPage';
 import { TherapistPricingPage } from './pages/TherapistPricingPage';
+import { TherapistMenusPage } from './pages/TherapistMenusPage';
 import { TherapistProfilePage } from './pages/TherapistProfilePage';
 import { TherapistRequestsPage } from './pages/TherapistRequestsPage';
 import { TherapistReviewsPage } from './pages/TherapistReviewsPage';
@@ -272,6 +273,7 @@ function AppRoutes() {
             <Route
                 element={<RoleRoute role="therapist" hasRole={hasRole} isAuthenticated={isAuthenticated} activeRole={activeRole} selectRole={selectRole} />}
             >
+                <Route path="/therapist/menus" element={<TherapistMenusPage />} />
                 <Route path="/therapist/bookings" element={<BookingsPage role="therapist" />} />
                 <Route path="/therapist/bookings/:publicId" element={<BookingDetailRoute role="therapist" />} />
                 <Route element={<MessagesLayout role="therapist" />}>
@@ -312,7 +314,6 @@ function AppRoutes() {
                     <Route path="stripe-connect" element={<TherapistStripeConnectPage />} />
                     <Route path="photos" element={<Navigate to="/therapist/profile#profile-photos" replace />} />
                     <Route path="profile" element={<TherapistProfilePage />} />
-                    <Route path="menus" element={<TherapistProfilePage tab="menus" />} />
                     <Route path="notifications" element={<NotificationsPage />} />
                     <Route path="pricing" element={<TherapistPricingPage />} />
                     <Route path="availability" element={<TherapistAvailabilityPage />} />
