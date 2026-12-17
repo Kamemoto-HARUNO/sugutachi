@@ -274,6 +274,7 @@ function AppRoutes() {
                 element={<RoleRoute role="therapist" hasRole={hasRole} isAuthenticated={isAuthenticated} activeRole={activeRole} selectRole={selectRole} />}
             >
                 <Route path="/therapist/menus" element={<TherapistMenusPage />} />
+                <Route path="/therapist/pricing" element={<TherapistPricingPage />} />
                 <Route path="/therapist/bookings" element={<BookingsPage role="therapist" />} />
                 <Route path="/therapist/bookings/:publicId" element={<BookingDetailRoute role="therapist" />} />
                 <Route element={<MessagesLayout role="therapist" />}>
@@ -315,7 +316,6 @@ function AppRoutes() {
                     <Route path="photos" element={<Navigate to="/therapist/profile#profile-photos" replace />} />
                     <Route path="profile" element={<TherapistProfilePage />} />
                     <Route path="notifications" element={<NotificationsPage />} />
-                    <Route path="pricing" element={<TherapistPricingPage />} />
                     <Route path="availability" element={<TherapistAvailabilityPage />} />
                     <Route path="favorites" element={<TherapistFavoritesPage />} />
                     <Route path="bases" element={<TherapistAvailabilityPage tab="bases" />} />
