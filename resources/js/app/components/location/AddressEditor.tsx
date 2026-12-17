@@ -62,7 +62,7 @@ export function AddressEditor({ address, first, finish }: Props) {
             !token ||
             !address ||
             busy ||
-            !window.confirm('「' + (address.label || places[address.place_type].label) + '」の住所を削除しますか？')
+            !window.confirm('「' + (address.label || places[address.place_type].label) + '」の住所を削除しますか？\n確定済みの予約には、確定時の住所が残ります。')
         )
             return;
         setBusy(true);
@@ -240,7 +240,7 @@ export function AddressEditor({ address, first, finish }: Props) {
                         </label>
                         {address && (
                             <p className={hint + ' mt-3'}>
-                                この住所で確定した予約がある場合、変更後の詳しい住所もその予約の相手に表示されます。別の場所は新しい住所として追加してください。
+                                ここで変更した住所は、確定済みの予約には反映されません。住所を削除しても、予約には確定時の住所とピンの位置が残ります。
                             </p>
                         )}
                         {first || address?.is_default ? (

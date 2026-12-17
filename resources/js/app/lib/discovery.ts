@@ -314,7 +314,7 @@ export function getTherapistBookingAddress(booking: BookingListRecord): ServiceA
 
 export function getBookingPlaceLabel(booking: BookingListRecord, role: 'user' | 'therapist'): string {
     const address = booking.service_address;
-    if (!address) return '未設定';
+    if (!address) return booking.confirmed_at ? '確定時の住所を確認できません' : '待ち合わせ場所は未設定';
     if (role === 'therapist' && !getTherapistBookingAddress(booking)) {
         return [address.prefecture, address.city].filter(Boolean).join('・') || '市区町村未設定';
     }

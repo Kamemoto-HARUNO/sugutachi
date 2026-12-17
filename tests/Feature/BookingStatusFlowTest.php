@@ -37,6 +37,77 @@ class BookingStatusFlowTest extends TestCase
         return CarbonImmutable::parse($dateTime, 'Asia/Tokyo')->utc();
     }
 
+    public function test_confirmed_meeting_place_survives_later_address_edits_and_deletion_for_both_parties(): void
+    {
+        [$user, $therapist, $booking] = $this->createRequestedBooking();
+        $userToken = $user->createToken('api')->plainTextToken;
+        $therapistToken = $therapist->createToken('api')->plainTextToken;
+        $path = "/api/bookings/{$booking->public_id}";
+        $saved = "/api/me/service-addresses/{$booking->serviceAddress->public_id}";
+
+        // An edit while the request is pending must be included at confirmation.
+        $original = $this->withToken($userToken)->patchJson($saved, [
+            'label' => 'Original place',
+            'postal_code' => '123-4567',
+            'prefecture' => '東京都',
+            'city' => '新宿区',
+            'address_line' => 'Original street',
+            'building' => 'Room 301',
+            'access_notes' => 'Original directions',
+            'lat' => 35.6895,
+            'lng' => 139.6917,
+        ])->assertOk()->json('data');
+
+        auth()->forgetGuards();
+        $this->withToken($therapistToken)->postJson("$path/accept")->assertOk();
+        $encrypted = $booking->refresh()->confirmed_address_encrypted;
+        $this->assertNotEmpty($encrypted);
+        $this->assertStringNotContainsString('Original place', $encrypted);
+        $this->assertStringNotContainsString('35.6895', $encrypted);
+        $this->assertArrayNotHasKey('confirmed_address_encrypted', $booking->toArray());
+
+        auth()->forgetGuards();
+        $this->withToken($userToken)->patchJson($saved, [
+            'label' => 'New place',
+            'place_type' => 'home',
+            'postal_code' => '765-4321',
+            'prefecture' => '福岡県',
+            'city' => '福岡市',
+            'address_line' => 'New street',
+            'building' => 'Room 402',
+            'access_notes' => 'New directions',
+            'lat' => 33.59,
+            'lng' => 130.40,
+        ])->assertOk()->assertJsonPath('data.label', 'New place');
+
+        foreach ([$userToken, $therapistToken] as $token) {
+            auth()->forgetGuards();
+            $this->withToken($token)->getJson($path)->assertOk()->assertJsonPath('data.service_address', $original);
+            $this->withToken($token)->getJson('/api/bookings')->assertOk()->assertJsonPath('data.0.service_address', $original);
+        }
+
+        auth()->forgetGuards();
+        $this->withToken($userToken)->deleteJson($saved)->assertNoContent();
+        $booking->update(['status' => Booking::STATUS_COMPLETED]);
+        foreach ([$userToken, $therapistToken] as $token) {
+            auth()->forgetGuards();
+            $this->withToken($token)->getJson($path)->assertOk()->assertJsonPath('data.service_address', $original);
+        }
+    }
+
+    public function test_deleted_address_cannot_be_confirmed(): void
+    {
+        [, $therapist, $booking] = $this->createRequestedBooking();
+        $booking->serviceAddress->delete();
+
+        $this->withToken($therapist->createToken('api')->plainTextToken)
+            ->postJson("/api/bookings/{$booking->public_id}/accept")->assertConflict();
+
+        $this->assertNull($booking->refresh()->confirmed_at);
+        $this->assertNull($booking->confirmed_address_encrypted);
+        $this->assertSame(Booking::STATUS_REQUESTED, $booking->status);
+    }
+
     public function test_therapist_and_user_can_advance_booking_statuses(): void
     {
         [$user, $therapist, $booking] = $this->createRequestedBooking();
@@ -694,6 +765,13 @@ class BookingStatusFlowTest extends TestCase
             'notification_type' => 'booking_adjustment_accepted',
             'channel' => 'in_app',
         ]);
+
+        $originalLat = $booking->serviceAddress->lat;
+        $booking->serviceAddress->update(['lat' => 35.123]);
+        auth()->forgetGuards();
+        $this->withToken($therapist->createToken('api')->plainTextToken)
+            ->getJson("/api/bookings/{$booking->public_id}")
+            ->assertOk()->assertJsonPath('data.service_address.lat', $originalLat);
     }
 
     public function test_user_can_reject_therapist_time_adjustment_and_cancel_request(): void

@@ -264,7 +264,7 @@ export function BookingDetailView({
                                     {!restricted && address && address !== place && (
                                         <p className="text-[13px] text-slate-600">{address}</p>
                                     )}
-                                    {restricted && (
+                                    {restricted && !booking.confirmed_at && (
                                         <p className="text-[13px] text-slate-600">
                                             {['requested', 'payment_authorizing'].includes(booking.status)
                                                 ? '詳しい住所と地図は予約確定後に表示されます。'

@@ -47,7 +47,10 @@ function AddressPrivacyNotice({ cancel, proceed }: { cancel: () => void; proceed
                         予約確定前に相手に伝わるのは、<strong>都道府県と市区町村だけ</strong>です。
                     </p>
                     <p className="mt-2">
-                        予約が確定すると、その予約の相手に詳しい住所、建物名・部屋番号、表示名、補足、ピンの位置が共有されます。
+                        予約が確定すると、その時点の住所、建物名・部屋番号、表示名、補足、ピンの位置が相手に共有されます。
+                    </p>
+                    <p className="mt-2 font-bold">
+                        その後、住所を変更・削除しても、確定済みの予約には確定時の情報が残ります。
                     </p>
                 </div>
             </div>

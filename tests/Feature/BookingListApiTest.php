@@ -12,6 +12,7 @@ use App\Models\Report;
 use App\Models\ServiceAddress;
 use App\Models\TherapistMenu;
 use App\Models\TherapistProfile;
+use App\Services\Bookings\BookingAddressSnapshot;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Crypt;
@@ -92,7 +93,8 @@ class BookingListApiTest extends TestCase
             $rows = collect($this->withToken($therapistToken)->getJson($endpoint)->assertOk()->json('data'))->keyBy('public_id');
             $this->assertSame($area, $rows[$request->public_id]['service_address']);
             // A previous confirmation for the same account and address must not unlock another request.
-            $this->assertSame('Secret room', $rows[$accepted->public_id]['service_address']['building']);
+            $this->assertSame('Hotel', $rows[$accepted->public_id]['service_address']['label']);
+            $this->assertNull($rows[$accepted->public_id]['service_address']['building']);
         }
 
         $this->withToken($therapistToken)->getJson('/api/me/therapist/booking-requests')
@@ -114,6 +116,31 @@ class BookingListApiTest extends TestCase
         $address->update(['prefecture' => 'non-public input', 'city' => 'Secret street 123']);
         $this->withToken($therapistToken)->getJson($detail)->assertOk()
             ->assertJsonPath('data.service_address', ['prefecture' => null, 'city' => null]);
+    }
+
+    public function test_backfill_only_uses_addresses_known_to_predate_confirmation_and_never_falls_back_to_live_data(): void
+    {
+        [, $therapist, $pending, $booking] = $this->createBookingListFixture();
+        $migration = require database_path('migrations/2026_12_17_000001_snapshot_confirmed_booking_addresses.php');
+        $address = $booking->serviceAddress;
+        $booking->update(['confirmed_address_encrypted' => null]);
+        $path = "/api/bookings/{$booking->public_id}";
+        $token = $therapist->createToken('api')->plainTextToken;
+
+        foreach ([$booking->confirmed_at->copy()->addSecond(), $booking->confirmed_at] as $updatedAt) {
+            $address->update(['updated_at' => $updatedAt]);
+            $migration->backfill();
+            $this->assertNull($booking->refresh()->confirmed_address_encrypted);
+            $this->withToken($token)->getJson($path)->assertOk()->assertJsonPath('data.service_address', null);
+        }
+
+        $address->update(['updated_at' => $booking->confirmed_at->copy()->subSecond()]);
+        $migration->backfill();
+        $this->assertNull($pending->refresh()->confirmed_address_encrypted);
+        $address->update(['label' => 'New home']);
+        $this->withToken($token)->getJson($path)->assertOk()->assertJsonPath('data.service_address.label', 'Hotel');
+        $booking->update(['confirmed_address_encrypted' => 'unreadable']);
+        $this->withToken($token)->getJson($path)->assertOk()->assertJsonPath('data.service_address', null);
     }
 
     public function test_unconfirmed_and_unsuccessful_bookings_do_not_disclose_the_meeting_place(): void
@@ -270,6 +297,7 @@ class BookingListApiTest extends TestCase
             'duration_minutes' => 90,
             'accepted_at' => now()->subMinutes(20),
             'confirmed_at' => now()->subMinutes(20),
+            'confirmed_address_encrypted' => BookingAddressSnapshot::encrypt($address->getRawOriginal()),
             'total_amount' => 18300,
             'therapist_net_amount' => 16200,
             'platform_fee_amount' => 1800,

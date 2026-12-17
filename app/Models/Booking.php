@@ -3,14 +3,17 @@
 namespace App\Models;
 
 use App\Models\Concerns\UsesPublicIdRouteKey;
+use App\Services\Bookings\BookingAddressSnapshot;
 use App\Services\DirectMessages\RelationshipPolicy;
 use Illuminate\Database\Eloquent\Attributes\Guarded;
+use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
 #[Guarded(['id'])]
+#[Hidden(['confirmed_address_encrypted'])]
 class Booking extends Model
 {
     use UsesPublicIdRouteKey;
@@ -220,6 +223,14 @@ class Booking extends Model
                 self::STATUS_INTERRUPTED,
                 self::STATUS_CANCELED,
             ], true);
+    }
+
+    public function meetingAddress(): ?ServiceAddress
+    {
+        // A missing or unreadable historical address must never reveal a later edit.
+        return $this->confirmed_at === null
+            ? $this->serviceAddress
+            : BookingAddressSnapshot::restore($this->confirmed_address_encrypted);
     }
 
     public function serviceAddress(): BelongsTo

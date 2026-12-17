@@ -96,9 +96,7 @@ export function BookingListItem({
                 </div>
                 <p className="mt-1.5 flex items-center gap-1.5 text-[13px] text-slate-600">
                     <BookingIcon name="pin" className="size-4" />
-                    {booking.service_address
-                        ? getBookingPlaceLabel(booking, role)
-                        : '待ち合わせ場所は未設定'}
+                    {getBookingPlaceLabel(booking, role)}
                 </p>
                 {step && (
                     <div

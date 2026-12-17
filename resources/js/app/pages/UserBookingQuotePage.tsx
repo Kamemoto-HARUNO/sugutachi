@@ -806,7 +806,7 @@ export function UserBookingQuotePage() {
                                     {selectedAddress ? getServiceAddressLabel(selectedAddress) : '未選択'}
                                 </p>
                                 <p className="mt-1 text-xs leading-5 text-slate-600">
-                                    予約が確定するまでは、相手には都道府県と市区町村だけが表示されます。確定後に詳しい住所とピンの位置を共有します。
+                                    予約が確定するまでは、相手には都道府県と市区町村だけが表示されます。確定すると、その時点の詳しい住所とピンの位置が共有されます。
                                 </p>
                             </div>
                             <div>

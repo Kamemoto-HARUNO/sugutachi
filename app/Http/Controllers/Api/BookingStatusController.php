@@ -67,7 +67,6 @@ class BookingStatusController extends Controller
             reasonCode: 'therapist_accepted',
             attributes: [
                 'accepted_at' => now(),
-                'confirmed_at' => now(),
                 'buffer_before_minutes' => $bufferBeforeMinutes,
                 'buffer_after_minutes' => $bufferAfterMinutes,
                 'request_expires_at' => null,
