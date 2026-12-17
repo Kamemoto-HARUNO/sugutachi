@@ -1,4 +1,6 @@
-import { BookingDetailView, BookingIcon, BookingPanel, bookingTime } from '../components/booking/BookingDetailView';
+import { bookingTime } from '../lib/bookingTime';
+import { BookingIcon } from '../components/booking/BookingIcon';
+import { BookingDetailView, BookingPanel } from '../components/booking/BookingDetailView';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { LoadingScreen } from '../components/LoadingScreen';
