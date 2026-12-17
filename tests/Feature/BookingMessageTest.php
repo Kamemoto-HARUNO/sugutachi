@@ -361,6 +361,7 @@ class BookingMessageTest extends TestCase
             ->assertOk()
             ->assertJsonPath('meta.message_thread.is_closed', true)
             ->assertJsonPath('meta.message_thread.can_view', true)
+            ->assertJsonPath('meta.message_thread.blocked_by_me', false)
             ->assertJsonPath('meta.message_thread.can_send', false);
 
         $therapistMessage = collect($therapistMessages->json('data'))

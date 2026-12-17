@@ -27,11 +27,27 @@ class RelationshipPolicy
 
     public function blocked(int $userId, int $therapistId): bool
     {
-        return RoleRelationship::query()->where('user_account_id', $userId)->where('therapist_account_id', $therapistId)
-            ->where(fn ($q) => $q->whereNotNull('user_blocked_at')->orWhereNotNull('therapist_blocked_at'))->exists()
+        return $this->blockState($userId, $therapistId)['contact_unavailable'];
+    }
+
+    /** @return array{contact_unavailable: bool, blocked_by_me: bool} */
+    public function blockState(int $userId, int $therapistId, ?string $role = null): array
+    {
+        $relationship = RoleRelationship::query()
+            ->where('user_account_id', $userId)
+            ->where('therapist_account_id', $therapistId)
+            ->where(fn ($q) => $q->whereNotNull('user_blocked_at')->orWhereNotNull('therapist_blocked_at'))
+            ->first(['user_blocked_at', 'therapist_blocked_at']);
+        $unavailable = $relationship !== null
             || AccountBlock::query()->where(fn ($q) => $q
                 ->where(fn ($q) => $q->where('blocker_account_id', $userId)->where('blocked_account_id', $therapistId))
                 ->orWhere(fn ($q) => $q->where('blocker_account_id', $therapistId)->where('blocked_account_id', $userId)))->exists();
+
+        return [
+            'contact_unavailable' => $unavailable,
+            'blocked_by_me' => in_array($role, ['user', 'therapist'], true)
+                && $relationship?->getAttribute($role.'_blocked_at') !== null,
+        ];
     }
 
     public function assertAllowed(int $userId, int $therapistId): void

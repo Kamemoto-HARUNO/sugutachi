@@ -161,7 +161,6 @@ export function UserBookingReportPage() {
                     <RelationshipBlockButton
                         role={role}
                         relationshipId={relationship.public_id}
-                        onChange={() => {}}
                     />
                 </section>
             )}

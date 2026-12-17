@@ -67,6 +67,46 @@ class DirectMessageTest extends TestCase
         $this->asAccount($a)->postJson('/api/user/direct-messages/'.$one['thread']['public_id'].'/messages', ['body' => '追記', 'client_message_id' => 'next'])->assertConflict();
     }
 
+    public function test_only_the_blocking_role_sees_the_badge_in_dm_and_booking_conversations(): void
+    {
+        $user = $this->dual('A');
+        $cast = $this->dual('B');
+        $thread = $this->start($user, $cast)->assertCreated()->json('data.thread');
+        $this->start($cast, $user)->assertCreated();
+        $booking = $this->booking($user, $cast, 'completed');
+        $this->booking($cast, $user, 'completed');
+
+        $this->asAccount($user)->postJson('/api/user/relationships/'.$thread['relationship_id'].'/block', ['confirm' => true])->assertOk();
+        foreach ([[$user, 'user', true], [$cast, 'therapist', false]] as [$actor, $role, $expected]) {
+            $this->asAccount($actor)->getJson("/api/{$role}/direct-messages")->assertOk()
+                ->assertJsonPath('data.0.blocked_by_me', $expected);
+            $this->getJson("/api/{$role}/direct-messages/".$thread['public_id'])->assertOk()
+                ->assertJsonPath('meta.thread.blocked_by_me', $expected);
+            $this->getJson("/api/bookings?role={$role}")->assertOk()
+                ->assertJsonPath('data.0.message_thread.blocked_by_me', $expected);
+            $this->getJson("/api/bookings/{$booking->public_id}/messages")->assertOk()
+                ->assertJsonPath('meta.message_thread.blocked_by_me', $expected)
+                ->assertJsonPath('meta.message_thread.can_send', false);
+        }
+
+        $this->asAccount($user)->getJson('/api/therapist/direct-messages')->assertOk()
+            ->assertJsonPath('data.0.blocked_by_me', false);
+        $this->getJson('/api/bookings?role=therapist')->assertOk()
+            ->assertJsonPath('data.0.message_thread.blocked_by_me', false);
+
+        $this->asAccount($cast)->postJson('/api/therapist/relationships/'.$thread['relationship_id'].'/block', ['confirm' => true])->assertOk();
+        $this->getJson('/api/therapist/direct-messages')->assertOk()
+            ->assertJsonPath('data.0.blocked_by_me', true);
+        $this->getJson("/api/bookings/{$booking->public_id}")->assertOk()
+            ->assertJsonPath('data.message_thread.blocked_by_me', true);
+        $this->asAccount($user)->deleteJson('/api/user/relationships/'.$thread['relationship_id'].'/block')->assertOk();
+        $this->getJson('/api/user/direct-messages')->assertOk()
+            ->assertJsonPath('data.0.blocked_by_me', false);
+        $this->getJson("/api/bookings/{$booking->public_id}")->assertOk()
+            ->assertJsonPath('data.message_thread.blocked_by_me', false)
+            ->assertJsonPath('data.message_thread.can_send', false);
+    }
+
     public function test_new_role_block_preserves_reverse_direction_and_legacy_block_is_retained(): void
     {
         $a = $this->dual('A');

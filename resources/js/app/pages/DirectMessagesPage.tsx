@@ -1,3 +1,4 @@
+import { BlockedBadge } from "../components/messages/BlockedBadge";
 import { MessageSelect } from "../components/messages/MessageSelect";
 import { useConversationSearch } from "../hooks/useConversationSearch";
 import { RoleBlocks } from "../components/messages/RoleBlocks";
@@ -8,6 +9,7 @@ import { apiRequest } from "../lib/api";
 import {
     dmBase,
     dmError,
+    onBlockChange,
     type DmSettings,
     type DmThread,
     type MessageRole,
@@ -149,6 +151,20 @@ export function DirectMessagesPage({ role }: { role: MessageRole }) {
             clearInterval(timer);
         };
     }, [load]);
+    useEffect(
+        () =>
+            onBlockChange(role, ({ relationshipId, blockedByMe }) => {
+                // The regular inbox refresh only replaces the first page.
+                setThreads((rows) =>
+                    rows.map((row) =>
+                        row.relationship_id === relationshipId
+                            ? { ...row, blocked_by_me: blockedByMe }
+                            : row,
+                    ),
+                );
+            }),
+        [role],
+    );
     async function updateSettings(change: Partial<DmSettings>) {
         setSaving(true);
         setError("");
@@ -314,10 +330,15 @@ export function DirectMessagesPage({ role }: { role: MessageRole }) {
                             )}
                             <div className="min-w-0 flex-1">
                                 <p className="flex items-center gap-2 font-semibold">
-                                    <span className="truncate">{t.counterparty.display_name}</span>
+                                    <span className="truncate">
+                                        {t.counterparty.display_name}
+                                    </span>
+                                    {t.blocked_by_me && <BlockedBadge />}
                                     {t.unread_count > 0 && (
                                         <span className="h-2 w-2 shrink-0 rounded-full bg-[#d67c7c]">
-                                            <span className="sr-only">未読 {t.unread_count}件</span>
+                                            <span className="sr-only">
+                                                未読 {t.unread_count}件
+                                            </span>
                                         </span>
                                     )}
                                 </p>
