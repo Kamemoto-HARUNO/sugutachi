@@ -4,6 +4,7 @@ import {
     ConversationActionIcon,
     conversationActionClass,
 } from './ConversationActionIcon';
+import { RelationshipBlockButton } from './RelationshipBlockButton';
 
 export function BookingConversationDetails({
     role,
@@ -92,6 +93,16 @@ export function BookingConversationDetails({
                     <ConversationActionIcon kind="refresh" />
                     {isRefreshing ? '更新中...' : '最新の状態に更新'}
                 </button>
+                <RelationshipBlockButton
+                    key={bookingId}
+                    role={role}
+                    bookingId={bookingId}
+                    onChanged={onRefresh}
+                    className={conversationActionClass}
+                >
+                    <ConversationActionIcon kind="block" />
+                    <span>ブロック設定</span>
+                </RelationshipBlockButton>
                 {role === 'therapist' ? (
                     <Link
                         to="/therapist/bookings"
@@ -121,7 +132,7 @@ export function BookingConversationDetails({
                         className={`${conversationActionClass} text-[#9a4b35]`}
                         data-close-conversation-menu
                     >
-                        <ConversationActionIcon kind="block" />
+                        <ConversationActionIcon kind="close" />
                         {isClosingThread
                             ? 'クローズ中...'
                             : 'チャットをクローズ'}
