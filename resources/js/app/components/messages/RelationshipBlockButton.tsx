@@ -7,18 +7,20 @@ import {
     loadRelationship,
     type MessageRole,
     type RelationshipPreview,
+    type RelationshipTarget,
 } from "../../lib/directMessages";
 
 export function RelationshipBlockButton({
     role,
-    relationshipId,
     className,
     children,
-}: {
+    onChanged,
+    ...target
+}: RelationshipTarget & {
     role: MessageRole;
-    relationshipId: string;
     className?: string;
     children?: ReactNode;
+    onChanged?: () => void;
 }) {
     const { token } = useAuth();
     const dialog = useRef<HTMLDialogElement>(null);
@@ -33,9 +35,7 @@ export function RelationshipBlockButton({
         setBusy(true);
         setError("");
         try {
-            setPreview(
-                (await loadRelationship(token, role, relationshipId)).data,
-            );
+            setPreview((await loadRelationship(token, role, target)).data);
         } catch (e) {
             setError(dmError(e));
         } finally {
@@ -48,7 +48,7 @@ export function RelationshipBlockButton({
         setError("");
         try {
             const { data } = await apiRequest<{ data: RelationshipPreview }>(
-                `/${role}/relationships/${relationshipId}/block`,
+                `/${role}/relationships/${preview.public_id}/block`,
                 {
                     token,
                     method: preview.blocked_by_me ? "DELETE" : "POST",
@@ -58,9 +58,10 @@ export function RelationshipBlockButton({
             setPreview(null);
             dmChanged({
                 role,
-                relationshipId,
+                relationshipId: data.public_id,
                 blockedByMe: data.blocked_by_me,
             });
+            onChanged?.();
         } catch (e) {
             setError(dmError(e));
         } finally {
@@ -77,7 +78,7 @@ export function RelationshipBlockButton({
             >
                 {children ?? "ブロック設定"}
             </button>
-            {error && (
+            {error && !preview && (
                 <p role="alert" className="text-sm text-red-700">
                     {error}
                 </p>
@@ -126,6 +127,11 @@ export function RelationshipBlockButton({
                         {!preview.blocked_by_me && role === "user" && (
                             <p className="text-sm">
                                 予約をキャンセルする場合は予約詳細からお手続きください。利用者側のキャンセル条件が適用されます。
+                            </p>
+                        )}
+                        {error && (
+                            <p role="alert" className="mt-3 text-sm text-red-700">
+                                {error}
                             </p>
                         )}
                         <div className="mt-5 flex flex-wrap gap-3">

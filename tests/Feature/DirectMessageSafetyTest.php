@@ -48,6 +48,36 @@ class DirectMessageSafetyTest extends TestCase
         return PaymentIntent::create(['booking_id' => $booking->id, 'payer_account_id' => $booking->user_account_id, 'stripe_payment_intent_id' => 'pi_'.$booking->public_id, 'status' => $status, 'amount' => 12300]);
     }
 
+    public function test_booking_participants_can_preview_block_and_unblock_without_a_dm_thread(): void
+    {
+        $user = $this->dual('A');
+        $cast = $this->dual('B');
+        $booking = $this->booking($user, $cast);
+        $preview = "/relationships/for-booking/{$booking->public_id}";
+
+        $this->asAccount($user)->getJson('/api/therapist'.$preview)->assertNotFound();
+        $this->asAccount($cast)->getJson('/api/user'.$preview)->assertNotFound();
+        foreach ([[$user, 'user'], [$cast, 'therapist']] as [$actor, $role]) {
+            $response = $this->asAccount($actor)->getJson("/api/{$role}".$preview)
+                ->assertOk()->assertJsonPath('data.blocked_by_me', false)
+                ->assertJsonCount($role === 'therapist' ? 1 : 0, 'data.affected_bookings');
+            if ($role === 'therapist') {
+                $response->assertJsonPath('data.affected_bookings.0.public_id', $booking->public_id)
+                    ->assertJsonPath('data.affected_bookings.0.requires_review', false);
+            }
+            $this->assertSame('accepted', $booking->fresh()->status);
+
+            $block = "/api/{$role}/relationships/".$response->json('data.public_id').'/block';
+            $this->postJson($block, ['confirm' => true])->assertOk()->assertJsonPath('data.blocked_by_me', true);
+            $this->getJson("/api/bookings/{$booking->public_id}/messages")->assertOk()
+                ->assertJsonPath('meta.message_thread.blocked_by_me', true)
+                ->assertJsonPath('meta.message_thread.can_send', false);
+            $this->deleteJson($block)->assertOk()->assertJsonPath('data.blocked_by_me', false);
+            $this->assertSame($role === 'therapist' ? 'canceled' : 'accepted', $booking->fresh()->status);
+        }
+        $this->assertDatabaseCount('direct_message_threads', 0);
+    }
+
     public function test_cast_block_cancels_all_pre_start_bookings_but_preserves_reverse_and_completed(): void
     {
         $a = $this->dual('A');
