@@ -6,6 +6,7 @@ use App\Models\Account;
 use App\Models\AppNotification;
 use App\Models\BookingMessage;
 use App\Models\DirectMessage;
+use App\Services\Notifications\BookingNotificationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -79,6 +80,69 @@ class NotificationInboxTest extends TestCase
         $this->asAccount($b)->postJson('/api/notifications/'.$cardId.'/read?role=therapist')->assertOk();
         $this->assertSame(2, DirectMessage::whereNull('read_at')->count());
         $this->getJson('/api/notifications?role=therapist')->assertJsonCount(1, 'data')->assertJsonPath('data.0.unread_message_count', 1)->assertJsonPath('data.0.is_read', false);
+    }
+
+    public function test_booking_detail_only_offers_unread_confirmations_for_the_viewing_participant(): void
+    {
+        $user = $this->dual('A');
+        $cast = $this->dual('B');
+        $booking = $this->booking($user, $cast);
+        $other = $this->booking($user, $cast);
+        $notifier = app(BookingNotificationService::class);
+        $notifier->notifyAccepted($booking);
+        $notifier->notifyTherapistConfirmed($booking);
+        $notifier->notifyAccepted($other);
+        $data = ['booking_public_id' => $booking->public_id, 'target_role' => 'user'];
+        $this->notice($user, $data, 'booking_message_received');
+        $this->notice($user, $data, 'booking_refunded');
+        $this->notice($user, $data, 'booking_adjustment_proposed');
+        $this->notice($user, $data, 'booking_moving');
+        $accepted = AppNotification::where('notification_type', 'booking_accepted')->oldest('id')->firstOrFail();
+        $confirmed = AppNotification::where('notification_type', 'booking_confirmed')->firstOrFail();
+
+        $path = "/api/bookings/{$booking->public_id}";
+        $this->asAccount($user)->getJson($path)->assertOk()->assertJsonMissingPath('data.unread_status_notification_ids');
+        $this->getJson($path.'?notification_role=therapist')->assertOk()->assertJsonPath('data.unread_status_notification_ids', []);
+        $this->getJson($path.'?notification_role=user')->assertOk()->assertJsonPath('data.unread_status_notification_ids', [$accepted->id]);
+        $this->assertNull($accepted->refresh()->read_at);
+        $this->postJson("/api/notifications/{$accepted->id}/read?role=user")->assertOk();
+        $this->getJson($path.'?notification_role=user')->assertJsonPath('data.unread_status_notification_ids', []);
+        $this->assertSame(1, AppNotification::whereNotNull('read_at')->count());
+        $this->assertNull($confirmed->refresh()->read_at);
+        $this->asAccount($cast)->getJson($path.'?notification_role=therapist')->assertOk()
+            ->assertJsonPath('data.unread_status_notification_ids', [$confirmed->id]);
+        $this->postJson("/api/notifications/{$confirmed->id}/read?role=therapist")->assertOk();
+        $this->getJson('/api/me/unread-summary')->assertJsonPath('data.roles.therapist.notifications', 0);
+        $this->asAccount($this->dual('C'))->getJson($path.'?notification_role=user')->assertNotFound();
+    }
+
+    public function test_booking_detail_snapshot_cannot_clear_a_new_cancellation_or_another_booking(): void
+    {
+        $user = $this->dual('A');
+        $cast = $this->dual('B');
+        $booking = $this->booking($user, $cast);
+        $notifier = app(BookingNotificationService::class);
+        $notifier->notifyAdjustmentAccepted($booking);
+        $other = $this->booking($user, $cast, 'canceled');
+        $notifier->notifyCanceled($other, $cast->id);
+        $path = "/api/bookings/{$booking->public_id}";
+        $castPath = $path.'?notification_role=therapist';
+        $ids = $this->asAccount($cast)->getJson($castPath)->assertOk()
+            ->assertJsonCount(1, 'data.unread_status_notification_ids')->json('data.unread_status_notification_ids');
+        $this->assertSame('booking_adjustment_accepted', AppNotification::findOrFail($ids[0])->notification_type);
+
+        $booking->update(['status' => 'canceled', 'canceled_at' => now()]);
+        $notifier->notifyCanceled($booking, $cast->id);
+        $notifier->notifyCanceled($booking, $user->id);
+        $this->postJson("/api/notifications/{$ids[0]}/read?role=therapist")->assertOk();
+        $this->assertSame(3, AppNotification::whereNull('read_at')->count());
+        foreach (['therapist' => $cast, 'user' => $user] as $role => $actor) {
+            $id = $this->asAccount($actor)->getJson($path.'?notification_role='.$role)->assertOk()
+                ->assertJsonCount(1, 'data.unread_status_notification_ids')->json('data.unread_status_notification_ids.0');
+            $this->postJson("/api/notifications/{$id}/read?role={$role}")->assertOk();
+            $this->getJson($path.'?notification_role='.$role)->assertJsonPath('data.unread_status_notification_ids', []);
+        }
+        $this->assertSame($other->public_id, AppNotification::whereNull('read_at')->sole()->data_json['booking_public_id']);
     }
 
     public function test_read_all_is_bounded_to_the_rendered_snapshot(): void

@@ -1,3 +1,4 @@
+import { ReadVisibleMessage } from "../components/messages/ReadVisibleMessage";
 import { MessageReactions } from "../components/messages/MessageReactions";
 import {
     ConversationActionIcon,
@@ -134,53 +135,15 @@ function MessageBubble({
     role: MessageRole;
     thread: DmThread | null;
     token: string;
-    onRead: (id: string) => void;
+    onRead: (id: string) => Promise<boolean>;
     onDelete: (m: DmMessage) => void;
     onReport: (m: DmMessage) => void;
     onImageLoad: () => void;
 }) {
-    const element = useRef<HTMLDivElement>(null);
-    useEffect(() => {
-        if (
-            !element.current ||
-            message.is_own ||
-            message.is_read ||
-            message.is_deleted
-        )
-            return;
-        let visible = false;
-        let timer: number | undefined;
-        const update = () => {
-            clearTimeout(timer);
-            if (visible && !document.hidden)
-                timer = window.setTimeout(() => onRead(message.public_id), 500);
-        };
-        const observer = new IntersectionObserver(
-            (entries) => {
-                visible = entries.some(
-                    (e) => e.isIntersecting && e.intersectionRatio >= 0.6,
-                );
-                update();
-            },
-            { threshold: 0.6 },
-        );
-        observer.observe(element.current);
-        document.addEventListener("visibilitychange", update);
-        return () => {
-            clearTimeout(timer);
-            observer.disconnect();
-            document.removeEventListener("visibilitychange", update);
-        };
-    }, [
-        message.public_id,
-        message.is_own,
-        message.is_read,
-        message.is_deleted,
-        onRead,
-    ]);
     return (
-        <div
-            ref={element}
+        <ReadVisibleMessage
+            unread={!message.is_own && !message.is_read && !message.is_deleted}
+            onRead={() => onRead(message.public_id)}
             data-dm-id={message.public_id}
             className={`flex ${message.is_own ? "justify-end" : "justify-start"}`}
         >
@@ -243,7 +206,7 @@ function MessageBubble({
                     </div>
                 </MessageReactions>
             </div>
-        </div>
+        </ReadVisibleMessage>
     );
 }
 
@@ -462,28 +425,30 @@ function DirectMessageConversation({
         [role, thread?.relationship_id, refresh],
     );
     const markRead = useCallback(
-        (id: string) => {
-            if (!token || !threadId || reading.current.has(id)) return;
+        async (id: string) => {
+            if (!token || !threadId || reading.current.has(id)) return false;
             reading.current.add(id);
-            void apiRequest(`${dmBase(role)}/${threadId}/read`, {
-                token,
-                method: "POST",
-                body: { message_ids: [id] },
-            })
-                .then(() => {
-                    if (alive.current) {
-                        setMessages((old) =>
-                            old.map((m) =>
-                                m.public_id === id
-                                    ? { ...m, is_read: true }
-                                    : m,
-                            ),
-                        );
-                        dmChanged();
-                    }
-                })
-                .catch(() => {})
-                .finally(() => reading.current.delete(id));
+            try {
+                await apiRequest(`${dmBase(role)}/${threadId}/read`, {
+                    token,
+                    method: "POST",
+                    body: { message_ids: [id] },
+                });
+                if (alive.current) {
+                    setMessages((old) =>
+                        old.map((m) =>
+                            m.public_id === id ? { ...m, is_read: true } : m,
+                        ),
+                    );
+                }
+                dmChanged();
+                return true;
+            } catch {
+                // ReadVisibleMessage retries only while the message is visible.
+                return false;
+            } finally {
+                reading.current.delete(id);
+            }
         },
         [token, threadId, role],
     );
@@ -768,6 +733,7 @@ function DirectMessageConversation({
                 </p>
             )}
             <div
+                data-message-scroll
                 ref={messageListRef}
                 className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-5 sm:px-6"
                 onScroll={(event) => {

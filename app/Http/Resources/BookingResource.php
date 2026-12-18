@@ -22,6 +22,7 @@ class BookingResource extends JsonResource
         return [
             'public_id' => $this->public_id,
             'status' => $this->status,
+            'unread_status_notification_ids' => $this->whenHas('unread_status_notification_ids'),
             'request_type' => $this->is_on_demand ? 'on_demand' : 'scheduled',
             'is_on_demand' => $this->is_on_demand,
             'is_free_booking' => $this->isFreeBooking(),

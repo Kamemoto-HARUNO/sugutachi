@@ -19,6 +19,7 @@ use App\Services\Campaigns\CampaignService;
 use App\Services\DirectMessages\ConversationSearch;
 use App\Services\DirectMessages\RelationshipPolicy;
 use App\Services\Notifications\BookingNotificationService;
+use App\Services\Notifications\NotificationInbox;
 use App\Services\Scheduling\PublicAvailabilityWindowCalculator;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -303,6 +304,16 @@ class BookingController extends Controller
             $booking->user_account_id === $accountId || $booking->therapist_account_id === $accountId,
             404
         );
+
+        // Only the detail screen requests this snapshot. Fetching a booking never marks it read.
+        $role = $request->query('notification_role');
+        if (in_array($role, ['user', 'therapist'], true)
+            && $request->user()->roleAssignments()->where('role', $role)->where('status', 'active')->whereNull('revoked_at')->exists()) {
+            $booking->setAttribute(
+                'unread_status_notification_ids',
+                app(NotificationInbox::class)->unreadBookingStatusIds($booking, $accountId, $role),
+            );
+        }
 
         return new BookingResource($booking->load([
             'availabilitySlot',

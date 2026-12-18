@@ -38,7 +38,13 @@ export function ModeBar() {
         selectRole(next);
         // Public browsing stays on the same page; role-specific tasks go to a safe entry.
         if (routeRole && location.pathname !== '/user/therapists') {
-            navigate(messages && next !== 'admin' ? `/${next}/messages` + (support ? '?tab=support' : '') : getRoleDashboardPath(next));
+            if (location.pathname.endsWith('/notifications')) {
+                navigate(`/${next}/notifications`);
+            } else if (messages && next !== 'admin') {
+                navigate(`/${next}/messages` + (support ? '?tab=support' : ''));
+            } else {
+                navigate(getRoleDashboardPath(next));
+            }
         }
         setOpen(false);
     }

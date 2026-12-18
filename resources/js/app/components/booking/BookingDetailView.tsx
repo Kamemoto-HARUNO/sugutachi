@@ -3,6 +3,10 @@ import { Link, useLocation } from 'react-router-dom';
 import { bookingStatusLabel, bookingStatusTone } from '../../lib/bookingStatus';
 import { canOpenBookingInterruptFlow, canOpenBookingNoShowFlow } from '../../lib/bookingTrouble';
 import { bookingTime } from '../../lib/bookingTime';
+import { useAuth } from '../../hooks/useAuth';
+import { useNotifications } from '../../hooks/useNotifications';
+import { useVisibleRead } from '../../hooks/useVisibleRead';
+import { ApiError, apiRequest } from '../../lib/api';
 import { BookingIcon } from './BookingIcon';
 import { formatJstDateTime } from '../../lib/datetime';
 import { getBookingPlaceLabel, getTherapistBookingAddress } from '../../lib/discovery';
@@ -184,6 +188,21 @@ export function BookingDetailView({
     cancellation?: ReactNode;
 }) {
     const { state } = useLocation();
+    const { token } = useAuth();
+    const { refreshNotificationSummary } = useNotifications();
+    const ids = booking.unread_status_notification_ids ?? [];
+    const statusRef = useVisibleRead<HTMLSpanElement>(
+        token && ids.length ? `${role}:${booking.public_id}:${booking.status}:${ids.join(',')}` : null,
+        async () => {
+            const results = await Promise.allSettled(ids.map(id =>
+                apiRequest(`/notifications/${id}/read?role=${role}`, { token, method: 'POST' })
+            ));
+            if (results.some(result => result.status === 'fulfilled')) void refreshNotificationSummary();
+            // Do not retry revoked access or removed notifications.
+            return results.every(result => result.status === 'fulfilled' ||
+                (result.reason instanceof ApiError && [401, 403, 404].includes(result.reason.status)));
+        },
+    );
     const listSearch = typeof state?.bookingListSearch === 'string' ? state.bookingListSearch : '';
     const cast = role === 'therapist';
     const name = (!cast && booking.therapist_profile?.public_name) || booking.counterparty?.display_name || '確認中';
@@ -233,7 +252,7 @@ export function BookingDetailView({
                                 {date}
                                 {booking.request_type === 'on_demand' && ' · 今すぐ'}
                             </span>
-                            <span className={`rounded-full px-3 py-1 text-xs font-bold ${bookingStatusTone(booking)}`}>
+                            <span ref={statusRef} className={`rounded-full px-3 py-1 text-xs font-bold ${bookingStatusTone(booking)}`}>
                                 {bookingStatusLabel(booking, role)}
                             </span>
                         </div>
