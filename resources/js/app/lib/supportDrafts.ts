@@ -1,0 +1,49 @@
+import { useSyncExternalStore } from 'react';
+import type { PreparedBookingMessageImage } from './bookingMessageImages';
+
+interface Draft {
+    body: string;
+    title: string;
+    category: string;
+    image: PreparedBookingMessageImage | null;
+    busy: 'sending' | 'preparing' | null;
+    error: string;
+}
+
+const initial: Draft = { body: '', title: '', category: 'service', image: null, busy: null, error: '' };
+// Keep files and text in this tab only. Async completions may only update the snapshot they started from.
+const drafts = new Map<string, Draft>();
+const listeners = new Set<() => void>();
+function subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => {
+        listeners.delete(listener);
+    };
+}
+export function clearSupportDrafts() {
+    drafts.clear();
+    listeners.forEach((listener) => listener());
+}
+
+export function useSupportDraft(account: string, role: string, id: string) {
+    const key = JSON.stringify([account, role, id]);
+    const current = () => drafts.get(key) ?? initial;
+    const draft = useSyncExternalStore(subscribe, current);
+    function change(patch: Partial<Draft>, expected = draft) {
+        if (current() !== expected) return;
+        const value = { ...expected, ...patch };
+        if (
+            !value.body &&
+            !value.image &&
+            !value.title &&
+            !value.busy &&
+            !value.error &&
+            value.category === 'service'
+        ) {
+            drafts.delete(key);
+        } else drafts.set(key, value);
+        listeners.forEach((listener) => listener());
+        return value;
+    }
+    return { draft, change, reset: (expected: Draft) => change(initial, expected) };
+}

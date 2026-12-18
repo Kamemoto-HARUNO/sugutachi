@@ -1,12 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
-import { ApiError } from '../../lib/api';
-import { fetchSupportTickets, supportTicketRefreshEvent } from '../../lib/supportTickets';
+import { useNotifications } from '../../hooks/useNotifications';
 
 interface SupportCenterButtonProps {
     className?: string;
     compact?: boolean;
-    onClick: () => void;
+    onClick?: () => void;
 }
 
 function badgeLabel(unreadCount: number): string {
@@ -14,47 +13,19 @@ function badgeLabel(unreadCount: number): string {
 }
 
 export function SupportCenterButton({ className = '', compact = false, onClick }: SupportCenterButtonProps) {
-    const { isAuthenticated, token } = useAuth();
-    const [unreadCount, setUnreadCount] = useState(0);
-
-    async function loadUnreadCount() {
-        if (!isAuthenticated || !token) {
-            setUnreadCount(0);
-            return;
-        }
-
-        try {
-            const tickets = await fetchSupportTickets(token, '?read_status=unread');
-            setUnreadCount(tickets.reduce((total, ticket) => total + (ticket.unread_count ?? 0), 0));
-        } catch (error) {
-            if (error instanceof ApiError && [401, 403].includes(error.status)) {
-                setUnreadCount(0);
-            }
-        }
-    }
-
-    useEffect(() => {
-        void loadUnreadCount();
-
-        const intervalId = window.setInterval(() => {
-            void loadUnreadCount();
-        }, 30_000);
-        const handleRefresh = () => {
-            void loadUnreadCount();
-        };
-
-        window.addEventListener(supportTicketRefreshEvent, handleRefresh);
-
-        return () => {
-            window.clearInterval(intervalId);
-            window.removeEventListener(supportTicketRefreshEvent, handleRefresh);
-        };
-    }, [isAuthenticated, token]);
+    const { activeRole } = useAuth();
+    const navigate = useNavigate();
+    const { unreadByRole } = useNotifications();
+    if (activeRole !== 'user' && activeRole !== 'therapist') return null;
+    const unreadCount = unreadByRole[activeRole]?.support ?? 0;
 
     return (
         <button
             type="button"
-            onClick={onClick}
+            onClick={() => {
+                onClick?.();
+                navigate('/' + activeRole + '/messages?tab=support');
+            }}
             aria-label={unreadCount > 0 ? `サポート ${unreadCount}件未読` : 'サポート'}
             className={[
                 'relative inline-flex min-h-11 items-center justify-center rounded-full border border-white/12 bg-white/[0.04] text-slate-100 transition hover:bg-white/8',

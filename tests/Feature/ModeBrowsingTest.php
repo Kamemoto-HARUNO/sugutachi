@@ -29,6 +29,33 @@ class ModeBrowsingTest extends TestCase
         $this->assertDatabaseCount('bookings', 0);
     }
 
+    public function test_public_profile_filters_and_rating_order_apply_before_pagination(): void
+    {
+        $viewer = $this->dual('Admin');
+        $viewer->roleAssignments()->delete();
+        $viewer->roleAssignments()->create(['role' => 'admin', 'status' => 'active']);
+        $this->dual('Alpha')->therapistProfile->update(['is_online' => true, 'rating_average' => 4.4]);
+        $this->dual('Beta')->therapistProfile->update(['is_online' => false, 'rating_average' => 4.9]);
+        $this->dual('Gamma')->therapistProfile->update(['is_online' => true, 'rating_average' => 4.5]);
+        $blocked = $this->dual('Blocked');
+        $blocked->therapistProfile->update(['is_online' => true, 'rating_average' => 5]);
+        AccountBlock::create(['blocker_account_id' => $blocked->id, 'blocked_account_id' => $viewer->id]);
+
+        $this->asAccount($viewer)->getJson('/api/public-therapists?limit=1')
+            ->assertOk()->assertJsonPath('data.0.public_id', 'thp_Gamma');
+        $this->getJson('/api/public-therapists?sort=rating&high_rating=1&limit=1')
+            ->assertOk()->assertJsonPath('data.0.public_id', 'thp_Beta')->assertJsonPath('meta.has_more', true);
+        $this->getJson('/api/public-therapists?sort=rating&high_rating=1&limit=1&page=2')
+            ->assertOk()->assertJsonPath('data.0.public_id', 'thp_Gamma')->assertJsonPath('meta.has_more', false);
+        $this->getJson('/api/public-therapists?online_only=1&high_rating=1')
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.public_id', 'thp_Gamma')
+            ->assertJsonPath('data.0.estimated_total_amount', null);
+        $this->getJson('/api/public-therapists?online_only=1&q=Beta')->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson('/api/public-therapists?q=0')->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson('/api/public-therapists?sort=invalid')->assertUnprocessable();
+        $this->assertDatabaseCount('location_search_logs', 0);
+    }
+
     public function test_public_browsing_keeps_block_and_visibility_restrictions(): void
     {
         $viewer = $this->dual('Viewer');

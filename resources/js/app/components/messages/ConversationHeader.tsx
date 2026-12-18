@@ -7,6 +7,7 @@ export function ConversationHeader({
     role,
     name,
     blockedByMe,
+    onOpenChange,
     avatar,
     kind,
     subtitle,
@@ -16,8 +17,9 @@ export function ConversationHeader({
     role: MessageRole;
     name: string;
     blockedByMe?: boolean;
+    onOpenChange?: (open: boolean) => void;
     avatar?: ReactNode;
-    kind: 'dm' | 'bookings';
+    kind: 'dm' | 'bookings' | 'support';
     subtitle?: string;
     profileUrl?: string | null;
     children: ReactNode;
@@ -26,6 +28,7 @@ export function ConversationHeader({
     const triggerRef = useRef<HTMLButtonElement>(null);
     const panelRef = useRef<HTMLElement>(null);
     const panelId = useId();
+    useEffect(() => { onOpenChange?.(open); }, [open, onOpenChange]);
     useEffect(() => {
         if (!open) return;
         const frame = requestAnimationFrame(() =>
@@ -78,8 +81,9 @@ export function ConversationHeader({
                     {blockedByMe && <BlockedBadge />}
                 </h1>
                 <p className="truncate text-xs text-slate-500">
-                    {role === 'user' ? '利用者' : 'タチキャスト'}として・
-                    {kind === 'dm' ? 'DM' : '予約の連絡'}
+                    {kind === 'support' ? '運営サポート' : (
+                        <>{role === 'user' ? '利用者' : 'タチキャスト'}として・{kind === 'dm' ? 'DM' : '予約の連絡'}</>
+                    )}
                     {subtitle ? ` · ${subtitle}` : ''}
                 </p>
             </div>

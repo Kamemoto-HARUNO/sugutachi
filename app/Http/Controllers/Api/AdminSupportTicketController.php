@@ -12,6 +12,7 @@ use App\Models\Account;
 use App\Models\SupportTicket;
 use App\Models\SupportTicketMessage;
 use App\Services\Notifications\SupportTicketNotificationService;
+use App\Services\Support\SupportReadService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -127,17 +128,37 @@ class AdminSupportTicketController extends Controller
         return new SupportTicketResource($ticket);
     }
 
-    public function show(Request $request, SupportTicket $ticket): SupportTicketResource
+    public function show(Request $request, SupportTicket $ticket): SupportTicketResource|JsonResponse
     {
         $admin = $request->user();
         $this->authorizeAdmin($admin);
-        $this->markAdminMessagesRead($ticket);
 
-        $ticket = $ticket->fresh(['account', 'createdBy', 'completedByAdmin', 'messages.sender', 'messages.ticket', 'latestMessage']);
+        $after = $request->validate(['after_id' => ['sometimes', 'integer', 'min:0']])['after_id'] ?? 0;
+        if ($after) {
+            $ticket->load(['messages' => fn ($messages) => $messages->where('id', '>', $after)->with(['sender', 'ticket'])]);
+            if ($ticket->messages->isEmpty()) {
+                // Polls with no new content must not record an additional ticket view.
+                return response()->json(['data' => [
+                    'public_id' => $ticket->public_id,
+                    'can_send' => $ticket->isOpen(),
+                    'messages' => [],
+                ]]);
+            }
+        } else {
+            $ticket->load(['account', 'createdBy', 'completedByAdmin', 'messages.sender', 'messages.ticket', 'latestMessage']);
+        }
         $this->recordAdminAudit($request, 'support_ticket.view', $ticket, [], $this->snapshot($ticket));
         $this->markViewer($ticket, 'admin', $admin->id);
 
         return new SupportTicketResource($ticket);
+    }
+
+    public function read(Request $request, SupportTicket $ticket, SupportReadService $reads): JsonResponse
+    {
+        $this->authorizeAdmin($request->user());
+        $reads->markVisible($request, $ticket, 'admin');
+
+        return response()->json(['data' => ['read' => true]]);
     }
 
     public function message(
@@ -147,9 +168,10 @@ class AdminSupportTicketController extends Controller
     ): JsonResponse {
         $admin = $request->user();
         $this->authorizeAdmin($admin);
-        abort_unless($ticket->isOpen(), 409, '完了済みのサポートチケットには返信できません。');
 
         $message = DB::transaction(function () use ($request, $ticket, $admin): SupportTicketMessage {
+            $ticket = SupportTicket::query()->lockForUpdate()->findOrFail($ticket->id);
+            abort_unless($ticket->isOpen(), 409, '完了済みのサポートチケットには返信できません。');
             $message = $this->createMessageFromRequest($request, $ticket, $admin);
             $ticket->forceFill(['last_message_at' => $message->sent_at])->save();
 
@@ -221,14 +243,6 @@ class AdminSupportTicketController extends Controller
         }
 
         return $ticket->messages()->create($attributes);
-    }
-
-    private function markAdminMessagesRead(SupportTicket $ticket): void
-    {
-        $ticket->messages()
-            ->where('sender_role', '!=', SupportTicketMessage::SENDER_ADMIN)
-            ->whereNull('read_by_admin_at')
-            ->update(['read_by_admin_at' => now(), 'updated_at' => now()]);
     }
 
     private function markViewer(SupportTicket $ticket, string $viewerRole, int $viewerAccountId): void

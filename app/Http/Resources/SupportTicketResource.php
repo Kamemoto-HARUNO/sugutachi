@@ -34,7 +34,7 @@ class SupportTicketResource extends JsonResource
             'last_message_at' => $this->last_message_at,
             'created_by' => $this->whenLoaded('createdBy', fn () => $this->createdBy ? [
                 'public_id' => $isAdminViewer ? $this->createdBy->public_id : null,
-                'display_name' => $this->createdBy->display_name,
+                'display_name' => ! $isAdminViewer && $this->origin === 'admin' ? '運営' : $this->createdBy->display_name,
             ] : null),
             'completed_by_admin' => $this->when($isAdminViewer && $this->relationLoaded('completedByAdmin'), fn () => $this->completedByAdmin ? [
                 'public_id' => $this->completedByAdmin->public_id,

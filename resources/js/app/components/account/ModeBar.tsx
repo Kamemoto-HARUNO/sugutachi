@@ -33,10 +33,12 @@ export function ModeBar() {
         if (next === activeRole) { setOpen(false); return; }
         const routeRole = inferRoleFromPath(location.pathname);
         const messages = /\/(messages|direct-messages)(\/|$)/.test(location.pathname);
+        const support = location.pathname.includes('/messages/support/') ||
+            (location.pathname.endsWith('/messages') && new URLSearchParams(location.search).get('tab') === 'support');
         selectRole(next);
         // Public browsing stays on the same page; role-specific tasks go to a safe entry.
         if (routeRole && location.pathname !== '/user/therapists') {
-            navigate(messages && next !== 'admin' ? `/${next}/messages` : getRoleDashboardPath(next));
+            navigate(messages && next !== 'admin' ? `/${next}/messages` + (support ? '?tab=support' : '') : getRoleDashboardPath(next));
         }
         setOpen(false);
     }

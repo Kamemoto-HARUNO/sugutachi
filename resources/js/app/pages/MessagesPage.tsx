@@ -5,6 +5,8 @@ import {
     useNavigate,
     useSearchParams,
 } from "react-router-dom";
+import { SupportInbox } from "../components/support/SupportInbox";
+import { useNotifications } from "../hooks/useNotifications";
 import { useAuth } from "../hooks/useAuth";
 import { apiRequest } from "../lib/api";
 import {
@@ -22,15 +24,14 @@ export function MessagesPage({ role }: { role: MessageRole }) {
     const [params] = useSearchParams();
     const key = `messages-tab:${account?.public_id}:${role}`;
     const stored = localStorage.getItem(key);
-    const detailTab = location.pathname.includes("/direct-messages/")
-        ? "dm"
-        : location.pathname.includes("/bookings/")
-          ? "bookings"
-          : null;
-    const tab =
-        detailTab ??
-        ((params.get("tab") ?? stored ?? "dm") === "dm" ? "dm" : "bookings");
-    const [counts, setCounts] = useState({ dm: 0, bookings: 0 });
+    const { unreadByRole } = useNotifications();
+    const selected = params.get("tab") ?? stored;
+    const tab = location.pathname.includes("/messages/support/") ? "support"
+        : location.pathname.includes("/direct-messages/") ? "dm"
+        : location.pathname.includes("/bookings/") ? "bookings"
+        : selected === "bookings" || selected === "support" ? selected : "dm";
+    const [threadCounts, setCounts] = useState({ dm: 0, bookings: 0 });
+    const counts = { ...threadCounts, support: unreadByRole[role]?.support ?? 0 };
     useEffect(() => {
         localStorage.setItem(key, tab);
     }, [key, tab]);
@@ -95,7 +96,7 @@ export function MessagesPage({ role }: { role: MessageRole }) {
 
             </header>
             <div
-                className="mx-4 mb-3 flex shrink-0 gap-1 rounded-xl bg-slate-100 p-1"
+                className="mx-3 mb-3 grid grid-cols-[1fr_1.5fr_1fr] shrink-0 gap-0.5 rounded-xl bg-slate-100 p-1"
                 role="tablist"
                 aria-label="メッセージの種類"
             >
@@ -103,6 +104,7 @@ export function MessagesPage({ role }: { role: MessageRole }) {
                     [
                         ["dm", "DM"],
                         ["bookings", "予約の連絡"],
+                        ["support", "運営"],
                     ] as const
                 ).map(([value, label]) => (
                     <button
@@ -112,36 +114,23 @@ export function MessagesPage({ role }: { role: MessageRole }) {
                         onClick={() =>
                             navigate(`/${role}/messages?tab=${value}`)
                         }
-                        className={`inline-flex min-h-11 flex-1 items-center justify-center gap-1 rounded-lg px-1 py-2 text-sm min-[360px]:gap-2 min-[360px]:px-3 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#b5894d] ${tab === value ? "bg-white font-bold text-[#17202b] shadow-sm" : "font-medium text-slate-500 hover:text-slate-900"}`}
+                        className={`inline-flex min-h-11 whitespace-nowrap items-center justify-center gap-1 rounded-lg py-2 text-[13px] min-[350px]:text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#b5894d] ${tab === value ? "bg-white font-bold text-[#17202b] shadow-sm" : "font-medium text-slate-500 hover:text-slate-900"}`}
                     >
-                        <span aria-hidden="true" className="h-4 w-4 shrink-0">
-                            {tab === value && (
-                                <svg
-                                    viewBox="0 0 20 20"
-                                    fill="currentColor"
-                                    className="h-4 w-4"
-                                >
-                                    <path
-                                        fillRule="evenodd"
-                                        d="M10 1a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm4.28 6.22a.75.75 0 0 1 0 1.06l-5 5a.75.75 0 0 1-1.06 0l-2.5-2.5a.75.75 0 1 1 1.06-1.06l1.97 1.97 4.47-4.47a.75.75 0 0 1 1.06 0Z"
-                                        clipRule="evenodd"
-                                    />
-                                </svg>
-                            )}
-                        </span>
                         <span>{label}</span>
                         {counts[value] > 0 && (
                             <span
-                                className={`rounded-full px-2 py-0.5 text-xs font-bold ${tab === value ? "bg-[#17202b] text-white" : "bg-slate-200 text-slate-700"}`}
+                                className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold ${tab === value ? "bg-[#17202b] text-white" : "bg-slate-200 text-slate-700"}`}
                             >
-                                {counts[value]}
+                                {counts[value] > 99 ? "99+" : counts[value]}
                             </span>
                         )}
                     </button>
                 ))}
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-                {tab === "dm" ? (
+                {tab === "support" ? (
+                    <SupportInbox role={role} />
+                ) : tab === "dm" ? (
                     <DirectMessagesPage key={role} role={role} />
                 ) : (
                     <BookingMessagesPage key={role} role={role} />

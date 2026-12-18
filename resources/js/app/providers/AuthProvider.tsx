@@ -1,3 +1,4 @@
+import { clearSupportDrafts } from '../lib/supportDrafts';
 import {clearDirectMessageDrafts} from '../lib/directMessageDrafts';
 import {
     createContext,
@@ -80,6 +81,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
 
     const clearSession = useCallback(() => {
         clearDirectMessageDrafts();
+        clearSupportDrafts();
         setToken(null);
         setAccount(null);
         setActiveRole(null);

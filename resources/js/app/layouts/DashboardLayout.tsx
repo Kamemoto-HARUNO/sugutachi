@@ -1,11 +1,10 @@
 import { MobileHeaderMenu } from '../components/navigation/MobileHeaderMenu';
 import { useEffect, useRef, useState } from 'react';
-import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
+import { Link, NavLink, Outlet, useLocation, Navigate } from 'react-router-dom';
 import { BrandMark } from '../components/brand/BrandMark';
 import { BookingMessagesLink } from '../components/messages/BookingMessagesLink';
 import { NotificationBellLink } from '../components/notifications/NotificationBellLink';
 import { SupportCenterButton } from '../components/support/SupportCenterButton';
-import { SupportCenterDrawer } from '../components/support/SupportCenterDrawer';
 import { BannerPlacementSection } from '../components/banners/BannerPlacementSection';
 import { ApiError, apiRequest, unwrapData } from '../lib/api';
 import type { ApiEnvelope, NavItem, PublicCampaignRecord, RoleName, ServiceMeta } from '../lib/types';
@@ -43,7 +42,6 @@ export function DashboardLayout({ role, navItems }: DashboardLayoutProps) {
     const [canScrollLeft, setCanScrollLeft] = useState(false);
     const [canScrollRight, setCanScrollRight] = useState(false);
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-    const [isSupportCenterOpen, setIsSupportCenterOpen] = useState(false);
 
     useEffect(() => {
         if (role !== 'therapist' || !token) {
@@ -135,13 +133,9 @@ export function DashboardLayout({ role, navItems }: DashboardLayoutProps) {
         setIsMobileMenuOpen(false);
     }, [location.pathname, location.search]);
 
-    useEffect(() => {
-        const searchParams = new URLSearchParams(location.search);
-
-        if (searchParams.get('support') === 'open') {
-            setIsSupportCenterOpen(true);
-        }
-    }, [location.search]);
+    if (role !== 'admin' && new URLSearchParams(location.search).get('support') === 'open') {
+        return <Navigate to={'/' + role + '/messages?tab=support'} replace />;
+    }
 
     const scrollTabs = (direction: 'left' | 'right') => {
         const container = navScrollRef.current;
@@ -173,7 +167,7 @@ export function DashboardLayout({ role, navItems }: DashboardLayoutProps) {
                                                 <NotificationBellLink className="border-white/15 bg-white/10 hover:bg-white/15" />
                                                 {role === 'user' || role === 'therapist' ? (
                                                     <>
-                                                        <SupportCenterButton className="border-white/15 bg-white/10 hover:bg-white/15" onClick={() => setIsSupportCenterOpen(true)} />
+                                                        <SupportCenterButton className="border-white/15 bg-white/10 hover:bg-white/15" />
                                                         <BookingMessagesLink className="border-white/15 bg-white/10 hover:bg-white/15" />
                                                     </>
                                                 ) : null}
@@ -215,7 +209,7 @@ export function DashboardLayout({ role, navItems }: DashboardLayoutProps) {
                                                 <NotificationBellLink className="w-full border-white/15 bg-white/10 hover:bg-white/15" />
                                                 {role === 'user' || role === 'therapist' ? (
                                                     <>
-                                                        <SupportCenterButton className="w-full border-white/15 bg-white/10 hover:bg-white/15" onClick={() => { setIsMobileMenuOpen(false); setIsSupportCenterOpen(true); }} />
+                                                        <SupportCenterButton className="w-full border-white/15 bg-white/10 hover:bg-white/15" onClick={() => { setIsMobileMenuOpen(false); }} />
                                                         <BookingMessagesLink className="w-full border-white/15 bg-white/10 hover:bg-white/15" />
                                                     </>
                                                 ) : null}
@@ -327,12 +321,6 @@ export function DashboardLayout({ role, navItems }: DashboardLayoutProps) {
 
                 <BannerPlacementSection placement="dashboard" className="pt-2" />
             </div>
-            {role === 'user' || role === 'therapist' ? (
-                <SupportCenterDrawer
-                    isOpen={isSupportCenterOpen}
-                    onClose={() => setIsSupportCenterOpen(false)}
-                />
-            ) : null}
         </div>
     );
 }
