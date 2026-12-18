@@ -1,3 +1,4 @@
+import { MessageReactions } from "../components/messages/MessageReactions";
 import {
     ConversationActionIcon,
     conversationActionClass,
@@ -121,6 +122,8 @@ function PrivateImage({
 
 function MessageBubble({
     message,
+    role,
+    thread,
     token,
     onRead,
     onDelete,
@@ -128,6 +131,8 @@ function MessageBubble({
     onImageLoad,
 }: {
     message: DmMessage;
+    role: MessageRole;
+    thread: DmThread | null;
     token: string;
     onRead: (id: string) => void;
     onDelete: (m: DmMessage) => void;
@@ -179,52 +184,64 @@ function MessageBubble({
             data-dm-id={message.public_id}
             className={`flex ${message.is_own ? "justify-end" : "justify-start"}`}
         >
-            <div
-                className={`max-w-[88%] rounded-2xl px-4 py-3 ${message.is_own ? "bg-[#17202b] text-white" : "bg-[#f3f4f6] text-slate-900"}`}
-            >
-                {message.is_deleted ? (
-                    <p className="text-sm text-slate-500">
-                        {message.message_type === "image"
-                            ? "画像は削除されました"
-                            : "メッセージは削除されました"}
-                    </p>
-                ) : message.image_url ? (
-                    <PrivateImage
-                        url={message.image_url}
-                        token={token}
-                        onLoad={onImageLoad}
-                    />
-                ) : (
-                    <p className="whitespace-pre-wrap break-words text-sm leading-7">
-                        {message.body}
-                    </p>
-                )}
-                <p
-                    className={`mt-2 text-[11px] ${message.is_own ? "text-white/60" : "text-slate-400"}`}
+            <div className="min-w-0 max-w-[calc(100%-2.25rem)]">
+                <MessageReactions
+                    role={role}
+                    token={token}
+                    path={`${dmBase(role)}/${thread?.public_id}/messages/${message.public_id}`}
+                    reactions={message.reactions}
+                    own={message.is_own}
+                    enabled={!!thread?.can_send}
+                    deleted={message.is_deleted}
                 >
-                    {new Date(message.sent_at).toLocaleString("ja-JP")}
-                    {message.is_own && message.is_read ? "・既読" : ""}
-                </p>
-                {message.is_own &&
-                    message.message_type === "image" &&
-                    !message.is_deleted && (
-                        <button
-                            type="button"
-                            onClick={() => onDelete(message)}
-                            className="mt-1 min-h-10 text-xs underline"
-                        >
-                            画像を削除
-                        </button>
-                    )}
-                {!message.is_own && !message.is_deleted && (
-                    <button
-                        type="button"
-                        onClick={() => onReport(message)}
-                        className="mt-1 min-h-10 text-xs text-slate-500 underline"
+                    <div
+                        className={`rounded-2xl [overflow-wrap:anywhere] px-4 py-3 ${message.is_own ? "bg-[#17202b] text-white" : "bg-[#f3f4f6] text-slate-900"}`}
                     >
-                        通報
-                    </button>
-                )}
+                        {message.is_deleted ? (
+                            <p className="text-sm text-slate-500">
+                                {message.message_type === "image"
+                                    ? "画像は削除されました"
+                                    : "メッセージは削除されました"}
+                            </p>
+                        ) : message.image_url ? (
+                            <PrivateImage
+                                url={message.image_url}
+                                token={token}
+                                onLoad={onImageLoad}
+                            />
+                        ) : (
+                            <p className="whitespace-pre-wrap break-words text-sm leading-7">
+                                {message.body}
+                            </p>
+                        )}
+                        <p
+                            className={`mt-2 text-[11px] ${message.is_own ? "text-white/60" : "text-slate-400"}`}
+                        >
+                            {new Date(message.sent_at).toLocaleString("ja-JP")}
+                            {message.is_own && message.is_read ? "・既読" : ""}
+                        </p>
+                        {message.is_own &&
+                            message.message_type === "image" &&
+                            !message.is_deleted && (
+                                <button
+                                    type="button"
+                                    onClick={() => onDelete(message)}
+                                    className="mt-1 min-h-10 text-xs underline"
+                                >
+                                    画像を削除
+                                </button>
+                            )}
+                        {!message.is_own && !message.is_deleted && (
+                            <button
+                                type="button"
+                                onClick={() => onReport(message)}
+                                className="mt-1 min-h-10 text-xs text-slate-500 underline"
+                            >
+                                通報
+                            </button>
+                        )}
+                    </div>
+                </MessageReactions>
             </div>
         </div>
     );
@@ -778,6 +795,8 @@ function DirectMessageConversation({
                     <MessageBubble
                         key={m.public_id}
                         message={m}
+                        role={role}
+                        thread={thread}
                         token={token}
                         onRead={markRead}
                         onDelete={(m) => void removeImage(m)}

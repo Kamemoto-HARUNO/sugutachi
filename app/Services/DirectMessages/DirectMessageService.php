@@ -114,7 +114,7 @@ class DirectMessageService
         $visible = $message->isVisible();
         $sender = $message->thread->relationship->{$message->sender_role === 'user' ? 'userAccount' : 'therapistAccount'};
 
-        return ['public_id' => $message->public_id, 'cursor' => $message->id, 'sender_role' => $message->sender_role, 'is_own' => $message->sender_role === $role, 'message_type' => $message->message_type, 'body' => $visible ? $message->body_encrypted : null, 'is_deleted' => ! $visible, 'image_url' => $visible && $message->attachment_key && $sender?->status !== Account::STATUS_WITHDRAWN ? '/api/'.$role.'/direct-messages/'.$message->thread->public_id.'/messages/'.$message->public_id.'/image' : null, 'is_read' => (bool) $message->read_at, 'sent_at' => $message->sent_at, 'expires_at' => $message->expires_at];
+        return ['public_id' => $message->public_id, 'cursor' => $message->id, 'sender_role' => $message->sender_role, 'is_own' => $message->sender_role === $role, 'message_type' => $message->message_type, 'body' => $visible ? $message->body_encrypted : null, 'is_deleted' => ! $visible, 'reactions' => $visible ? $message->reactions : null, 'image_url' => $visible && $message->attachment_key && $sender?->status !== Account::STATUS_WITHDRAWN ? '/api/'.$role.'/direct-messages/'.$message->thread->public_id.'/messages/'.$message->public_id.'/image' : null, 'is_read' => (bool) $message->read_at, 'sent_at' => $message->sent_at, 'expires_at' => $message->expires_at];
     }
 
     public function threadData(DirectMessageThread $thread, string $role): array

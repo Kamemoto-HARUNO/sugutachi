@@ -13,6 +13,7 @@ use App\Services\DirectMessages\RelationshipPolicy;
 use App\Services\Notifications\BookingNotificationService;
 use App\Services\Notifications\NotificationInbox;
 use App\Support\ContactExchangeDetector;
+use App\Support\MessageReaction;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -202,12 +203,14 @@ class BookingMessageController extends Controller
                 Storage::disk('local')->delete($path);
             }
 
-            $message->forceFill([
+            // Clear even a reaction saved after the route binding read this message.
+            BookingMessage::whereKey($message->id)->update([
+                'reactions' => null,
                 'attachment_storage_key_encrypted' => null,
                 'attachment_original_name' => null,
                 'attachment_mime_type' => null,
                 'attachment_size_bytes' => null,
-            ])->save();
+            ]);
         }
 
         $message = $message->refresh()->load(['booking', 'sender']);
@@ -240,6 +243,19 @@ class BookingMessageController extends Controller
                 'is_typing' => (bool) $validated['is_typing'],
             ],
         ]);
+    }
+
+    public function reaction(Request $request, Booking $booking, BookingMessage $message): JsonResponse
+    {
+        // RelationshipWriteGuard holds the participant locks throughout this transaction.
+        $actor = $request->user();
+        $booking = Booking::whereKey($booking->id)->lockForUpdate()->firstOrFail();
+        $this->authorizeMessageThreadWrite($booking, $actor);
+        $message = $booking->messages()->whereKey($message->id)->lockForUpdate()->firstOrFail();
+        abort_if($message->message_type === BookingMessage::TYPE_IMAGE && ! $message->attachment_storage_key_encrypted, 404);
+        abort_if($message->moderation_status === BookingMessage::MODERATION_STATUS_BLOCKED, 409);
+
+        return MessageReaction::update($request, $message, $booking->messageParticipantRoleForAccountId($actor->id));
     }
 
     public function read(Request $request, Booking $booking, BookingMessage $message): BookingMessageResource

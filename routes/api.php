@@ -145,6 +145,7 @@ Route::middleware('auth:sanctum')->group(function (): void {
         Route::post('/{thread:public_id}/typing', [$controller, 'typing']);
         Route::patch('/{thread:public_id}/preferences', [$controller, 'preferences']);
         Route::post('/{thread:public_id}/reports', [$controller, 'report']);
+        Route::put('/{thread:public_id}/messages/{message:public_id}/reaction', [$controller, 'reaction'])->middleware('throttle:60,1');
         Route::get('/{thread:public_id}/messages/{message:public_id}/image', [$controller, 'image']);
         Route::delete('/{thread:public_id}/messages/{message:public_id}/image', [$controller, 'destroyImage']);
     });
@@ -371,6 +372,7 @@ Route::middleware('auth:sanctum')->group(function (): void {
     Route::post('/bookings/{booking:public_id}/messages', [BookingMessageController::class, 'store'])->middleware(RelationshipWriteGuard::class);
     Route::post('/bookings/{booking:public_id}/messages/close', [BookingMessageController::class, 'close']);
     Route::post('/bookings/{booking:public_id}/messages/typing', [BookingMessageController::class, 'typing'])->middleware(RelationshipWriteGuard::class);
+    Route::put('/bookings/{booking:public_id}/messages/{message}/reaction', [BookingMessageController::class, 'reaction'])->middleware(['throttle:60,1', RelationshipWriteGuard::class]);
     Route::post('/bookings/{booking:public_id}/messages/{message}/read', [BookingMessageController::class, 'read']);
     Route::delete('/bookings/{booking:public_id}/messages/{message}/image', [BookingMessageController::class, 'destroyImage']);
     Route::post('/bookings/{booking:public_id}/reviews', [ReviewController::class, 'store']);
