@@ -75,6 +75,29 @@ class NotificationInbox
             ->select('notifications.*', 'inbox_groups.inbox_unread_count');
     }
 
+    /** @return list<int> */
+    public function unreadBookingStatusIds(Booking $booking, int $accountId, string $role): array
+    {
+        if ($booking->messageParticipantRoleForAccountId($accountId) !== $role
+            || in_array($booking->status, [Booking::STATUS_PAYMENT_AUTHORIZING, Booking::STATUS_REQUESTED], true)) {
+            return [];
+        }
+
+        // Time-change approval is the confirmation sent to the cast for a rescheduled request.
+        $types = $role === 'user' ? ['booking_accepted'] : ['booking_confirmed', 'booking_adjustment_accepted'];
+        if (in_array($booking->status, [
+            Booking::STATUS_CANCELED, Booking::STATUS_REJECTED, Booking::STATUS_EXPIRED, Booking::STATUS_PAYMENT_CANCELED,
+        ], true)) {
+            $types[] = 'booking_canceled';
+        }
+
+        return $this->scoped($accountId, $role)
+            ->whereNull('read_at')
+            ->whereIn('notification_type', $types)
+            ->where('data_json->booking_public_id', $booking->public_id)
+            ->pluck('id')->all();
+    }
+
     public function readMessage(int $accountId, string $role, string $type, string $field, array $ids): void
     {
         $this->scoped($accountId, $role)->where('notification_type', $type)

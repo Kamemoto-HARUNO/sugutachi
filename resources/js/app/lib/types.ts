@@ -1363,6 +1363,7 @@ export interface BookingHealthCheckRecord {
 }
 
 export interface BookingDetailRecord extends BookingListRecord {
+    unread_status_notification_ids?: number[];
     cancel_reason_note: string | null;
     canceled_by_role: string | null;
     canceled_by_profile: BookingCanceledByAccount | null;

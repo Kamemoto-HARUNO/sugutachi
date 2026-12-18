@@ -149,7 +149,7 @@ export function UserBookingDetailPage() {
             return;
         }
 
-        const payload = await apiRequest<ApiEnvelope<BookingDetailRecord>>(`/bookings/${publicId}`, {
+        const payload = await apiRequest<ApiEnvelope<BookingDetailRecord>>(`/bookings/${publicId}?notification_role=user`, {
             token,
         });
 
