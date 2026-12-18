@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { SupportThread } from '../components/support/SupportThread';
+import { useSupportDraft } from '../lib/supportDrafts';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { ApiError, apiRequest, getFieldError, unwrapData } from '../lib/api';
 import { formatJstDateTime } from '../lib/datetime';
 import { formatSupportCategory, supportCategories } from '../lib/supportTickets';
-import type { AdminAccountRecord, ApiEnvelope, SupportTicketMessageRecord, SupportTicketRecord } from '../lib/types';
+import type { AdminAccountRecord, ApiEnvelope, SupportTicketRecord } from '../lib/types';
 
 function statusLabel(status: SupportTicketRecord['status']): string {
     return status === 'completed' ? '完了' : '進行中';
@@ -29,13 +31,13 @@ const fieldClass = 'w-full rounded-[8px] border border-[#d7d5cf] bg-white px-3 p
 const inlineFieldClass = 'rounded-[8px] border border-[#d7d5cf] bg-white px-3 py-2 text-sm text-[#17202b] outline-none placeholder:text-[#8a8f97] focus:border-[#b5894d]';
 
 export function AdminSupportTicketsPage() {
-    const { token } = useAuth();
+    const { token, account } = useAuth();
     const { publicId } = useParams();
     const location = useLocation();
     const navigate = useNavigate();
     const [searchParams, setSearchParams] = useSearchParams();
     const [tickets, setTickets] = useState<SupportTicketRecord[]>([]);
-    const [selectedTicket, setSelectedTicket] = useState<SupportTicketRecord | null>(null);
+    const [loadedTicket, setSelectedTicket] = useState<SupportTicketRecord | null>(null);
     const [accounts, setAccounts] = useState<AdminAccountRecord[]>([]);
     const [statusFilter, setStatusFilter] = useState(searchParams.get('status') ?? 'open');
     const [readFilter, setReadFilter] = useState(searchParams.get('read_status') ?? 'all');
@@ -43,23 +45,28 @@ export function AdminSupportTicketsPage() {
     const [accountQuery, setAccountQuery] = useState('');
     const [targetAccountId, setTargetAccountId] = useState('');
     const [targetRole, setTargetRole] = useState<'user' | 'therapist'>('user');
-    const [newTitle, setNewTitle] = useState('');
-    const [newCategory, setNewCategory] = useState('service');
-    const [newMessage, setNewMessage] = useState('');
-    const [reply, setReply] = useState('');
-    const [replyImage, setReplyImage] = useState<File | null>(null);
+    const { draft: creation, change: updateCreation, reset: resetCreation } = useSupportDraft(
+        account?.public_id ?? '', 'admin', 'new:' + targetRole + ':' + targetAccountId,
+    );
+    const { title: newTitle, category: newCategory, body: newMessage } = creation;
+    const selectedTicket = loadedTicket?.public_id === publicId ? loadedTicket : null;
+    const listVersion = useRef(0);
+    const detailVersion = useRef(0);
+    const targetVersion = useRef(0);
+    const currentId = useRef(publicId);
+    currentId.current = publicId;
     const [error, setError] = useState<string | null>(null);
     const [requestError, setRequestError] = useState<unknown>(null);
     const [isLoading, setIsLoading] = useState(false);
     const [isSending, setIsSending] = useState(false);
-    const fileInputRef = useRef<HTMLInputElement | null>(null);
 
     const selectedAccount = useMemo(
         () => accounts.find((account) => account.public_id === targetAccountId) ?? null,
         [accounts, targetAccountId],
     );
 
-    async function loadTickets() {
+    async function loadTickets(syncFilters = false) {
+        const version = ++listVersion.current;
         if (!token) {
             return;
         }
@@ -83,37 +90,39 @@ export function AdminSupportTicketsPage() {
         try {
             const payload = await apiRequest<ApiEnvelope<SupportTicketRecord[]>>(`/admin/support-tickets?${params.toString()}`, { token });
             const nextTickets = unwrapData(payload);
+            if (version !== listVersion.current) return;
             setTickets(nextTickets);
+            if (!syncFilters || publicId !== currentId.current) return;
             const nextSearch = new URLSearchParams();
             if (statusFilter !== 'all') nextSearch.set('status', statusFilter);
             if (readFilter !== 'all') nextSearch.set('read_status', readFilter);
             if (query.trim()) nextSearch.set('q', query.trim());
             setSearchParams(nextSearch, { replace: true });
 
-            if (!publicId && nextTickets.length > 0) {
-                navigate(buildDetailPath(nextTickets[0].public_id, location.search), { replace: true });
-            }
         } catch (loadError) {
             setError(loadError instanceof ApiError ? loadError.message : 'サポートチケットを取得できませんでした。');
         } finally {
-            setIsLoading(false);
+            if (version === listVersion.current) setIsLoading(false);
         }
     }
 
     async function loadTicket(id: string) {
+        const version = ++detailVersion.current;
         if (!token) {
             return;
         }
 
         try {
             const payload = await apiRequest<ApiEnvelope<SupportTicketRecord>>(`/admin/support-tickets/${id}`, { token });
-            setSelectedTicket(unwrapData(payload));
+            if (id === currentId.current && version === detailVersion.current) setSelectedTicket(unwrapData(payload));
         } catch (loadError) {
+            if (version !== detailVersion.current || id !== currentId.current) return;
             setError(loadError instanceof ApiError ? loadError.message : 'サポートチケット詳細を取得できませんでした。');
         }
     }
 
     async function searchAccounts() {
+        const version = ++targetVersion.current;
         if (!token || !accountQuery.trim()) {
             setAccounts([]);
             return;
@@ -121,33 +130,31 @@ export function AdminSupportTicketsPage() {
 
         const params = new URLSearchParams({ q: accountQuery.trim(), sort: 'created_at', direction: 'desc' });
         const payload = await apiRequest<ApiEnvelope<AdminAccountRecord[]>>(`/admin/accounts?${params.toString()}`, { token });
-        setAccounts(unwrapData(payload).slice(0, 8));
+        if (version === targetVersion.current) setAccounts(unwrapData(payload).slice(0, 8));
     }
 
     useEffect(() => {
-        void loadTickets();
+        void loadTickets(true);
     }, [token, statusFilter, readFilter]);
 
     useEffect(() => {
+        setSelectedTicket(null);
         if (publicId) {
             void loadTicket(publicId);
-        } else {
-            setSelectedTicket(null);
         }
     }, [publicId, token]);
 
     async function handleFilterSubmit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
-        await loadTickets();
+        await loadTickets(true);
     }
 
     async function handleCreate(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
 
-        if (!token) {
-            return;
-        }
-
+        if (!token || !selectedAccount || isSending || creation.busy) return;
+        const pending = updateCreation({busy: 'sending'});
+        if (!pending) return;
         setIsSending(true);
         setError(null);
         setRequestError(null);
@@ -165,64 +172,18 @@ export function AdminSupportTicketsPage() {
                 },
             });
             const ticket = unwrapData(payload);
-            setNewTitle('');
-            setNewMessage('');
+            resetCreation(pending);
             setTargetAccountId('');
             setAccounts([]);
             setAccountQuery('');
-            await loadTickets();
-            navigate(buildDetailPath(ticket.public_id, location.search));
+            void loadTickets();
+            if (currentId.current === publicId) navigate(buildDetailPath(ticket.public_id, location.search));
         } catch (createError) {
+            updateCreation({busy:null},pending);
             setRequestError(createError);
             setError(createError instanceof ApiError ? createError.message : 'サポートチケットを作成できませんでした。');
         } finally {
             setIsSending(false);
-        }
-    }
-
-    async function handleReply(event: FormEvent<HTMLFormElement>) {
-        event.preventDefault();
-
-        if (!token || !selectedTicket || (!reply.trim() && !replyImage)) {
-            return;
-        }
-
-        setIsSending(true);
-        setError(null);
-
-        try {
-            const body = replyImage
-                ? (() => {
-                    const formData = new FormData();
-                    formData.append('image', replyImage);
-                    return formData;
-                })()
-                : { body: reply.trim() };
-
-            await apiRequest<ApiEnvelope<SupportTicketMessageRecord>>(`/admin/support-tickets/${selectedTicket.public_id}/messages`, {
-                method: 'POST',
-                token,
-                body,
-            });
-            setReply('');
-            setReplyImage(null);
-            if (fileInputRef.current) {
-                fileInputRef.current.value = '';
-            }
-            await loadTicket(selectedTicket.public_id);
-            await loadTickets();
-        } catch (replyError) {
-            setError(replyError instanceof ApiError ? replyError.message : '返信を送信できませんでした。');
-        } finally {
-            setIsSending(false);
-        }
-    }
-
-    function handleReplyImageChange(event: ChangeEvent<HTMLInputElement>) {
-        const file = event.target.files?.[0] ?? null;
-        setReplyImage(file);
-        if (file) {
-            setReply('');
         }
     }
 
@@ -239,7 +200,10 @@ export function AdminSupportTicketsPage() {
                 method: 'POST',
                 token,
             });
-            setSelectedTicket(unwrapData(payload));
+            if (selectedTicket.public_id === currentId.current) {
+                detailVersion.current++;
+                setSelectedTicket(unwrapData(payload));
+            }
             await loadTickets();
         } catch (completeError) {
             setError(completeError instanceof ApiError ? completeError.message : '完了にできませんでした。');
@@ -279,9 +243,9 @@ export function AdminSupportTicketsPage() {
                 <div className="space-y-4">
                     <article className="rounded-[8px] border border-[#eadfca] bg-white p-4">
                         <h2 className="text-base font-semibold text-[#17202b]">運営から新規発行</h2>
-                        <form onSubmit={handleCreate} className="mt-4 space-y-3">
+                        <form onSubmit={handleCreate}><fieldset className="mt-4 min-w-0 space-y-3" disabled={isSending || !!creation.busy}>
                             <div className="flex gap-2">
-                                <input value={accountQuery} onChange={(event) => setAccountQuery(event.target.value)} placeholder="アカウント検索" className={`${inlineFieldClass} min-w-0 flex-1`} />
+                                <input value={accountQuery} onChange={(event) => { targetVersion.current++; setTargetAccountId(""); setAccounts([]); setAccountQuery(event.target.value); }} placeholder="アカウント検索" className={`${inlineFieldClass} min-w-0 flex-1`} />
                                 <button type="button" onClick={() => void searchAccounts()} className="rounded-full border border-[#d7d5cf] px-3 py-2 text-sm font-semibold">検索</button>
                             </div>
                             {accounts.length > 0 ? (
@@ -298,16 +262,16 @@ export function AdminSupportTicketsPage() {
                                 <option value="user">利用者宛</option>
                                 <option value="therapist">タチキャスト宛</option>
                             </select>
-                            <input value={newTitle} onChange={(event) => setNewTitle(event.target.value)} placeholder="タイトル" className={fieldClass} />
-                            <select value={newCategory} onChange={(event) => setNewCategory(event.target.value)} className={fieldClass}>
+                            <input disabled={!selectedAccount} maxLength={160} value={newTitle} onChange={(event) => updateCreation({title: event.target.value})} placeholder="タイトル" className={fieldClass} />
+                            <select disabled={!selectedAccount} value={newCategory} onChange={(event) => updateCreation({category: event.target.value})} className={fieldClass}>
                                 {supportCategories.map((category) => <option key={category.value} value={category.value}>{category.label}</option>)}
                             </select>
-                            <textarea value={newMessage} onChange={(event) => setNewMessage(event.target.value)} rows={4} placeholder="メッセージ" className={`${fieldClass} leading-6`} />
+                            <textarea disabled={!selectedAccount} maxLength={5000} value={newMessage} onChange={(event) => updateCreation({body: event.target.value})} rows={4} placeholder="メッセージ" className={`${fieldClass} leading-6`} />
                             {getFieldError(requestError, 'account_id') ? <p className="text-xs text-[#8a3d2c]">{getFieldError(requestError, 'account_id')}</p> : null}
-                            <button type="submit" disabled={isSending || !selectedAccount} className="w-full rounded-full bg-[#17202b] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
+                            <button type="submit" disabled={isSending || !selectedAccount || !newTitle.trim() || newMessage.trim().length < 2} className="w-full rounded-full bg-[#17202b] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
                                 チケットを発行
                             </button>
-                        </form>
+                        </fieldset></form>
                     </article>
 
                     <div className="space-y-2">
@@ -316,7 +280,10 @@ export function AdminSupportTicketsPage() {
                             <button
                                 type="button"
                                 key={ticket.public_id}
-                                onClick={() => navigate(buildDetailPath(ticket.public_id, location.search))}
+                                onClick={() => {
+                                    navigate(buildDetailPath(ticket.public_id, location.search));
+                                    requestAnimationFrame(() => document.getElementById('support-conversation')?.scrollIntoView({block: 'start'}));
+                                }}
                                 className={[
                                     'w-full rounded-[8px] border bg-white px-4 py-3 text-left transition',
                                     selectedTicket?.public_id === ticket.public_id ? 'border-[#d6b35a]' : 'border-[#eadfca] hover:border-[#d6b35a]',
@@ -335,13 +302,13 @@ export function AdminSupportTicketsPage() {
                     </div>
                 </div>
 
-                <article className="min-h-[620px] rounded-[8px] border border-[#eadfca] bg-[#fbf7ef]">
+                <article id="support-conversation" className="min-w-0 scroll-mt-12 rounded-[8px] border border-[#eadfca] bg-white text-[#17202b] [color-scheme:light]">
                     {selectedTicket ? (
-                        <div className="flex min-h-[620px] flex-col">
+                        <div className="flex h-[80dvh] min-h-[480px] flex-col overflow-hidden rounded-lg">
                             <header className="border-b border-[#eadfca] bg-white px-5 py-4">
                                 <div className="flex flex-wrap items-start justify-between gap-3">
                                     <div>
-                                        <h2 className="text-xl font-semibold text-[#17202b]">{selectedTicket.title}</h2>
+                                        <h2 className="text-xl font-semibold text-[#17202b] [overflow-wrap:anywhere]">{selectedTicket.title}</h2>
                                         <p className="mt-1 text-sm text-[#68707a]">
                                             {selectedTicket.account?.display_name ?? selectedTicket.account?.email ?? selectedTicket.account?.public_id}
                                             {' '} / {roleLabel(selectedTicket.requester_role)} / {formatSupportCategory(selectedTicket.category)}
@@ -358,50 +325,22 @@ export function AdminSupportTicketsPage() {
                                 </div>
                             </header>
 
-                            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-5">
-                                {(selectedTicket.messages ?? []).map((message) => (
-                                    <div key={message.id} className={['max-w-[78%] rounded-[8px] px-4 py-3 text-sm shadow-sm', message.sender_role === 'admin' ? 'ml-auto bg-[#17202b] text-white' : 'mr-auto border border-[#eadfca] bg-white text-[#17202b]'].join(' ')}>
-                                        <p className="mb-1 text-[11px] font-semibold opacity-70">{message.sender?.display_name ?? roleLabel(message.sender_role)}</p>
-                                        {message.message_type === 'image' && message.attachment_url ? (
-                                            <a href={message.attachment_url} target="_blank" rel="noreferrer">
-                                                <img src={message.attachment_url} alt={message.attachment_original_name ?? '添付画像'} className="max-h-96 rounded-[8px] object-contain" />
-                                            </a>
-                                        ) : (
-                                            <p className="whitespace-pre-wrap leading-7">{message.body}</p>
-                                        )}
-                                        <p className="mt-2 text-[11px] opacity-60">{formatJstDateTime(message.sent_at) ?? ''}</p>
-                                    </div>
-                                ))}
-                            </div>
-
-                            <footer className="border-t border-[#eadfca] bg-white px-5 py-4">
-                                {selectedTicket.can_send ? (
-                                    <form onSubmit={handleReply} className="space-y-3">
-                                        {replyImage ? (
-                                            <div className="flex items-center justify-between gap-3 rounded-[8px] border border-[#eadfca] bg-[#f5efe4] px-3 py-2 text-xs text-[#516072]">
-                                                <span className="truncate">{replyImage.name}</span>
-                                                <button type="button" onClick={() => setReplyImage(null)} className="font-semibold text-[#8a3d2c]">解除</button>
-                                            </div>
-                                        ) : null}
-                                        <textarea value={reply} onChange={(event) => setReply(event.target.value)} rows={4} disabled={Boolean(replyImage)} placeholder="運営として返信" className={`${fieldClass} leading-6 disabled:bg-[#f5efe4]`} />
-                                        <div className="flex flex-wrap items-center gap-2">
-                                            <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp" onChange={handleReplyImageChange} className="hidden" />
-                                            <button type="button" onClick={() => fileInputRef.current?.click()} className="rounded-full border border-[#d7d5cf] px-4 py-2 text-sm font-semibold text-[#17202b]">
-                                                画像添付
-                                            </button>
-                                            <button type="submit" disabled={isSending || (!reply.trim() && !replyImage)} className="rounded-full bg-[#17202b] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
-                                                返信を送信
-                                            </button>
-                                        </div>
-                                    </form>
-                                ) : (
-                                    <p className="text-sm text-[#68707a]">完了済みのため閲覧のみです。</p>
-                                )}
-                            </footer>
+                            {token && <SupportThread
+                                key={selectedTicket.public_id}
+                                role="admin"
+                                token={token}
+                                ticket={selectedTicket}
+                                disabled={isSending}
+                                onAdminChange={(completed) => {
+                                    if (currentId.current !== selectedTicket.public_id) return;
+                                    void loadTickets();
+                                    if (completed) void loadTicket(selectedTicket.public_id);
+                                }}
+                            />}
                         </div>
                     ) : (
                         <div className="flex min-h-[620px] items-center justify-center p-6 text-sm text-[#68707a]">
-                            チケットを選択してください。
+                            {publicId ? error || '問い合わせを読み込み中…' : 'チケットを選択してください。'}
                         </div>
                     )}
                 </article>

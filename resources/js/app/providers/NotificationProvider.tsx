@@ -41,6 +41,7 @@ interface NotificationContextValue {
 }
 
 interface RoleUnreadSummary {
+    support?: number;
     messages: number;
     notifications: number;
     total: number;

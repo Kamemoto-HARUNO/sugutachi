@@ -197,6 +197,7 @@ function AppRoutes() {
                 <Route path="/user/bookings/:publicId" element={<BookingDetailRoute role="user" />} />
                 <Route element={<MessagesLayout role="user" />}>
                     <Route path="/user/messages" element={<MessageEmptyPane />} />
+                    <Route path="/user/messages/support/:publicId" element={<SupportTicketPage role="user" />} />
                     <Route path="/user/direct-messages/new" element={<DirectMessagePage role="user" />} />
                     <Route path="/user/direct-messages/:publicId" element={<DirectMessagePage role="user" />} />
                     <Route path="/user/bookings/:publicId/messages" element={<UserBookingMessagesPage />} />
@@ -285,6 +286,7 @@ function AppRoutes() {
                 <Route path="/therapist/bookings/:publicId" element={<BookingDetailRoute role="therapist" />} />
                 <Route element={<MessagesLayout role="therapist" />}>
                     <Route path="/therapist/messages" element={<MessageEmptyPane />} />
+                    <Route path="/therapist/messages/support/:publicId" element={<SupportTicketPage role="therapist" />} />
                     <Route path="/therapist/direct-messages/:publicId" element={<DirectMessagePage role="therapist" />} />
                     <Route path="/therapist/bookings/:publicId/messages" element={<TherapistBookingMessagesPage />} />
                 </Route>

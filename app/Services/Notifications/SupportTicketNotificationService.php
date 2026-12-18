@@ -30,7 +30,7 @@ class SupportTicketNotificationService
                 'support_ticket_message_id' => $message->id,
                 'category' => $ticket->category,
                 'target_role' => $ticket->requester_role,
-                'target_path' => "/help/tickets/{$ticket->public_id}",
+                'target_path' => "/{$ticket->requester_role}/messages/support/{$ticket->public_id}",
             ],
             'status' => AppNotification::STATUS_SENT,
             'sent_at' => now(),
