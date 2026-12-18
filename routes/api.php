@@ -328,6 +328,7 @@ Route::middleware('auth:sanctum')->group(function (): void {
     Route::get('/me/therapist/availability-slots/favorite-notification-summary', [TherapistAvailabilitySlotController::class, 'favoriteNotificationSummary']);
     Route::post('/me/therapist/availability-slots/notify-favorites', [TherapistAvailabilitySlotController::class, 'notifyFavorites']);
     Route::get('/me/therapist/favorites', [TherapistFavoriteController::class, 'users']);
+    Route::post('/me/therapist/availability-slots/batch', [TherapistAvailabilitySlotController::class, 'batch']);
     Route::post('/me/therapist/availability-slots', [TherapistAvailabilitySlotController::class, 'store']);
     Route::patch('/me/therapist/availability-slots/{therapistAvailabilitySlot:public_id}', [TherapistAvailabilitySlotController::class, 'update']);
     Route::delete('/me/therapist/availability-slots/{therapistAvailabilitySlot:public_id}', [TherapistAvailabilitySlotController::class, 'destroy']);

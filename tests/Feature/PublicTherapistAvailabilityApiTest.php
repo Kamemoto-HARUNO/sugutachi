@@ -313,6 +313,49 @@ class PublicTherapistAvailabilityApiTest extends TestCase
             ->assertJsonPath('data.available_dates.1.is_bookable', true);
     }
 
+    public function test_japan_calendar_and_quote_agree_across_midnight_and_the_utc_day_boundary(): void
+    {
+        [$user, $address, $profile, $menu] = $this->createAvailabilityFixture();
+        IdentityVerification::create([
+            'account_id' => $user->id,
+            'status' => IdentityVerification::STATUS_APPROVED,
+            'is_age_verified' => true,
+            'submitted_at' => now()->subDay(),
+            'reviewed_at' => now(),
+        ]);
+        $this->withToken($user->createToken('api')->plainTextToken);
+        $url = "/api/therapists/{$profile->public_id}/availability?service_address_id={$address->public_id}&therapist_menu_id={$menu->public_id}";
+        foreach (['23:45', '08:30'] as $i => $time) {
+            $start = CarbonImmutable::parse("2030-01-05 {$time}", 'Asia/Tokyo')->utc();
+            $slot = TherapistAvailabilitySlot::create([
+                'public_id' => 'slot_boundary_'.$i,
+                'therapist_profile_id' => $profile->id,
+                'start_at' => $start,
+                'end_at' => $start->addHour(),
+                'status' => TherapistAvailabilitySlot::STATUS_PUBLISHED,
+                'dispatch_base_type' => TherapistAvailabilitySlot::DISPATCH_BASE_TYPE_DEFAULT,
+            ]);
+            $this->getJson($url.'&date=2030-01-05&calendar_days=1&calendar_timezone=Asia%2FTokyo')
+                ->assertOk()
+                ->assertJsonPath('data.calendar_dates.0.windows.0.start_at', $start->toJSON())
+                ->assertJsonPath('data.calendar_dates.0.windows.0.end_at', $start->addHour()->toJSON());
+            $this->postJson('/api/booking-quotes', [
+                'therapist_profile_id' => $profile->public_id,
+                'therapist_menu_id' => $menu->public_id,
+                'service_address_id' => $address->public_id,
+                'duration_minutes' => 60,
+                'is_on_demand' => false,
+                'availability_slot_id' => $slot->public_id,
+                'requested_start_at' => $start->toJSON(),
+            ])->assertSuccessful();
+        }
+        $this->getJson($url.'&date=2030-01-04&calendar_days=3&calendar_timezone=Asia%2FTokyo')
+            ->assertOk()
+            ->assertJsonCount(0, 'data.calendar_dates.0.windows')
+            ->assertJsonCount(2, 'data.calendar_dates.1.windows')
+            ->assertJsonCount(0, 'data.calendar_dates.2.windows');
+    }
+
     public function test_public_availability_returns_calendar_dates_for_requested_week(): void
     {
         [$user, $serviceAddress, $profile, $menu] = $this->createAvailabilityFixture();

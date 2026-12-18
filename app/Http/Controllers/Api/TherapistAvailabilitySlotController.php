@@ -14,6 +14,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -107,32 +108,58 @@ class TherapistAvailabilitySlotController extends Controller
     public function store(Request $request): JsonResponse
     {
         $profile = $this->therapistProfile($request);
-        $validated = $this->validatedSlotPayload($request, $profile);
+        $slots = $this->createSlots($profile, [$request->all()]);
 
-        $slot = DB::transaction(function () use ($profile, $validated): TherapistAvailabilitySlot {
-            $this->assertNoOverlap($profile, $validated['start_at'], $validated['end_at']);
+        return (new TherapistAvailabilitySlotResource($slots[0]))->response()->setStatusCode(201);
+    }
 
-            return TherapistAvailabilitySlot::create([
-                'public_id' => 'slot_'.Str::ulid(),
-                'therapist_profile_id' => $profile->id,
-                'start_at' => $validated['start_at'],
-                'end_at' => $validated['end_at'],
-                'status' => $validated['status'],
-                'dispatch_base_type' => $validated['dispatch_base_type'],
-                'dispatch_area_label' => $validated['dispatch_area_label'],
-                'custom_dispatch_base_label' => data_get($validated, 'custom_dispatch_base.label'),
-                'custom_dispatch_base_lat' => data_get($validated, 'custom_dispatch_base.lat'),
-                'custom_dispatch_base_lng' => data_get($validated, 'custom_dispatch_base.lng'),
-                'custom_dispatch_base_accuracy_m' => data_get($validated, 'custom_dispatch_base.accuracy_m'),
-                'custom_dispatch_base_geohash' => null,
-            ]);
+    public function batch(Request $request): JsonResponse
+    {
+        $profile = $this->therapistProfile($request);
+        $payload = $request->validate([
+            'slots' => ['required', 'array', 'list', 'min:1', 'max:168'],
+            'slots.*' => ['required', 'array'],
+        ]);
+        $slots = $this->createSlots($profile, $payload['slots']);
+
+        return TherapistAvailabilitySlotResource::collection($slots)->response()->setStatusCode(201);
+    }
+
+    private function createSlots(TherapistProfile $profile, array $rows): array
+    {
+        return DB::transaction(function () use ($profile, $rows): array {
+            // Serialize overlap checks for single creates, copies and edits of the same calendar.
+            $profile = TherapistProfile::whereKey($profile->id)->lockForUpdate()->firstOrFail();
+            abort_if($profile->profile_status === TherapistProfile::STATUS_SUSPENDED, 409);
+            $profile->load('bookingSetting');
+            $slots = [];
+            foreach ($rows as $row) {
+                $validated = $this->validatedSlotPayload($row, $profile);
+                $slots[] = $this->createSlot($profile, $validated);
+            }
+
+            return $slots;
         });
+    }
 
-        return (new TherapistAvailabilitySlotResource($slot->loadCount([
-            'bookings as blocking_bookings_count' => fn ($query) => $query->whereIn('status', self::BLOCKING_BOOKING_STATUSES),
-        ])))
-            ->response()
-            ->setStatusCode(201);
+    private function createSlot(TherapistProfile $profile, array $validated): TherapistAvailabilitySlot
+    {
+        $this->assertNoOverlap($profile, $validated['start_at'], $validated['end_at']);
+
+        return TherapistAvailabilitySlot::create([
+            'public_id' => 'slot_'.Str::ulid(),
+            'therapist_profile_id' => $profile->id,
+            'start_at' => $validated['start_at'],
+            'end_at' => $validated['end_at'],
+            'status' => $validated['status'],
+            'dispatch_base_type' => $validated['dispatch_base_type'],
+            'dispatch_area_label' => $validated['dispatch_area_label'],
+            'custom_dispatch_base_label' => data_get($validated, 'custom_dispatch_base.label'),
+            'custom_dispatch_base_lat' => data_get($validated, 'custom_dispatch_base.lat'),
+            'custom_dispatch_base_lng' => data_get($validated, 'custom_dispatch_base.lng'),
+            'custom_dispatch_base_accuracy_m' => data_get($validated, 'custom_dispatch_base.accuracy_m'),
+            'custom_dispatch_base_geohash' => null,
+        ]);
     }
 
     public function update(Request $request, TherapistAvailabilitySlot $therapistAvailabilitySlot): TherapistAvailabilitySlotResource
@@ -140,9 +167,10 @@ class TherapistAvailabilitySlotController extends Controller
         $profile = $this->therapistProfile($request);
         abort_unless($therapistAvailabilitySlot->therapist_profile_id === $profile->id, 404);
 
-        $validated = $this->validatedSlotPayload($request, $profile, $therapistAvailabilitySlot, partial: true);
+        $validated = $this->validatedSlotPayload($request->all(), $profile, $therapistAvailabilitySlot, partial: true);
 
         $slot = DB::transaction(function () use ($therapistAvailabilitySlot, $validated, $profile): TherapistAvailabilitySlot {
+            TherapistProfile::whereKey($profile->id)->lockForUpdate()->firstOrFail();
             $lockedSlot = TherapistAvailabilitySlot::query()
                 ->whereKey($therapistAvailabilitySlot->id)
                 ->lockForUpdate()
@@ -219,12 +247,12 @@ class TherapistAvailabilitySlotController extends Controller
     }
 
     private function validatedSlotPayload(
-        Request $request,
+        array $input,
         TherapistProfile $profile,
         ?TherapistAvailabilitySlot $currentSlot = null,
         bool $partial = false,
     ): array {
-        $validated = $request->validate([
+        $validated = Validator::make($input, [
             'start_at' => [$partial ? 'sometimes' : 'required', 'date'],
             'end_at' => [$partial ? 'sometimes' : 'required', 'date'],
             'status' => [$partial ? 'sometimes' : 'required', Rule::in([
@@ -240,7 +268,7 @@ class TherapistAvailabilitySlotController extends Controller
             'custom_dispatch_base.lat' => ['sometimes', 'numeric', 'between:-90,90'],
             'custom_dispatch_base.lng' => ['sometimes', 'numeric', 'between:-180,180'],
             'custom_dispatch_base.accuracy_m' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:10000'],
-        ]);
+        ])->validate();
 
         $explicitDispatchAreaLabel = array_key_exists('dispatch_area_label', $validated)
             ? $validated['dispatch_area_label']
