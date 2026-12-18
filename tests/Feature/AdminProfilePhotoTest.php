@@ -3,10 +3,13 @@
 namespace Tests\Feature;
 
 use App\Models\Account;
+use App\Models\AdminAuditLog;
 use App\Models\ProfilePhoto;
 use App\Models\TherapistProfile;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Storage;
+use RuntimeException;
 use Tests\TestCase;
 
 class AdminProfilePhotoTest extends TestCase
@@ -77,6 +80,46 @@ class AdminProfilePhotoTest extends TestCase
         $this->assertSame(ProfilePhoto::STATUS_REJECTED, $profile->refresh()->photo_review_status);
     }
 
+    public function test_admin_can_delete_a_profile_photo_and_record_its_audit_log(): void
+    {
+        [$admin, $photo, $profile, $disk, $path] = $this->createApprovedPhotoFixture();
+
+        $this->withToken($admin->createToken('api')->plainTextToken)
+            ->deleteJson("/api/admin/profile-photos/{$photo->id}")
+            ->assertNoContent();
+
+        $disk->assertMissing($path);
+        $this->assertModelMissing($photo);
+        $this->assertSame(ProfilePhoto::STATUS_PENDING, $profile->refresh()->photo_review_status);
+        $log = AdminAuditLog::where('action', 'profile_photo.delete')->sole();
+        $this->assertSame($admin->id, $log->actor_account_id);
+        $this->assertSame(ProfilePhoto::class, $log->target_type);
+        $this->assertSame($photo->id, $log->target_id);
+        $this->assertSame($photo->content_hash, $log->before_json['content_hash']);
+        $this->assertSame(ProfilePhoto::STATUS_APPROVED, $log->before_json['status']);
+        $this->assertSame([], $log->after_json);
+    }
+
+    public function test_audit_failure_preserves_the_profile_photo_and_review_status(): void
+    {
+        [$admin, $photo, $profile, $disk, $path] = $this->createApprovedPhotoFixture();
+        AdminAuditLog::creating(static fn () => throw new RuntimeException('Audit write failed'));
+
+        $this->withoutExceptionHandling();
+        try {
+            $this->withToken($admin->createToken('api')->plainTextToken)
+                ->deleteJson("/api/admin/profile-photos/{$photo->id}");
+            $this->fail('Expected the audit write to fail.');
+        } catch (RuntimeException $exception) {
+            $this->assertSame('Audit write failed', $exception->getMessage());
+        }
+
+        $this->assertModelExists($photo);
+        $disk->assertExists($path);
+        $this->assertSame(ProfilePhoto::STATUS_APPROVED, $profile->refresh()->photo_review_status);
+        $this->assertDatabaseMissing('admin_audit_logs', ['action' => 'profile_photo.delete']);
+    }
+
     public function test_non_admin_cannot_review_profile_photo(): void
     {
         [, $photo, , $therapist] = $this->createAdminProfilePhotoFixture();
@@ -84,6 +127,18 @@ class AdminProfilePhotoTest extends TestCase
         $this->withToken($therapist->createToken('api')->plainTextToken)
             ->postJson("/api/admin/profile-photos/{$photo->id}/approve")
             ->assertForbidden();
+    }
+
+    private function createApprovedPhotoFixture(): array
+    {
+        [$admin, $photo, $profile] = $this->createAdminProfilePhotoFixture();
+        $photo->update(['status' => ProfilePhoto::STATUS_APPROVED]);
+        $profile->update(['photo_review_status' => ProfilePhoto::STATUS_APPROVED]);
+        $disk = Storage::fake('local');
+        $path = Crypt::decryptString($photo->storage_key_encrypted);
+        $disk->put($path, 'photo');
+
+        return [$admin, $photo, $profile, $disk, $path];
     }
 
     private function createAdminProfilePhotoFixture(): array
