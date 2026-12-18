@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { DiscoveryFilterPanel } from '../components/discovery/DiscoveryFilterPanel';
 import { DiscoveryInfoCards } from '../components/discovery/DiscoveryInfoCards';
@@ -20,11 +20,7 @@ import {
     DISCOVERY_LOCATION_PRIVACY_NOTE,
     DISCOVERY_TOP_BADGE,
     DEFAULT_DISCOVERY_DURATION,
-    buildDiscoverySearchParams,
     buildDefaultDiscoveryScheduledStartAt,
-    formatDiscoveryScheduledApiValue,
-    getDefaultServiceAddress,
-    getServiceAddressLabel,
     matchesPriceRange,
     resolveWalkingTimeMaxMinutes,
     type BookingStartType,
@@ -32,20 +28,24 @@ import {
     type DiscoverySort,
     sortTherapistSearchResults,
 } from '../lib/discovery';
-import type { ApiEnvelope, ServiceAddress, ServiceMeta, TherapistSearchResult } from '../lib/types';
+import type { ApiEnvelope, ServiceMeta, TherapistSearchResult } from '../lib/types';
+import { UserTherapistSearchPage } from './UserTherapistSearchPage';
 
 export function PublicHomePage() {
+    const { activeRole, hasRole, isAuthenticated } = useAuth();
+    if (isAuthenticated && activeRole === 'user' && hasRole('user')) {
+        return <UserTherapistSearchPage home />;
+    }
+    return <VisitorHomePage />;
+}
+
+function VisitorHomePage() {
     const { account, activeRole, hasRole, isAuthenticated, token } = useAuth();
     const [serviceMeta, setServiceMeta] = useState<ServiceMeta | null>(null);
-    const [serviceAddresses, setServiceAddresses] = useState<ServiceAddress[]>([]);
     const [previewTherapists, setPreviewTherapists] = useState<TherapistSearchResult[]>([]);
     const [error, setError] = useState<string | null>(null);
-    const [addressError, setAddressError] = useState<string | null>(null);
-    const [isLoadingAddresses, setIsLoadingAddresses] = useState(false);
     const [previewError, setPreviewError] = useState<string | null>(null);
     const [isLoadingPreview, setIsLoadingPreview] = useState(false);
-    const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
-    const [selectedDuration, setSelectedDuration] = useState<number>(DEFAULT_DISCOVERY_DURATION);
     const [selectedStartType, setSelectedStartType] = useState<BookingStartType>('now');
     const [scheduledStartAt, setScheduledStartAt] = useState('');
     const [ratingOnly, setRatingOnly] = useState(false);
@@ -53,25 +53,10 @@ export function PublicHomePage() {
     const [priceRange, setPriceRange] = useState<DiscoveryPriceRange>('all');
     const [selectedSort, setSelectedSort] = useState<DiscoverySort>('recommended');
     const [isFilterSheetOpen, setIsFilterSheetOpen] = useState(false);
-    const nearbyTherapistsSectionRef = useRef<HTMLElement | null>(null);
-
     usePageTitle('ホーム');
     useToastOnMessage(error, 'error');
 
-    const canUseUserMode = isAuthenticated && activeRole === 'user' && hasRole('user');
     const canUseTherapistMode = isAuthenticated && hasRole('therapist');
-    const selectedAddress = useMemo(
-        () => serviceAddresses.find((address) => address.public_id === selectedAddressId) ?? null,
-        [selectedAddressId, serviceAddresses],
-    );
-    const previewQueryString = useMemo(() => buildDiscoverySearchParams({
-        serviceAddressId: selectedAddressId,
-        durationMinutes: selectedDuration,
-        startType: selectedStartType,
-        scheduledStartAt,
-        sort: selectedSort,
-    }).toString(), [scheduledStartAt, selectedAddressId, selectedDuration, selectedSort, selectedStartType]);
-    const previewDetailQueryString = canUseUserMode ? previewQueryString : '';
     const filteredPreviewTherapists = useMemo(() => {
         const filtered = previewTherapists.filter((therapist) => {
             if (ratingOnly && therapist.rating_average < 4.5) {
@@ -123,150 +108,25 @@ export function PublicHomePage() {
     useEffect(() => {
         let isMounted = true;
 
-        if (!canUseUserMode || !token) {
-            setServiceAddresses([]);
-            setSelectedAddressId(null);
-            setAddressError(null);
-            setIsLoadingAddresses(false);
-            return () => {
-                isMounted = false;
-            };
-        }
-
-        setIsLoadingAddresses(true);
-        setAddressError(null);
-
-        void apiRequest<ApiEnvelope<ServiceAddress[]>>('/me/service-addresses', { token })
-            .then((addressPayload) => {
-                if (!isMounted) {
-                    return;
-                }
-
-                const nextAddresses = unwrapData(addressPayload);
-                setServiceAddresses(nextAddresses);
-
-                const hasCurrentAddress = nextAddresses.some((address) => address.public_id === selectedAddressId);
-
-                if (!hasCurrentAddress) {
-                    setSelectedAddressId(getDefaultServiceAddress(nextAddresses)?.public_id ?? null);
-                }
+        setIsLoadingPreview(true);
+        setPreviewError(null);
+        void apiRequest<ApiEnvelope<TherapistSearchResult[]>>('/public-therapists?limit=4', { token })
+            .then((payload) => {
+                if (isMounted) setPreviewTherapists(unwrapData(payload));
             })
-            .catch((requestError: unknown) => {
-                if (!isMounted) {
-                    return;
-                }
-
-                const message =
-                    requestError instanceof ApiError ? requestError.message : '待ち合わせ場所の取得に失敗しました。';
-
-                setAddressError(message);
-                setServiceAddresses([]);
-                setSelectedAddressId(null);
+            .catch((error: unknown) => {
+                if (!isMounted) return;
+                setPreviewError(error instanceof ApiError ? error.message : '公開プロフィールの読み込みに失敗しました。');
+                setPreviewTherapists([]);
             })
             .finally(() => {
-                if (isMounted) {
-                    setIsLoadingAddresses(false);
-                }
+                if (isMounted) setIsLoadingPreview(false);
             });
 
         return () => {
             isMounted = false;
         };
-    }, [canUseUserMode, token]);
-
-    useEffect(() => {
-        let isMounted = true;
-
-        async function loadPreview() {
-            setPreviewError(null);
-
-            if (!canUseUserMode) {
-                setIsLoadingPreview(true);
-
-                try {
-                    const therapistPayload = await apiRequest<ApiEnvelope<TherapistSearchResult[]>>('/public-therapists?limit=4', { token });
-
-                    if (!isMounted) {
-                        return;
-                    }
-
-                    setPreviewTherapists(unwrapData(therapistPayload));
-                } catch (requestError) {
-                    if (!isMounted) {
-                        return;
-                    }
-
-                    const message =
-                        requestError instanceof ApiError ? requestError.message : '公開プロフィールの読み込みに失敗しました。';
-
-                    setPreviewError(message);
-                    setPreviewTherapists([]);
-                } finally {
-                    if (isMounted) {
-                        setIsLoadingPreview(false);
-                    }
-                }
-
-                return;
-            }
-
-            if (!selectedAddressId) {
-                setPreviewTherapists([]);
-                return;
-            }
-
-            if (selectedStartType === 'scheduled' && !scheduledStartAt) {
-                setPreviewTherapists([]);
-                return;
-            }
-
-            setIsLoadingPreview(true);
-
-            try {
-                const params = buildDiscoverySearchParams({
-                    serviceAddressId: selectedAddressId,
-                    durationMinutes: selectedDuration,
-                    startType: selectedStartType,
-                    scheduledStartAt: selectedStartType === 'scheduled'
-                        ? formatDiscoveryScheduledApiValue(scheduledStartAt)
-                        : null,
-                    sort: selectedSort,
-                });
-
-                if (selectedStartType === 'now') {
-                    params.set('include_offline', '1');
-                }
-
-                const therapistPayload = await apiRequest<ApiEnvelope<TherapistSearchResult[]>>(`/therapists?${params.toString()}`, { token });
-
-                if (!isMounted) {
-                    return;
-                }
-
-                setPreviewTherapists(unwrapData(therapistPayload).slice(0, 4));
-            } catch (requestError) {
-                if (!isMounted) {
-                    return;
-                }
-
-                const message =
-                    requestError instanceof ApiError ? requestError.message : '候補の読み込みに失敗しました。';
-
-                setPreviewError(message);
-                setPreviewTherapists([]);
-            } finally {
-                if (isMounted) {
-                    setIsLoadingPreview(false);
-                }
-            }
-        }
-
-        void loadPreview();
-
-        return () => {
-            isMounted = false;
-        };
-    }, [canUseUserMode, scheduledStartAt, selectedAddressId, selectedDuration, selectedSort, selectedStartType, token]);
+    }, [token]);
 
     const primaryAction = useMemo(() => {
         if (isAuthenticated) {
@@ -297,75 +157,18 @@ export function PublicHomePage() {
         };
     }, [isAuthenticated]);
 
-    const footerPrimaryAction = canUseUserMode
-        ? { label: 'マイページ', to: getMyPageEntryPath(account, activeRole) }
-        : isAuthenticated
-            ? { label: 'マイページ', to: getMyPageEntryPath(account, activeRole) }
-            : { label: 'ログイン・無料登録', to: '/register' };
-
-    const footerSecondaryAction = canUseUserMode
-        ? { label: '予約一覧', to: '/user/bookings' }
-        : canUseTherapistMode
-            ? { label: 'マイページ', to: getMyPageEntryPath(account, activeRole) }
+    const footerPrimaryAction = isAuthenticated
+        ? { label: 'マイページ', to: heroMyPagePath }
+        : { label: 'ログイン・無料登録', to: '/register' };
+    const footerSecondaryAction = canUseTherapistMode
+        ? { label: 'マイページ', to: heroMyPagePath }
         : isAuthenticated
             ? { label: 'タチキャストモードを追加', to: '/role-select?add_role=therapist&return_to=%2Ftherapist%2Fonboarding' }
             : { label: 'タチキャストとして登録', to: '/register' };
+    const panelAction = isAuthenticated
+        ? { label: 'タチキャスト一覧を見る', to: '/therapists' }
+        : { label: 'ログインして検索', to: '/register' };
 
-    const panelAction = useMemo(() => {
-        if (canUseUserMode) {
-            if (isLoadingAddresses) {
-                return {
-                    label: '待ち合わせ場所を確認中',
-                    disabled: true,
-                };
-            }
-
-            if (serviceAddresses.length === 0) {
-                return {
-                    label: '待ち合わせ場所を追加',
-                    to: '/user/service-addresses',
-                };
-            }
-
-            return {
-                label: 'タチキャストを検索',
-                onClick: () => {
-                    nearbyTherapistsSectionRef.current?.scrollIntoView({
-                        behavior: 'smooth',
-                        block: 'start',
-                    });
-                },
-            };
-        }
-
-        if (isAuthenticated) {
-            return {
-                label: 'タチキャスト一覧を見る',
-                to: '/therapists',
-            };
-        }
-
-        return {
-            label: 'ログインして検索',
-            to: '/register',
-        };
-    }, [canUseUserMode, isAuthenticated, isLoadingAddresses, serviceAddresses.length]);
-
-    const panelHelperText = useMemo(() => {
-        if (!canUseUserMode) {
-            return DISCOVERY_LOCATION_PRIVACY_NOTE;
-        }
-
-        if (serviceAddresses.length === 0) {
-            return '待ち合わせ場所を登録すると、近さと料金を見ながら探せます。';
-        }
-
-        if (selectedStartType === 'scheduled' && !scheduledStartAt) {
-            return `${selectedAddress ? getServiceAddressLabel(selectedAddress) : '待ち合わせ場所'} を基準に、開始日時を入れると候補が表示されます。`;
-        }
-
-        return `${selectedAddress ? getServiceAddressLabel(selectedAddress) : '待ち合わせ場所'} を基準に候補を表示しています。`;
-    }, [canUseUserMode, scheduledStartAt, selectedAddress, selectedStartType, serviceAddresses.length]);
     const handleSelectStartType = (startType: BookingStartType) => {
         setSelectedStartType(startType);
 
@@ -373,12 +176,9 @@ export function PublicHomePage() {
             setScheduledStartAt(buildDefaultDiscoveryScheduledStartAt());
         }
     };
-    const discoverySectionTitle = canUseUserMode ? '近くのタチキャスト' : 'タチキャストを探す';
-    const discoverySectionDescription = canUseUserMode
-        ? serviceAddresses.length > 0
-            ? `待ち合わせ場所、予約タイプ、料金目安を変えながら、近さとレビューで候補を絞り込めます。現在 ${filteredPreviewTherapists.length}名を表示しています。`
-            : '待ち合わせ場所を追加すると、あなたの条件に合う候補をこの画面で確認できます。'
-        : isAuthenticated ? '公開プロフィールを閲覧できます。予約・質問は利用者モードに切り替えて行います。' : 'ログイン後は、移動時間目安レンジ、料金、レビューを見ながら自分の条件で比較できます。';
+    const discoverySectionDescription = isAuthenticated
+        ? '公開プロフィールを閲覧できます。予約・質問は利用者モードに切り替えて行います。'
+        : 'ログイン後は、移動時間目安レンジ、料金、レビューを見ながら自分の条件で比較できます。';
     const filterPanel = (
         <DiscoveryFilterPanel
             selectedStartType={selectedStartType}
@@ -433,31 +233,12 @@ export function PublicHomePage() {
                     secondaryAction={secondaryAction}
                 >
                     <DiscoverySearchPanel
-                        description={isAuthenticated && !canUseUserMode ? "現在のモードのまま、公開プロフィールを閲覧できます。" : "待ち合わせ場所と予約タイプを決めて一覧を更新できます。"}
-                        addressField={canUseUserMode && serviceAddresses.length > 0 ? (
-                            <label className="rounded-[24px] bg-white px-5 py-3 text-[#121a23]">
-                                <span className="block text-xs font-semibold text-[#69707a]">{DISCOVERY_LOCATION_LABEL}</span>
-                                <select
-                                    value={selectedAddressId ?? ''}
-                                    onChange={(event) => setSelectedAddressId(event.target.value || null)}
-                                    className="mt-1 w-full bg-transparent text-lg font-semibold outline-none"
-                                >
-                                    {serviceAddresses.map((address) => (
-                                        <option key={address.public_id} value={address.public_id}>
-                                            {getServiceAddressLabel(address)}
-                                        </option>
-                                    ))}
-                                </select>
-                            </label>
-                        ) : (
+                        description={isAuthenticated ? "現在のモードのまま、公開プロフィールを閲覧できます。" : "待ち合わせ場所と予約タイプを決めて一覧を更新できます。"}
+                        addressField={(
                             <div className="rounded-[24px] bg-white px-5 py-3 text-[#121a23]">
                                 <p className="text-xs font-semibold text-[#69707a]">{DISCOVERY_LOCATION_LABEL}</p>
                                 <p className="mt-1 text-lg font-semibold">
-                                    {canUseUserMode
-                                        ? isLoadingAddresses
-                                            ? '待ち合わせ場所を確認中'
-                                            : 'まずは待ち合わせ場所を追加'
-                                        : isAuthenticated ? '待ち合わせ場所の指定は利用者モードで' : 'ログイン後に待ち合わせ場所を選択'}
+                                    {isAuthenticated ? '待ち合わせ場所の指定は利用者モードで' : 'ログイン後に待ち合わせ場所を選択'}
                                 </p>
                             </div>
                         )}
@@ -466,7 +247,7 @@ export function PublicHomePage() {
                         scheduledStartAt={scheduledStartAt}
                         onScheduledStartAtChange={setScheduledStartAt}
                         action={panelAction}
-                        helperText={panelHelperText}
+                        helperText={DISCOVERY_LOCATION_PRIVACY_NOTE}
                     />
                 </DiscoveryHeroShell>
 
@@ -503,10 +284,10 @@ export function PublicHomePage() {
                 </section>
 
 
-                <section ref={nearbyTherapistsSectionRef} className="space-y-6">
+                <section className="space-y-6">
                     <div className="space-y-1">
                         <h2 className="text-[2rem] font-semibold text-[#17202b] md:text-[2.2rem]">
-                            {discoverySectionTitle}
+                            タチキャストを探す
                         </h2>
                         <p className="text-sm text-[#68707a] md:text-base">
                             {discoverySectionDescription}
@@ -535,17 +316,11 @@ export function PublicHomePage() {
                                 onSelectSort={setSelectedSort}
                                 aside={(
                                     <>
-                                        <span>{canUseUserMode ? (selectedAddress ? getServiceAddressLabel(selectedAddress) : '待ち合わせ場所未設定') : '公開プロフィールから表示'}</span>
-                                        <span>{canUseUserMode ? `${filteredPreviewTherapists.length}名を表示` : `${filteredPreviewTherapists.length}名を表示`}</span>
+                                        <span>公開プロフィールから表示</span>
+                                        <span>{filteredPreviewTherapists.length}名を表示</span>
                                     </>
                                 )}
                             />
-
-                            {addressError ? (
-                                <div className="rounded-[28px] bg-[#fffcf7] p-6 text-sm text-[#9a4b35] shadow-[0_10px_24px_rgba(23,32,43,0.08)]">
-                                    {addressError}
-                                </div>
-                            ) : null}
 
                             {previewError ? (
                                 <div className="rounded-[28px] bg-[#fffcf7] p-6 text-sm text-[#9a4b35] shadow-[0_10px_24px_rgba(23,32,43,0.08)]">
@@ -553,49 +328,23 @@ export function PublicHomePage() {
                                 </div>
                             ) : null}
 
-                            {canUseUserMode && !isLoadingAddresses && serviceAddresses.length === 0 && !addressError ? (
-                                <div className="rounded-[28px] bg-[#fffcf7] p-8 shadow-[0_10px_24px_rgba(23,32,43,0.08)]">
-                                    <h3 className="text-xl font-semibold text-[#17202b]">まず待ち合わせ場所を追加してください</h3>
-                                    <p className="mt-3 text-sm leading-7 text-[#5b6470]">
-                                        近さと料金を正しく出すには、来てほしい場所の登録が必要です。ホテル、自宅、オフィスなどを追加すると候補が絞り込まれます。
-                                    </p>
-                                    <div className="mt-5">
-                                        <Link
-                                            to="/user/service-addresses"
-                                            className="inline-flex rounded-full bg-[linear-gradient(168deg,#d2b179_0%,#b5894d_100%)] px-5 py-3 text-sm font-bold text-[#1a2430]"
-                                        >
-                                            待ち合わせ場所を追加
-                                        </Link>
-                                    </div>
-                                </div>
-                            ) : null}
-
-                            {canUseUserMode && selectedStartType === 'scheduled' && !scheduledStartAt && serviceAddresses.length > 0 ? (
+                            {isLoadingPreview ? (
                                 <div className="rounded-[28px] bg-[#fffcf7] p-6 text-sm text-[#5b6470] shadow-[0_10px_24px_rgba(23,32,43,0.08)]">
-                                    日時指定で探すときは、開始日時を入れると候補が表示されます。
+                                    タチキャスト候補を更新しています…
                                 </div>
                             ) : null}
 
-                            {isLoadingAddresses || isLoadingPreview ? (
-                                <div className="rounded-[28px] bg-[#fffcf7] p-6 text-sm text-[#5b6470] shadow-[0_10px_24px_rgba(23,32,43,0.08)]">
-                                    {isLoadingAddresses ? '待ち合わせ場所を確認しています…' : 'タチキャスト候補を更新しています…'}
-                                </div>
-                            ) : null}
-
-                            {!addressError && !previewError && !isLoadingAddresses && !isLoadingPreview ? (
+                            {!previewError && !isLoadingPreview ? (
                                 <TherapistDiscoveryGrid
                                     therapists={filteredPreviewTherapists}
-                                    durationMinutes={selectedDuration}
+                                    durationMinutes={DEFAULT_DISCOVERY_DURATION}
                                     footerHint="公開プロフィールを見る"
-                                    buildLink={(therapist) => `/therapists/${therapist.public_id}${previewDetailQueryString ? `?${previewDetailQueryString}` : ''}`}
+                                    buildLink={(therapist) => `/therapists/${therapist.public_id}`}
                                     hideTravelTimePlaceholder={!isAuthenticated}
                                     hideEstimatedPricePlaceholder={!isAuthenticated}
-                                    showOfflineStatus={canUseUserMode && selectedStartType === 'now'}
                                     emptyState={(
                                         <article className="rounded-[28px] bg-[#fffcf7] p-8 text-sm leading-7 text-[#5b6470] shadow-[0_10px_24px_rgba(23,32,43,0.08)] xl:col-span-2">
-                                            {canUseUserMode
-                                                ? '条件に合うタチキャストが見つかりませんでした。フィルターや日時を少し広げると表示されやすくなります。'
-                                                : '現在、公開中のプロフィールを準備しています。しばらくしてから再度ご確認ください。'}
+                                            現在、公開中のプロフィールを準備しています。
                                         </article>
                                     )}
                                 />
