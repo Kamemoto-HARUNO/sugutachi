@@ -10,6 +10,7 @@ import {
     useParams,
 } from 'react-router-dom';
 import { ModeBar } from './components/account/ModeBar';
+import { ProfileDiscoveryPage } from './pages/ProfileDiscoveryPage';
 import { TherapistBrowsePage } from './pages/TherapistBrowsePage';
 import { RoleAccessPrompt } from './components/account/RoleAccessPrompt';
 import { ActiveUserBookingDock } from './components/booking';
@@ -135,16 +136,21 @@ function AppRoutes() {
         return <LoadingScreen title="起動中" message="認証状態とアプリ設定を確認しています。" />;
     }
 
+    const browseProfiles = activeRole === 'therapist' || activeRole === 'admin';
+
     return (
         <>
             <ModeBar />
             <div className="mode-page-content" key={`${account?.public_id}:${activeRole}`}>
             <Routes>
-                <Route path="/" element={<PublicHomePage />} />
+                <Route path="/" element={browseProfiles ? <ProfileDiscoveryPage home /> : <PublicHomePage />} />
                 <Route path="/gay-massage" element={<GayMassageIndexPage />} />
                 <Route path="/gay-massage/:slug" element={<GayMassageAreaPage />} />
                 <Route path="/withdrawal/completed" element={<AccountWithdrawalCompletePage />} />
-                <Route path="/therapists" element={activeRole === "user" ? <UserTherapistSearchPage /> : <TherapistBrowsePage />} />
+                <Route
+                    path="/therapists"
+                    element={browseProfiles ? <ProfileDiscoveryPage /> : activeRole === 'user' ? <UserTherapistSearchPage /> : <TherapistBrowsePage />}
+                />
                 <Route path="/user/therapists" element={<TherapistSearchRedirect />} />
                 <Route path="/therapists/:publicId" element={<UserTherapistDetailPage />} />
                 <Route path="/user/therapists/:publicId" element={<LegacyUserTherapistDetailRedirect />} />

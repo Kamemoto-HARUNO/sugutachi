@@ -10,7 +10,7 @@ export function UserSearchCard({
     to,
 }: {
     item: TherapistSearchResult;
-    duration: number;
+    duration?: number;
     showOnline: boolean;
     to: string;
 }) {
@@ -78,13 +78,21 @@ export function UserSearchCard({
                         {item.favorite_count}
                     </span>
                 </div>
-                <div className="mt-1 flex items-center gap-1 border-t border-slate-100 pt-2 text-xs font-medium text-slate-600">
-                    <BookingIcon name="clock" className="size-3.5" />
-                    {formatTravelTimeEstimate(item.travel_mode, item.walking_time_range)}
-                </div>
-                <p className="text-base font-bold leading-6">
-                    {buildEstimatedPriceLabel(duration, item.estimated_total_amount)}
-                </p>
+                {duration == null ? (
+                    <p className="mt-1 line-clamp-2 min-h-12 break-words border-t border-slate-100 pt-2 text-[13px] leading-5 text-slate-600">
+                        {item.bio_excerpt || '公開プロフィールを見る'}
+                    </p>
+                ) : (
+                    <>
+                        <div className="mt-1 flex items-center gap-1 border-t border-slate-100 pt-2 text-xs font-medium text-slate-600">
+                            <BookingIcon name="clock" className="size-3.5" />
+                            {formatTravelTimeEstimate(item.travel_mode, item.walking_time_range)}
+                        </div>
+                        <p className="text-base font-bold leading-6">
+                            {buildEstimatedPriceLabel(duration, item.estimated_total_amount)}
+                        </p>
+                    </>
+                )}
             </div>
         </Link>
     );

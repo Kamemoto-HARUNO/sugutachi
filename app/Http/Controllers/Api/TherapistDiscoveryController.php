@@ -40,6 +40,9 @@ class TherapistDiscoveryController extends Controller
             'limit' => ['nullable', 'integer', 'min:1', 'max:12'],
             'page' => ['nullable', 'integer', 'min:1', 'max:10000'],
             'q' => ['nullable', 'string', 'max:80'],
+            'sort' => ['nullable', 'in:recommended,rating'],
+            'online_only' => ['nullable', 'boolean'],
+            'high_rating' => ['nullable', 'boolean'],
         ]);
 
         $viewer = $this->authenticatedViewer($request);
@@ -62,8 +65,10 @@ class TherapistDiscoveryController extends Controller
                     ->where('status', ProfilePhoto::STATUS_APPROVED)
                     ->where('visibility', ProfilePhoto::VISIBILITY_PRIVATE),
             ])
-            ->when($validated['q'] ?? null, fn ($query, $name) => $query->where('public_name', 'like', '%'.addcslashes($name, '%_\\').'%'))
-            ->orderByDesc('is_online')
+            ->when(filled($validated['q'] ?? null), fn ($query) => $query->where('public_name', 'like', '%'.addcslashes($validated['q'], '%_\\').'%'))
+            ->when($validated['online_only'] ?? false, fn ($query) => $query->where('is_online', true))
+            ->when($validated['high_rating'] ?? false, fn ($query) => $query->where('rating_average', '>=', 4.5))
+            ->when(($validated['sort'] ?? 'recommended') === 'recommended', fn ($query) => $query->orderByDesc('is_online'))
             ->orderByDesc('rating_average')
             ->orderByDesc('review_count')
             ->orderBy('id')
