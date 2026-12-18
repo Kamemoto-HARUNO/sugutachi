@@ -13,7 +13,7 @@ import { bookingStatusLabel, bookingStatusTone } from '../lib/bookingStatus';
 import { notifyBookingMessageSummaryChanged } from '../lib/bookingMessages';
 import { prepareBookingMessageImage } from '../lib/bookingMessageImages';
 import { formatJstDateTime } from '../lib/datetime';
-import { getServiceAddressLabel } from '../lib/discovery';
+import { getBookingPlaceLabel } from '../lib/discovery';
 import type {
     ApiEnvelope,
     BookingDetailRecord,
@@ -595,7 +595,7 @@ export function TherapistBookingMessagesPage() {
                     role="therapist"
                     bookingId={booking.public_id}
                     time={buildPrimaryTime(booking)}
-                    place={booking.service_address ? getServiceAddressLabel(booking.service_address) : '未設定'}
+                    place={getBookingPlaceLabel(booking, 'therapist')}
                     status={bookingStatusLabel(booking, 'therapist')}
                     statusClass={bookingStatusTone(booking)}
                     chatStatus={isThreadClosed ? `クローズ済み${closedAtLabel ? `（${closedAtLabel}）` : ''}` : canSendMessages ? '送受信可能' : '送信不可'}

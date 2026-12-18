@@ -9,6 +9,9 @@ export function SettingsDialog({
     error,
     submit,
     cancel,
+    back,
+    mode = 'therapist',
+    canSubmit = dirty,
 }: {
     title: string;
     children: ReactNode;
@@ -18,6 +21,9 @@ export function SettingsDialog({
     error: string;
     submit: () => void;
     cancel: () => void;
+    back?: () => void;
+    mode?: 'user' | 'therapist';
+    canSubmit?: boolean;
 }) {
     const ref = useRef<HTMLDialogElement>(null);
     useEffect(() => {
@@ -63,14 +69,15 @@ export function SettingsDialog({
             aria-labelledby="settings-dialog-title"
             onCancel={(e) => {
                 e.preventDefault();
-                close();
+                if (!busy && back) back();
+                else close();
             }}
             className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none bg-transparent p-0 text-[#17202b] backdrop:bg-slate-950/45 open:flex open:items-center open:justify-center sm:p-5"
         >
             <form
                 onSubmit={(event) => {
                     event.preventDefault();
-                    if (!busy && dirty) submit();
+                    if (!busy && canSubmit) submit();
                 }}
                 className="flex h-full w-full max-w-[580px] flex-col overflow-hidden bg-[#f5f6f7] sm:h-auto sm:max-h-full sm:rounded-2xl sm:shadow-xl"
             >
@@ -78,16 +85,29 @@ export function SettingsDialog({
                     <button
                         type="button"
                         disabled={busy}
-                        onClick={close}
+                        onClick={back ?? close}
                         className="min-h-11 justify-self-start text-[13px] font-semibold text-slate-600"
                     >
-                        キャンセル
+                        {back ? '‹ 戻る' : 'キャンセル'}
                     </button>
                     <h2 id="settings-dialog-title" className="text-base font-bold">
                         {title}
                     </h2>
+                    {back && (
+                        <button
+                            type="button"
+                            disabled={busy}
+                            onClick={close}
+                            className="min-h-11 justify-self-end text-[13px] font-semibold text-slate-600"
+                        >
+                            キャンセル
+                        </button>
+                    )}
                 </header>
-                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 sm:flex-auto sm:px-5">
+                <div
+                    key={back ? 'next' : 'start'}
+                    className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 sm:flex-auto sm:px-5"
+                >
                     <fieldset className="min-w-0 space-y-3" disabled={busy}>
                         {children}
                     </fieldset>
@@ -100,8 +120,11 @@ export function SettingsDialog({
                     )}
                     <button
                         type="submit"
-                        disabled={busy || !dirty}
-                        className="min-h-12 w-full rounded-xl bg-[#19543f] text-[15px] font-bold text-white hover:bg-[#103e2e] disabled:opacity-50"
+                        disabled={busy || !canSubmit}
+                        className={
+                            'min-h-12 w-full rounded-xl text-[15px] font-bold text-white disabled:opacity-50 ' +
+                            (mode === 'user' ? 'bg-[#17202b] hover:bg-slate-700' : 'bg-[#19543f] hover:bg-[#103e2e]')
+                        }
                     >
                         {busy ? '処理中…' : action}
                     </button>

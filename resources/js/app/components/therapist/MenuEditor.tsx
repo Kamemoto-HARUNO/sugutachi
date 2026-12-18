@@ -1,4 +1,4 @@
-import { SettingsDialog } from './SettingsDialog';
+import { SettingsDialog } from '../SettingsDialog';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useAuth } from '../../hooks/useAuth';
 import { ApiError, apiRequest } from '../../lib/api';

@@ -6,7 +6,7 @@ import { usePageTitle } from '../hooks/usePageTitle';
 import { useToastOnMessage } from '../hooks/useToastOnMessage';
 import { ApiError, apiRequest, unwrapData } from '../lib/api';
 import { formatJstDateTime } from '../lib/datetime';
-import { getServiceAddressLabel } from '../lib/discovery';
+import { getBookingPlaceLabel } from '../lib/discovery';
 import type {
     ApiEnvelope,
     BookingDetailRecord,
@@ -510,7 +510,7 @@ export function UserBookingReviewPage() {
                             <div>
                                 <p className="text-xs font-semibold text-[#7d6852]">待ち合わせ場所</p>
                                 <p className="mt-1 font-semibold text-[#17202b]">
-                                    {booking.service_address ? getServiceAddressLabel(booking.service_address) : '未設定'}
+                                    {getBookingPlaceLabel(booking, 'user')}
                                 </p>
                             </div>
                             <div>

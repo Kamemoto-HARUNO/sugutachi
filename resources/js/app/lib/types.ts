@@ -879,7 +879,6 @@ export interface TherapistBookingRequestMenuSummary {
 }
 
 export interface TherapistBookingRequestServiceLocation {
-    place_type: string | null;
     prefecture: string | null;
     city: string | null;
 }
@@ -1260,7 +1259,7 @@ export interface BookingListRecord {
     counterparty: BookingCounterparty | null;
     therapist_profile: BookingTherapistProfileSummary | null;
     therapist_menu: BookingTherapistMenuSummary | null;
-    service_address: ServiceAddress | null;
+    service_address: ServiceAddress | TherapistBookingRequestServiceLocation | null;
     current_payment_intent: PaymentIntentRecord | null;
     unread_message_count: number;
     refund_count: number;

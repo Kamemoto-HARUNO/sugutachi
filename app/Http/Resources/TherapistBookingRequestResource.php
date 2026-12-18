@@ -62,13 +62,7 @@ class TherapistBookingRequestResource extends JsonResource
                     'public_id' => data_get($booking->therapist_snapshot_json, 'menu_public_id'),
                     'name' => data_get($booking->therapist_snapshot_json, 'menu_name'),
                 ],
-            'service_location' => $booking->serviceAddress
-                ? [
-                    'place_type' => $booking->serviceAddress->place_type,
-                    'prefecture' => $booking->serviceAddress->prefecture,
-                    'city' => $booking->serviceAddress->city,
-                ]
-                : null,
+            'service_location' => $booking->serviceAddress ? new ServiceAreaResource($booking->serviceAddress) : null,
             'amounts' => [
                 'total_amount' => $booking->total_amount,
                 'therapist_net_amount' => $booking->therapist_net_amount,

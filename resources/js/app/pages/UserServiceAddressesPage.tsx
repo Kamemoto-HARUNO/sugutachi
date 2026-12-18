@@ -1,643 +1,365 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { LoadingScreen } from '../components/LoadingScreen';
-import { LocationMapPicker } from '../components/location/LocationMapPicker';
+import { BookingIcon } from '../components/booking/BookingIcon';
+import { AddressEditor } from '../components/location/AddressEditor';
+import { PlaceIcon, places, addressEndpoint } from '../components/location/AddressPlace';
 import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
-import { useToastOnMessage } from '../hooks/useToastOnMessage';
 import { ApiError, apiRequest, unwrapData } from '../lib/api';
-import { formatJstDateTime } from '../lib/datetime';
-import { getServiceAddressLabel } from '../lib/discovery';
 import type { ApiEnvelope, ServiceAddress } from '../lib/types';
 
-type PlaceType = ServiceAddress['place_type'];
+const container = 'mx-auto w-full max-w-[680px] px-4 sm:px-6';
 
-interface AddressDraft {
-    public_id: string | null;
-    label: string;
-    place_type: PlaceType;
-    postal_code: string;
-    prefecture: string;
-    city: string;
-    address_line: string;
-    building: string;
-    access_notes: string;
-    lat: string;
-    lng: string;
-    is_default: boolean;
+function AddressPrivacyNotice({ cancel, proceed }: { cancel: () => void; proceed: () => void }) {
+    const ref = useRef<HTMLDialogElement>(null);
+    useEffect(() => {
+        const dialog = ref.current!;
+        dialog.showModal();
+        return () => dialog.close();
+    }, []);
+    return (
+        <dialog
+            ref={ref}
+            aria-labelledby="address-privacy-title"
+            aria-describedby="address-privacy-details"
+            onCancel={cancel}
+            className="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-[420px] overscroll-contain rounded-3xl bg-white p-5 text-[#17202b] shadow-xl backdrop:bg-slate-950/55 sm:p-6"
+        >
+            <div className="mx-auto mb-3 grid size-14 place-items-center rounded-full bg-[#e6f3eb] text-[#19543f]">
+                <BookingIcon name="shield" className="size-8" />
+            </div>
+            <h2
+                id="address-privacy-title"
+                tabIndex={-1}
+                autoFocus
+                className="text-center text-lg font-bold leading-7 outline-none"
+            >
+                住所を登録しただけでは
+                <br />
+                タチキャストに公開されません
+            </h2>
+            <div id="address-privacy-details" className="my-5 space-y-3 text-sm leading-6">
+                <p>タチキャストを検索しても、相手に住所やピンの位置は伝わりません。</p>
+                <div className="rounded-2xl bg-[#fff7e8] px-4 py-3 text-[#674818]">
+                    <h3 className="mb-1 font-bold">予約を申し込んだ後の公開範囲</h3>
+                    <p>
+                        予約確定前に相手に伝わるのは、<strong>都道府県と市区町村だけ</strong>です。
+                    </p>
+                    <p className="mt-2">
+                        予約が確定すると、その時点の住所、建物名・部屋番号、表示名、補足、ピンの位置が相手に共有されます。
+                    </p>
+                    <p className="mt-2 font-bold">
+                        その後、住所を変更・削除しても、確定済みの予約には確定時の情報が残ります。
+                    </p>
+                </div>
+            </div>
+            <button
+                type="button"
+                onClick={proceed}
+                className="min-h-12 w-full rounded-xl bg-[#17202b] text-[15px] font-bold text-white hover:bg-slate-700"
+            >
+                確認して住所を入力する
+            </button>
+            <button
+                type="button"
+                onClick={cancel}
+                className="mt-1 min-h-11 w-full text-sm font-semibold text-slate-600"
+            >
+                キャンセル
+            </button>
+        </dialog>
+    );
 }
 
-const placeTypeOptions: Array<{ value: PlaceType; label: string; description: string }> = [
-    { value: 'home', label: '自宅', description: '自宅や生活圏を登録します。' },
-    { value: 'hotel', label: 'ホテル', description: '宿泊先や出張先を登録します。' },
-    { value: 'office', label: '仕事先', description: 'オフィスや滞在先を登録します。' },
-    { value: 'other', label: 'その他', description: '待ち合わせ用の任意地点です。' },
-];
-
-function createDraft(address?: ServiceAddress | null): AddressDraft {
-    return {
-        public_id: address?.public_id ?? null,
-        label: address?.label ?? '',
-        place_type: address?.place_type ?? 'home',
-        postal_code: address?.postal_code ?? '',
-        prefecture: address?.prefecture ?? '',
-        city: address?.city ?? '',
-        address_line: address?.address_line ?? '',
-        building: address?.building ?? '',
-        access_notes: address?.access_notes ?? '',
-        lat: address?.lat != null ? String(address.lat) : '',
-        lng: address?.lng != null ? String(address.lng) : '',
-        is_default: address?.is_default ?? false,
-    };
+function AddressCard({
+    address,
+    edit,
+    setDefault,
+    pending,
+}: {
+    address: ServiceAddress;
+    edit: () => void;
+    setDefault: () => void;
+    pending: boolean;
+}) {
+    const name = address.label || places[address.place_type].label;
+    return (
+        <article
+            className={
+                'rounded-2xl border bg-white shadow-sm ' +
+                (address.is_default ? 'border-[#cba76b]' : 'border-slate-200')
+            }
+        >
+            <button
+                type="button"
+                id={'edit-' + address.public_id}
+                onClick={edit}
+                aria-label={name + (address.is_default ? '（既定）' : '') + 'の住所を編集'}
+                aria-describedby={'address-' + address.public_id}
+                className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 rounded-t-2xl p-4 text-left hover:bg-slate-50"
+            >
+                <span
+                    className={
+                        'row-span-2 grid size-11 place-items-center rounded-xl ' +
+                        (address.is_default ? 'bg-[#f8edda] text-[#875d21]' : 'bg-slate-100 text-slate-600')
+                    }
+                >
+                    <PlaceIcon type={address.place_type} />
+                </span>
+                <span className="min-w-0 flex-1">
+                    <span className="mb-1 flex flex-wrap items-center gap-2 font-bold">
+                        {name}
+                        {address.is_default && (
+                            <span className="rounded-md bg-[#f8edda] px-2 py-0.5 text-xs text-[#79521c]">既定</span>
+                        )}
+                    </span>
+                </span>
+                <span className="mt-0.5 flex shrink-0 items-center gap-0.5 text-[13px] font-semibold text-slate-600">
+                    編集
+                    <BookingIcon name="arrow" className="size-3.5" />
+                </span>
+                <span
+                    id={'address-' + address.public_id}
+                    className="col-span-2 col-start-2 text-sm leading-5 text-slate-600"
+                >
+                    {[address.prefecture, address.city, address.address_line].filter(Boolean).join('')}
+                    {address.building && <span className="block">{address.building}</span>}
+                </span>
+            </button>
+            <div className="mx-4 flex items-center border-t border-slate-100 text-[13px] font-semibold">
+                {!address.is_default && (
+                    <button
+                        type="button"
+                        onClick={setDefault}
+                        className="min-h-12 flex-1 text-slate-600 hover:underline"
+                    >
+                        {pending ? '変更中…' : '既定にする'}
+                    </button>
+                )}
+                {!address.is_default && <span aria-hidden="true" className="h-4 border-l border-slate-200" />}
+                <Link
+                    to={'/therapists?service_address_id=' + encodeURIComponent(address.public_id)}
+                    className="flex min-h-12 flex-[1.4] items-center justify-center gap-1 text-[#815b23] hover:underline"
+                >
+                    <svg
+                        aria-hidden="true"
+                        viewBox="0 0 24 24"
+                        className="size-4"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        fill="none"
+                    >
+                        <circle cx="10" cy="10" r="7" />
+                        <path d="m15 15 6 6" />
+                    </svg>
+                    この住所で探す
+                </Link>
+            </div>
+        </article>
+    );
 }
-
-function formatPlaceType(placeType: PlaceType): string {
-    return placeTypeOptions.find((option) => option.value === placeType)?.label ?? '待ち合わせ場所';
-}
-
-function buildAddressLine(address: ServiceAddress): string {
-    return [address.prefecture, address.city, address.address_line, address.building].filter(Boolean).join(' ');
-}
-
-function formatDateTime(value: string | null): string {
-    return formatJstDateTime(value, {
-        month: 'numeric',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-    }) ?? '未更新';
-}
-
-const addressInputClass = 'w-full rounded-[18px] border border-[#e4d7c2] bg-[#fffaf3] px-4 py-3 text-sm text-[#17202b] outline-none transition placeholder:text-[#9b8d78] focus:border-[#c6a16a]';
 
 export function UserServiceAddressesPage() {
+    usePageTitle('住所');
     const { token } = useAuth();
-    const [addresses, setAddresses] = useState<ServiceAddress[]>([]);
-    const [draft, setDraft] = useState<AddressDraft>(createDraft());
-    const [error, setError] = useState<string | null>(null);
-    const [successMessage, setSuccessMessage] = useState<string | null>(null);
-    const [isLoading, setIsLoading] = useState(true);
-    const [isSaving, setIsSaving] = useState(false);
-    const [pendingAddressId, setPendingAddressId] = useState<string | null>(null);
-
-    usePageTitle('待ち合わせ場所');
-    useToastOnMessage(successMessage, 'success');
-    useToastOnMessage(error, 'error');
-
-    const selectedAddress = useMemo(
-        () => addresses.find((address) => address.public_id === draft.public_id) ?? null,
-        [addresses, draft.public_id],
+    const [addresses, setAddresses] = useState<ServiceAddress[] | null>(null);
+    const [editor, setEditor] = useState<ServiceAddress | 'notice' | 'add' | null>(null);
+    const [loading, setLoading] = useState(true);
+    const [failed, setFailed] = useState(false);
+    const [pending, setPending] = useState('');
+    const [message, setMessage] = useState('');
+    const [error, setError] = useState('');
+    const saved = useRef<string | undefined>(undefined);
+    const load = useCallback(
+        async (signal?: AbortSignal) => {
+            if (!token) return;
+            setLoading(true);
+            try {
+                const data = unwrapData(
+                    await apiRequest<ApiEnvelope<ServiceAddress[]>>(addressEndpoint, { token, signal }),
+                );
+                if (signal?.aborted) return;
+                setAddresses(data);
+                setFailed(false);
+            } catch {
+                if (!signal?.aborted) setFailed(true);
+            } finally {
+                if (!signal?.aborted) setLoading(false);
+            }
+        },
+        [token],
     );
-    const hasSelectedCoordinates = draft.lat.trim() !== '' && draft.lng.trim() !== '';
-
-    const loadAddresses = useCallback(async () => {
-        if (!token) {
-            return;
-        }
-
-        const payload = await apiRequest<ApiEnvelope<ServiceAddress[]>>('/me/service-addresses', { token });
-        const nextAddresses = unwrapData(payload);
-
-        setAddresses(nextAddresses);
-
-        setDraft((currentDraft) => {
-            if (currentDraft.public_id) {
-                const matched = nextAddresses.find((address) => address.public_id === currentDraft.public_id);
-
-                if (matched) {
-                    return createDraft(matched);
-                }
-            }
-
-            return currentDraft.public_id ? currentDraft : createDraft(nextAddresses[0] ?? null);
-        });
-    }, [token]);
-
     useEffect(() => {
-        let isMounted = true;
+        const controller = new AbortController();
+        void load(controller.signal);
+        return () => controller.abort();
+    }, [load]);
+    useEffect(() => {
+        if (!saved.current || loading || failed) return;
+        const card = document.getElementById('edit-' + saved.current);
+        saved.current = undefined;
+        card?.focus({ preventScroll: true });
+        card?.closest('article')?.scrollIntoView({ block: 'nearest' });
+    }, [addresses, loading, failed]);
 
-        void loadAddresses()
-            .catch((requestError: unknown) => {
-                if (!isMounted) {
-                    return;
-                }
-
-                const message =
-                    requestError instanceof ApiError
-                        ? requestError.message
-                        : '待ち合わせ場所の取得に失敗しました。';
-
-                setError(message);
-            })
-            .finally(() => {
-                if (isMounted) {
-                    setIsLoading(false);
-                }
-            });
-
-        return () => {
-            isMounted = false;
-        };
-    }, [loadAddresses]);
-
-    async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-        event.preventDefault();
-
-        if (!token) {
-            return;
+    function open(next: NonNullable<typeof editor>) {
+        setError('');
+        setMessage('');
+        setEditor(next);
+    }
+    function finish(result?: string, id?: string) {
+        setEditor(null);
+        if (result) {
+            saved.current = id;
+            setMessage(result);
+            void load();
         }
-
-        setIsSaving(true);
-        setError(null);
-        setSuccessMessage(null);
-
+    }
+    async function setDefault(address: ServiceAddress) {
+        if (!token || pending) return;
+        setPending(address.public_id);
+        setMessage('');
+        setError('');
         try {
-            const body = {
-                label: draft.label || null,
-                place_type: draft.place_type,
-                postal_code: draft.postal_code || null,
-                prefecture: draft.prefecture || null,
-                city: draft.city || null,
-                address_line: draft.address_line,
-                building: draft.building || null,
-                access_notes: draft.access_notes || null,
-                lat: Number(draft.lat),
-                lng: Number(draft.lng),
-                ...(draft.public_id ? {} : { is_default: draft.is_default }),
-            };
-
-            if (draft.public_id) {
-                await apiRequest<ApiEnvelope<ServiceAddress>>(`/me/service-addresses/${draft.public_id}`, {
-                    method: 'PATCH',
-                    token,
-                    body,
-                });
-
-                if (draft.is_default && !selectedAddress?.is_default) {
-                    await apiRequest<ApiEnvelope<ServiceAddress>>(`/me/service-addresses/${draft.public_id}/default`, {
-                        method: 'POST',
-                        token,
-                    });
-                }
-
-                await loadAddresses();
-                setSuccessMessage('待ち合わせ場所を更新しました。');
-                return;
-            }
-
-            const payload = await apiRequest<ApiEnvelope<ServiceAddress>>('/me/service-addresses', {
-                method: 'POST',
-                token,
-                body,
-            });
-
-            const createdAddress = unwrapData(payload);
-            await loadAddresses();
-            setDraft(createDraft(createdAddress));
-            setSuccessMessage('待ち合わせ場所を追加しました。');
-        } catch (requestError) {
-            const message =
-                requestError instanceof ApiError
-                    ? requestError.message
-                    : '待ち合わせ場所の保存に失敗しました。';
-
-            setError(message);
+            await apiRequest(addressEndpoint + '/' + address.public_id + '/default', { method: 'POST', token });
+            finish('既定の住所を変更しました。', address.public_id);
+        } catch (e) {
+            setError(e instanceof ApiError ? e.message : '既定の住所を変更できませんでした。');
         } finally {
-            setIsSaving(false);
+            setPending('');
         }
     }
 
-    async function handleSetDefault(address: ServiceAddress) {
-        if (!token) {
-            return;
-        }
-
-        setPendingAddressId(address.public_id);
-        setError(null);
-        setSuccessMessage(null);
-
-        try {
-            await apiRequest<ApiEnvelope<ServiceAddress>>(`/me/service-addresses/${address.public_id}/default`, {
-                method: 'POST',
-                token,
-            });
-            await loadAddresses();
-            setDraft(createDraft({ ...address, is_default: true }));
-            setSuccessMessage('既定の待ち合わせ場所を更新しました。');
-        } catch (requestError) {
-            const message =
-                requestError instanceof ApiError
-                    ? requestError.message
-                    : '既定設定の更新に失敗しました。';
-
-            setError(message);
-        } finally {
-            setPendingAddressId(null);
-        }
-    }
-
-    async function handleDelete(address: ServiceAddress) {
-        if (!token) {
-            return;
-        }
-
-        if (!window.confirm(`「${getServiceAddressLabel(address)}」を削除しますか？`)) {
-            return;
-        }
-
-        setPendingAddressId(address.public_id);
-        setError(null);
-        setSuccessMessage(null);
-
-        try {
-            await apiRequest<null>(`/me/service-addresses/${address.public_id}`, {
-                method: 'DELETE',
-                token,
-            });
-            await loadAddresses();
-            setDraft(createDraft());
-            setSuccessMessage('待ち合わせ場所を削除しました。');
-        } catch (requestError) {
-            const message =
-                requestError instanceof ApiError
-                    ? requestError.message
-                    : '待ち合わせ場所の削除に失敗しました。';
-
-            setError(message);
-        } finally {
-            setPendingAddressId(null);
-        }
-    }
-
-    if (isLoading) {
-        return <LoadingScreen title="待ち合わせ場所を読み込み中" message="登録済みの住所とデフォルト設定を確認しています。" />;
-    }
-
+    if (loading && !addresses)
+        return <LoadingScreen title="住所を読み込み中" message="登録した待ち合わせ場所を確認しています。" />;
+    const busy = loading || !!pending;
     return (
-        <div className="space-y-6">
-            <section className="rounded-[32px] bg-[linear-gradient(117deg,#17202b_0%,#243447_52%,#2b4158_100%)] p-7 text-white shadow-[0_24px_60px_rgba(15,23,42,0.22)]">
-                <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-                    <div className="space-y-3">
-                        <p className="text-xs font-semibold tracking-wide text-[#d2b179]">待ち合わせ場所</p>
-                        <div className="space-y-2">
-                            <h1 className="text-3xl font-semibold">来てほしい場所を管理</h1>
-                            <p className="max-w-3xl text-sm leading-7 text-slate-300">
-                                検索や空き時間確認では、ここで登録した待ち合わせ場所を基準に移動時間目安と概算料金を計算します。
-                                よく使う場所を既定にしておくと、検索導線がかなり軽くなります。
-                            </p>
-                        </div>
-                    </div>
-
-                    <div className="flex flex-wrap gap-3">
-                        <Link
-                            to="/user/therapists"
-                            className="inline-flex items-center rounded-full border border-white/15 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/8"
-                        >
-                            検索へ戻る
-                        </Link>
-                        <button
-                            type="button"
-                            onClick={() => {
-                                setDraft(createDraft());
-                                setSuccessMessage(null);
-                                setError(null);
-                            }}
-                            className="inline-flex items-center rounded-full bg-[linear-gradient(168deg,#d2b179_0%,#b5894d_100%)] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:brightness-105"
-                        >
-                            新しい待ち合わせ場所を追加
-                        </button>
-                    </div>
+        <main className="flex h-[calc(100dvh-var(--mode-bar-height,0px))] flex-col bg-[#f5f6f7] text-[#17202b] [color-scheme:light] [overflow-wrap:anywhere]">
+            <header className="shrink-0 border-b border-slate-200 bg-white">
+                <div
+                    className={
+                        container +
+                        ' grid min-h-15 grid-cols-[1fr_auto_1fr] items-center text-[13px] font-semibold sm:min-h-17 sm:text-sm'
+                    }
+                >
+                    <Link
+                        to="/user/dashboard"
+                        className="flex min-h-11 items-center gap-1 justify-self-start hover:underline"
+                    >
+                        <BookingIcon name="back" />
+                        マイページ
+                    </Link>
+                    <h1 className="text-base font-bold sm:text-lg">住所</h1>
+                    <Link
+                        to="/therapists"
+                        className="flex min-h-11 items-center gap-1 justify-self-end hover:underline"
+                    >
+                        検索へ
+                        <BookingIcon name="arrow" className="size-4" />
+                    </Link>
                 </div>
-            </section>
-
-
-
-            <div className="grid gap-6 xl:grid-cols-[minmax(0,0.9fr)_minmax(380px,0.82fr)]">
-                <section className="space-y-4">
-                    <div className="flex items-center justify-between">
-                        <div>
-                            <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">登録済み住所</p>
-                            <h2 className="mt-2 text-2xl font-semibold text-white">登録済みの待ち合わせ場所</h2>
+            </header>
+            {message && (
+                <div className={container}>
+                    <p
+                        role="status"
+                        className="mt-3 flex items-center gap-2 rounded-xl bg-[#e6f3eb] p-3 text-sm font-semibold text-[#19543f]"
+                    >
+                        <BookingIcon name="check" />
+                        {message}
+                    </p>
+                </div>
+            )}
+            {error && (
+                <div className={container}>
+                    <p role="alert" className="mt-3 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">
+                        {error}
+                    </p>
+                </div>
+            )}
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+                <div className={container + ' pb-5'}>
+                    {failed ? (
+                        <div
+                            role="alert"
+                            className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900"
+                        >
+                            最新の住所を取得できませんでした。
+                            <button className="min-h-11 underline" disabled={loading} onClick={() => void load()}>
+                                再読み込み
+                            </button>
                         </div>
-                        <span className="rounded-full border border-white/10 px-4 py-2 text-sm text-slate-300">
-                            {addresses.length} 件
-                        </span>
-                    </div>
-
-                    {addresses.length > 0 ? (
-                        <div className="grid gap-4">
-                            {addresses.map((address) => {
-                                const isSelected = draft.public_id === address.public_id;
-                                const isPending = pendingAddressId === address.public_id;
-
-                                return (
-                                    <article
+                    ) : addresses?.length ? (
+                        <>
+                            <div className="py-5">
+                                <h2 className="flex items-center justify-between text-lg font-bold">
+                                    待ち合わせ場所
+                                    <span className="text-sm font-medium text-slate-600">{addresses.length}件</span>
+                                </h2>
+                                <p className="mt-1 text-[13px] leading-5 text-slate-600">
+                                    {addresses.some((a) => a.is_default)
+                                        ? '検索時は既定の住所が最初に選ばれます。'
+                                        : 'よく使う住所を「既定にする」で選べます。'}
+                                </p>
+                            </div>
+                            <div className="space-y-3" inert={busy}>
+                                {addresses.map((address) => (
+                                    <AddressCard
                                         key={address.public_id}
-                                        className={[
-                                            'rounded-[28px] border p-5 shadow-[0_12px_28px_rgba(15,23,42,0.08)] transition',
-                                            isSelected
-                                                ? 'border-[#d2b179] bg-[#fffaf2]'
-                                                : 'border-white/10 bg-white/95',
-                                        ].join(' ')}
-                                    >
-                                        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                                            <div className="space-y-3">
-                                                <div className="flex flex-wrap items-center gap-2">
-                                                    <span className="rounded-full bg-[#f5efe4] px-3 py-1 text-xs font-semibold text-[#48505a]">
-                                                        {formatPlaceType(address.place_type)}
-                                                    </span>
-                                                    {address.is_default ? (
-                                                        <span className="rounded-full bg-[#17202b] px-3 py-1 text-xs font-semibold text-white">
-                                                            既定
-                                                        </span>
-                                                    ) : null}
-                                                </div>
-                                                <div>
-                                                    <h3 className="text-xl font-semibold text-[#17202b]">
-                                                        {getServiceAddressLabel(address)}
-                                                    </h3>
-                                                    <p className="mt-2 text-sm leading-7 text-[#68707a]">
-                                                        {buildAddressLine(address)}
-                                                    </p>
-                                                    {address.access_notes ? (
-                                                        <p className="mt-2 text-sm leading-7 text-[#68707a]">
-                                                            補足: {address.access_notes}
-                                                        </p>
-                                                    ) : null}
-                                                </div>
-                                            </div>
-
-                                            <div className="space-y-3 text-right">
-                                                <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">
-                                                    更新 {formatDateTime(address.updated_at)}
-                                                </p>
-                                                <div className="flex flex-wrap justify-end gap-2">
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => {
-                                                            setDraft(createDraft(address));
-                                                            setError(null);
-                                                            setSuccessMessage(null);
-                                                        }}
-                                                        className="inline-flex items-center rounded-full border border-[#d9c9ae] px-4 py-2 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee]"
-                                                    >
-                                                        編集
-                                                    </button>
-                                                    {!address.is_default ? (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => {
-                                                                void handleSetDefault(address);
-                                                            }}
-                                                            disabled={isPending}
-                                                            className="inline-flex items-center rounded-full border border-[#d9c9ae] px-4 py-2 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee] disabled:cursor-not-allowed disabled:opacity-60"
-                                                        >
-                                                            {isPending ? '更新中...' : '既定にする'}
-                                                        </button>
-                                                    ) : null}
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => {
-                                                            void handleDelete(address);
-                                                        }}
-                                                        disabled={isPending}
-                                                        className="inline-flex items-center rounded-full border border-[#f0d3cb] px-4 py-2 text-sm font-semibold text-[#9a4b35] transition hover:bg-[#fff1ed] disabled:cursor-not-allowed disabled:opacity-60"
-                                                    >
-                                                        {isPending ? '削除中...' : '削除'}
-                                                    </button>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </article>
-                                );
-                            })}
-                        </div>
+                                        address={address}
+                                        pending={pending === address.public_id}
+                                        edit={() => open(address)}
+                                        setDefault={() => void setDefault(address)}
+                                    />
+                                ))}
+                            </div>
+                        </>
                     ) : (
-                        <div className="rounded-[28px] border border-dashed border-white/15 bg-white/5 p-8 text-center text-slate-300">
-                            <h3 className="text-xl font-semibold text-white">まだ待ち合わせ場所がありません</h3>
-                            <p className="mt-3 text-sm leading-7">
-                                まず1件登録すると、検索一覧や空き時間確認でそのまま使えるようになります。
+                        <div className="mt-6 rounded-2xl border border-slate-200 bg-white px-6 py-10 text-center">
+                            <span className="mx-auto mb-4 grid size-14 place-items-center rounded-full bg-[#f8edda] text-[#80571e]">
+                                <BookingIcon name="pin" className="size-7" />
+                            </span>
+                            <h2 className="text-lg font-bold">待ち合わせ場所を登録</h2>
+                            <p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-slate-600">
+                                住所を入力して地図で位置を確認すると、移動時間や料金の目安を見ながらタチキャストを探せます。
                             </p>
                         </div>
                     )}
-                </section>
-
-                <section className="rounded-[32px] bg-[#fffdf8] p-6 shadow-[0_18px_36px_rgba(23,32,43,0.12)] md:p-7">
-                    <div className="space-y-2">
-                        <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">
-                            {draft.public_id ? '住所を編集' : '新しい住所を追加'}
-                        </p>
-                        <h2 className="text-2xl font-semibold text-[#17202b]">
-                            {draft.public_id ? '待ち合わせ場所を編集' : '新しい待ち合わせ場所を追加'}
-                        </h2>
-                        <p className="text-sm leading-7 text-[#68707a]">
-                            位置はユーザー本人と運営だけが扱う前提です。タチキャストには正確な住所ではなく、予約時に必要な情報だけを渡します。
-                        </p>
-                    </div>
-
-                    <form onSubmit={handleSubmit} className="mt-6 space-y-6">
-                        <div className="grid gap-3 sm:grid-cols-2">
-                            {placeTypeOptions.map((option) => (
-                                <button
-                                    key={option.value}
-                                    type="button"
-                                    onClick={() => {
-                                        setDraft((current) => ({ ...current, place_type: option.value }));
-                                    }}
-                                    className={[
-                                        'rounded-[20px] border px-4 py-4 text-left transition',
-                                        draft.place_type === option.value
-                                            ? 'border-[#d2b179] bg-[#fff8ee]'
-                                            : 'border-[#e7dccb] bg-[#fffdf8] hover:bg-[#fff9f1]',
-                                    ].join(' ')}
-                                >
-                                    <p className="text-sm font-semibold text-[#17202b]">{option.label}</p>
-                                    <p className="mt-2 text-sm leading-6 text-[#68707a]">{option.description}</p>
-                                </button>
-                            ))}
-                        </div>
-
-                        <div className="grid gap-5 md:grid-cols-2">
-                            <div className="space-y-2">
-                                <label htmlFor="label" className="text-sm font-semibold text-[#17202b]">表示名</label>
-                                <input
-                                    id="label"
-                                    value={draft.label}
-                                    onChange={(event) => {
-                                        setDraft((current) => ({ ...current, label: event.target.value }));
-                                    }}
-                                    className={addressInputClass}
-                                    placeholder="例: 新宿のホテル / 自宅"
-                                />
-                            </div>
-
-                            <div className="space-y-2">
-                                <label htmlFor="postal_code" className="text-sm font-semibold text-[#17202b]">郵便番号</label>
-                                <input
-                                    id="postal_code"
-                                    value={draft.postal_code}
-                                    onChange={(event) => {
-                                        setDraft((current) => ({ ...current, postal_code: event.target.value }));
-                                    }}
-                                    className={addressInputClass}
-                                    placeholder="160-0022"
-                                />
-                            </div>
-
-                            <div className="space-y-2">
-                                <label htmlFor="prefecture" className="text-sm font-semibold text-[#17202b]">都道府県</label>
-                                <input
-                                    id="prefecture"
-                                    value={draft.prefecture}
-                                    onChange={(event) => {
-                                        setDraft((current) => ({ ...current, prefecture: event.target.value }));
-                                    }}
-                                    className={addressInputClass}
-                                    placeholder="東京都"
-                                />
-                            </div>
-
-                            <div className="space-y-2">
-                                <label htmlFor="city" className="text-sm font-semibold text-[#17202b]">市区町村</label>
-                                <input
-                                    id="city"
-                                    value={draft.city}
-                                    onChange={(event) => {
-                                        setDraft((current) => ({ ...current, city: event.target.value }));
-                                    }}
-                                    className={addressInputClass}
-                                    placeholder="新宿区新宿"
-                                />
-                            </div>
-                        </div>
-
-                        <div className="space-y-2">
-                            <label htmlFor="address_line" className="text-sm font-semibold text-[#17202b]">番地・町名</label>
-                            <input
-                                id="address_line"
-                                value={draft.address_line}
-                                onChange={(event) => {
-                                    setDraft((current) => ({ ...current, address_line: event.target.value }));
-                                }}
-                                className={addressInputClass}
-                                placeholder="1-2-3"
-                                required
-                            />
-                        </div>
-
-                        <div className="grid gap-5 md:grid-cols-2">
-                            <div className="space-y-2">
-                                <label htmlFor="building" className="text-sm font-semibold text-[#17202b]">建物名・部屋番号</label>
-                                <input
-                                    id="building"
-                                    value={draft.building}
-                                    onChange={(event) => {
-                                        setDraft((current) => ({ ...current, building: event.target.value }));
-                                    }}
-                                    className={addressInputClass}
-                                    placeholder="サンプルホテル 1203"
-                                />
-                            </div>
-
-                            <div className="space-y-2">
-                                <label htmlFor="access_notes" className="text-sm font-semibold text-[#17202b]">補足</label>
-                                <input
-                                    id="access_notes"
-                                    value={draft.access_notes}
-                                    onChange={(event) => {
-                                        setDraft((current) => ({ ...current, access_notes: event.target.value }));
-                                    }}
-                                    className={addressInputClass}
-                                    placeholder="フロントに着いたら連絡してほしい など"
-                                />
-                            </div>
-                        </div>
-
-                        <div className="rounded-[24px] bg-[#f8f4ed] p-5">
-                            <div className="space-y-2">
-                                <p className="text-sm font-semibold text-[#17202b]">地図で位置を設定</p>
-                                <p className="text-sm leading-7 text-[#68707a]">
-                                    移動時間目安の計算に使うため、位置情報も保存します。地図を押してピンを置くか、地名・住所検索から設定してください。
-                                </p>
-                            </div>
-
-                            <div className="mt-4">
-                                <LocationMapPicker
-                                    label="待ち合わせ場所"
-                                    latValue={draft.lat}
-                                    lngValue={draft.lng}
-                                    fallbackLatValue={selectedAddress?.lat != null ? String(selectedAddress.lat) : undefined}
-                                    fallbackLngValue={selectedAddress?.lng != null ? String(selectedAddress.lng) : undefined}
-                                    onLatChange={(value) => {
-                                        setDraft((current) => ({ ...current, lat: value }));
-                                    }}
-                                    onLngChange={(value) => {
-                                        setDraft((current) => ({ ...current, lng: value }));
-                                    }}
-                                    searchToken={token}
-                                    disabled={isSaving}
-                                />
-                            </div>
-
-                            <p className="mt-3 text-xs leading-6 text-[#7a7066]">
-                                {hasSelectedCoordinates
-                                    ? `保存する位置: 緯度 ${draft.lat} / 経度 ${draft.lng}`
-                                    : '保存前に、検索または地図タップで位置を設定してください。'}
-                            </p>
-                        </div>
-
-                        {!draft.public_id ? (
-                            <label className="flex items-start gap-3 rounded-[20px] bg-[#f8f4ed] px-4 py-4 text-sm leading-7 text-[#48505a]">
-                                <input
-                                    type="checkbox"
-                                    checked={draft.is_default}
-                                    onChange={(event) => {
-                                        setDraft((current) => ({ ...current, is_default: event.target.checked }));
-                                    }}
-                                    className="mt-1 h-4 w-4 rounded border-[#d1c4b1]"
-                                />
-                                <span>この場所を既定の待ち合わせ場所として保存する</span>
-                            </label>
-                        ) : (
-                            <label className="flex items-start gap-3 rounded-[20px] bg-[#f8f4ed] px-4 py-4 text-sm leading-7 text-[#48505a]">
-                                <input
-                                    type="checkbox"
-                                    checked={draft.is_default}
-                                    onChange={(event) => {
-                                        setDraft((current) => ({ ...current, is_default: event.target.checked }));
-                                    }}
-                                    className="mt-1 h-4 w-4 rounded border-[#d1c4b1]"
-                                />
-                                <span>保存後、この場所を既定にする</span>
-                            </label>
-                        )}
-
-                        <div className="flex flex-wrap gap-3">
-                            <button
-                                type="submit"
-                                disabled={isSaving || !hasSelectedCoordinates}
-                                className="inline-flex items-center rounded-full bg-[linear-gradient(168deg,#d2b179_0%,#b5894d_100%)] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60"
-                            >
-                                {isSaving ? '保存中...' : draft.public_id ? '更新する' : '追加する'}
-                            </button>
-
-                            {draft.public_id ? (
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setDraft(createDraft());
-                                        setError(null);
-                                        setSuccessMessage(null);
-                                    }}
-                                    className="inline-flex items-center rounded-full border border-[#d9c9ae] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee]"
-                                >
-                                    新規入力に切り替える
-                                </button>
-                            ) : null}
-                        </div>
-                    </form>
-                </section>
+                </div>
             </div>
-        </div>
+            {!failed && (
+                <div className="shrink-0 border-t border-slate-200 bg-white pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+                    <div className={container}>
+                        <p className="mb-2 flex items-center justify-center gap-1.5 text-center text-xs text-slate-600">
+                            <BookingIcon name="shield" className="size-4" />
+                            住所の登録だけでは相手に公開されません
+                        </p>
+                        <button
+                            type="button"
+                            onClick={() => open('notice')}
+                            disabled={busy}
+                            className="flex min-h-13 w-full items-center justify-center gap-2 rounded-xl bg-[#17202b] font-bold text-white hover:bg-slate-700 disabled:opacity-50"
+                        >
+                            <span aria-hidden="true" className="text-xl font-normal">
+                                ＋
+                            </span>
+                            住所を追加
+                        </button>
+                    </div>
+                </div>
+            )}
+            {editor === 'notice' ? (
+                <AddressPrivacyNotice cancel={() => finish()} proceed={() => open('add')} />
+            ) : (
+                editor && (
+                    <AddressEditor
+                        address={editor === 'add' ? null : editor}
+                        first={addresses?.length === 0}
+                        finish={finish}
+                    />
+                )
+            )}
+        </main>
     );
 }

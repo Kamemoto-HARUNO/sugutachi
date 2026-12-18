@@ -3,7 +3,7 @@ import {
     buildRoundedJstDateTimeLocalValue,
     parseJstDateTimeLocalInput,
 } from './datetime';
-import type { PendingScheduledRequestSummary, ServiceAddress, TherapistMenu, TherapistSearchResult } from './types';
+import type { BookingListRecord, PendingScheduledRequestSummary, ServiceAddress, TherapistMenu, TherapistSearchResult } from './types';
 
 export type BookingStartType = 'now' | 'scheduled';
 export type DiscoverySort = 'recommended' | 'soonest' | 'rating';
@@ -307,9 +307,27 @@ export function getDefaultServiceAddress(addresses: ServiceAddress[]): ServiceAd
     return addresses.find((address) => address.is_default) ?? addresses[0] ?? null;
 }
 
-export function getServiceAddressLabel(address: ServiceAddress | null | undefined): string {
+export function getTherapistBookingAddress(booking: BookingListRecord): ServiceAddress | null {
+    const address = booking.service_address;
+    return booking.confirmed_at && address && 'public_id' in address ? address : null;
+}
+
+export function getBookingPlaceLabel(booking: BookingListRecord, role: 'user' | 'therapist'): string {
+    const address = booking.service_address;
+    if (!address) return booking.confirmed_at ? '確定時の住所を確認できません' : '待ち合わせ場所は未設定';
+    if (role === 'therapist' && !getTherapistBookingAddress(booking)) {
+        return [address.prefecture, address.city].filter(Boolean).join('・') || '市区町村未設定';
+    }
+    return getServiceAddressLabel(address);
+}
+
+export function getServiceAddressLabel(address: BookingListRecord['service_address'] | undefined): string {
     if (!address) {
         return '待ち合わせ場所を追加してください';
+    }
+
+    if (!('public_id' in address)) {
+        return [address.prefecture, address.city].filter(Boolean).join('・') || '市区町村未設定';
     }
 
     if (address.label) {

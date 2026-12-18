@@ -45,10 +45,11 @@ class AdminBookingListResource extends JsonResource
                 'public_id' => $this->therapistMenu->public_id,
                 'name' => $this->therapistMenu->name,
             ] : null),
-            'service_address' => $this->whenLoaded(
-                'serviceAddress',
-                fn () => $this->serviceAddress ? new AdminServiceAddressResource($this->serviceAddress) : null
-            ),
+            'service_address' => $this->when($this->relationLoaded('serviceAddress'), function () {
+                $address = $this->resource->meetingAddress();
+
+                return $address ? new AdminServiceAddressResource($address) : null;
+            }),
             'canceled_by_account' => $this->whenLoaded('canceledBy', fn () => $this->canceledBy ? [
                 'public_id' => $this->canceledBy->public_id,
                 'display_name' => $this->canceledBy->display_name,

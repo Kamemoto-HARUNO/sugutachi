@@ -139,7 +139,6 @@ class BookingRequestAdjustmentService
 
         return [
             'accepted_at' => now(),
-            'confirmed_at' => now(),
             'scheduled_start_at' => $proposedStartAt,
             'scheduled_end_at' => $proposedEndAt,
             'duration_minutes' => $durationMinutes,
