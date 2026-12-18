@@ -30,7 +30,6 @@ import {
 import { getActiveRoles, getPostAuthPath, getRoleDashboardPath, type RoleName } from './lib/account';
 import { trackVirtualPageView } from './lib/analytics';
 import { DashboardLayout } from './layouts/DashboardLayout';
-import { BookingFlowLayout } from './layouts/BookingFlowLayout';
 import { PublicLayout } from './layouts/PublicLayout';
 import { HelpPage } from './pages/HelpPage';
 import { LegalDocumentPage } from './pages/LegalDocumentPage';
@@ -186,7 +185,7 @@ function AppRoutes() {
 
             <Route element={<RoleRoute role="user" hasRole={hasRole} isAuthenticated={isAuthenticated} activeRole={activeRole} selectRole={selectRole} />}>
                 <Route path="/user/therapists/:publicId/availability" element={<UserTherapistAvailabilityPage />} />
-                <Route path="/user/booking-request" element={<BookingFlowLayout />}>
+                <Route path="/user/booking-request">
                     <Route index element={<UserBookingRequestPage />} />
                     <Route path="quote" element={<UserBookingQuotePage />} />
                     <Route path="payment" element={<UserBookingPaymentPage />} />
@@ -280,6 +279,7 @@ function AppRoutes() {
             <Route
                 element={<RoleRoute role="therapist" hasRole={hasRole} isAuthenticated={isAuthenticated} activeRole={activeRole} selectRole={selectRole} />}
             >
+                <Route path="/therapist/requests/:publicId" element={<TherapistRequestsPage />} />
                 <Route path="/therapist/availability" element={<TherapistAvailabilityPage />} />
                 <Route path="/therapist/menus" element={<TherapistMenusPage />} />
                 <Route path="/therapist/pricing" element={<TherapistPricingPage />} />
@@ -328,7 +328,6 @@ function AppRoutes() {
                     <Route path="favorites" element={<TherapistFavoritesPage />} />
                     <Route path="bases" element={<TherapistAvailabilityPage tab="bases" />} />
                     <Route path="requests" element={<Navigate to="/therapist/bookings?group=requested" replace />} />
-                    <Route path="requests/:publicId" element={<TherapistRequestsPage />} />
                     <Route path="reviews" element={<TherapistReviewsPage />} />
                     <Route path="bookings/:publicId/review" element={<TherapistBookingReviewPage />} />
                     <Route path="bookings/:publicId/interrupt" element={<TherapistBookingInterruptPage />} />

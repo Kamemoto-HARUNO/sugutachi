@@ -29,8 +29,8 @@ function nextStep(booking: BookingListRecord, cast: boolean) {
     }
     switch (booking.status) {
         case 'requested':
-            if (booking.pending_adjustment_proposal) return cast ? '提案内容を見る' : '時間変更の提案を確認する';
-            return cast ? '依頼内容を確認する' : '依頼内容を見る';
+            if (booking.pending_adjustment_proposal) return cast ? '提案中の日時・金額を確認' : '時間変更の提案を確認する';
+            return cast ? '依頼を確認して返答' : '依頼内容を見る';
         case 'moving':
             return cast ? '合流したら到着確認コードを入力' : '到着確認コードを見る';
         case 'arrived':
@@ -100,7 +100,7 @@ export function BookingListItem({
                 </p>
                 {step && (
                     <div
-                        className={`mt-3 flex flex-wrap items-center justify-between gap-1.5 rounded-lg px-3 py-2 text-[13px] font-semibold ${request ? 'bg-[#fff7e9] text-[#80501c]' : 'bg-[#eff7f3] text-[#19543f]'}`}
+                        className={`mt-3 flex flex-wrap items-center justify-between gap-1.5 rounded-lg px-3 py-2 text-[13px] font-semibold ${request && !(cast && booking.pending_adjustment_proposal) ? 'bg-[#fff7e9] text-[#80501c]' : 'bg-[#eff7f3] text-[#19543f]'}`}
                     >
                         <span>{step}</span>
                         {deadline && <span className="text-xs tabular-nums">返答期限 {deadline}</span>}
