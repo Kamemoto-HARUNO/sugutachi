@@ -381,6 +381,30 @@ class TherapistScheduledBookingApiTest extends TestCase
         ]);
     }
 
+    public function test_bulk_slots_are_owned_by_the_cast_and_saved_atomically(): void
+    {
+        [$cast, $token] = $this->createTherapist();
+        $url = '/api/me/therapist/availability-slots/batch';
+        $slot = static fn (int $day, int $hour = 10): array => [
+            'start_at' => now()->addDays($day)->setTime($hour, 0)->toIso8601String(),
+            'end_at' => now()->addDays($day)->setTime($hour + 2, 0)->toIso8601String(),
+            'dispatch_base_type' => 'custom',
+            'custom_dispatch_base' => ['lat' => 35.68, 'lng' => 139.76, 'label' => '新宿'],
+            'status' => 'hidden',
+        ];
+        $this->postJson($url, ['slots' => [$slot(1)]])->assertUnauthorized();
+        $this->withToken($token);
+        $this->postJson($url, ['slots' => [$slot(1), $slot(1, 11)]])->assertUnprocessable();
+        $this->postJson($url, ['slots' => [$slot(1), ['status' => 'published']]])->assertUnprocessable();
+        $this->assertDatabaseCount('therapist_availability_slots', 0);
+        $this->postJson($url, ['slots' => [$slot(1), $slot(2)]])->assertCreated()
+            ->assertJsonCount(2, 'data')->assertJsonPath('data.0.status', 'hidden')
+            ->assertJsonPath('data.1.dispatch_area_label', '新宿周辺');
+        $this->postJson($url, ['slots' => [$slot(3), $slot(2)]])->assertUnprocessable();
+        $this->assertSame(2, $cast->therapistProfile->availabilitySlots()->count());
+        $this->assertDatabaseCount('notifications', 0);
+    }
+
     private function createTherapist(): array
     {
         $therapist = Account::factory()->create([

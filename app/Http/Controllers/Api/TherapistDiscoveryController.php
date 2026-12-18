@@ -116,6 +116,7 @@ class TherapistDiscoveryController extends Controller
             'therapist_menu_id' => ['required', 'string', 'max:36'],
             'date' => ['required', 'date_format:Y-m-d', 'after_or_equal:today'],
             'available_dates_from' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:today'],
+            'calendar_timezone' => ['sometimes', Rule::in([self::INPUT_TIMEZONE, 'UTC'])],
             'calendar_days' => ['nullable', 'integer', 'min:1', 'max:14'],
             'menu_duration_minutes' => ['nullable', 'integer', 'min:30', 'max:240'],
             'duration_minutes' => ['nullable', 'integer', 'min:30', 'max:240'],
@@ -138,10 +139,13 @@ class TherapistDiscoveryController extends Controller
             ->where('account_id', $request->user()->id)
             ->firstOrFail();
 
-        $selectedDate = CarbonImmutable::createFromFormat('Y-m-d', $validated['date']);
+        // Existing API clients use UTC calendar days. The mobile calendar requests Japanese dates.
+        $calendarTimezone = $validated['calendar_timezone'] ?? 'UTC';
+        $selectedDate = CarbonImmutable::createFromFormat('!Y-m-d', $validated['date'], $calendarTimezone);
         $availableDatesStartDate = CarbonImmutable::createFromFormat(
-            'Y-m-d',
+            '!Y-m-d',
             $validated['available_dates_from'] ?? $validated['date'],
+            $calendarTimezone,
         );
         $requestedDurationMinutes = (int) ($validated['menu_duration_minutes']
             ?? $validated['duration_minutes']
