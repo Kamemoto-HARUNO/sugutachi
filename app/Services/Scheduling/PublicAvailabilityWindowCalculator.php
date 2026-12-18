@@ -77,8 +77,8 @@ class PublicAvailabilityWindowCalculator
         $contextEnd = $this->maxTime([$date->endOfDay(), $calendarEnd]);
         $context = $this->buildScheduleContext(
             profile: $profile,
-            rangeStart: $contextStart,
-            rangeEnd: $contextEnd,
+            rangeStart: $contextStart->utc(),
+            rangeEnd: $this->lastPossibleEnd($contextEnd, $durationMinutes),
             excludeBookingId: $excludeBookingId,
         );
         $selectedSnapshot = $this->calculateSnapshotForDate(
@@ -243,8 +243,8 @@ class PublicAvailabilityWindowCalculator
         ServiceAddress $serviceAddress,
         array $context,
     ): array {
-        $startOfDay = $date->startOfDay();
-        $endOfDay = $date->endOfDay();
+        $startOfDay = $date->startOfDay()->utc();
+        $endOfDay = $this->lastPossibleEnd($date, $durationMinutes);
         $leadTimeMinutes = $context['leadTimeMinutes'];
 
         $windows = collect();
@@ -358,6 +358,12 @@ class PublicAvailabilityWindowCalculator
                 ->values()
                 ->all(),
         ];
+    }
+
+    // Group by start date. The last allowed start is 23:45, even when the session ends the next day.
+    private function lastPossibleEnd(CarbonImmutable $day, int $durationMinutes): CarbonImmutable
+    {
+        return $day->setTime(23, 45)->addMinutes($durationMinutes)->utc();
     }
 
     private function hasActiveOnDemandBooking(TherapistProfile $profile): bool

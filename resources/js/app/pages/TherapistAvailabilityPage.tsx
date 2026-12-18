@@ -1,4 +1,25 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import {
+    AvailabilitySelect,
+    AvailabilityWeek,
+    dayLabel,
+    fieldClass,
+    panelClass,
+    primaryButton,
+    secondaryButton,
+} from '../components/booking/AvailabilityWeek';
+import { BookingIcon } from '../components/booking/BookingIcon';
+import { Link } from 'react-router-dom';
+import {
+    useCallback,
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
+    type ReactNode,
+    type FormEvent,
+    type KeyboardEvent as ReactKeyboardEvent,
+    type PointerEvent as ReactPointerEvent,
+} from 'react';
 import { LoadingScreen } from '../components/LoadingScreen';
 import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
@@ -13,13 +34,8 @@ import {
     formatJstDateValue,
     formatJstTime,
     parseJstDateTimeLocalInput,
-    weekdayIndexFromJstDateValue,
 } from '../lib/datetime';
-import type {
-    ApiEnvelope,
-    TherapistAvailabilitySlotRecord,
-    TherapistBookingSettingRecord,
-} from '../lib/types';
+import type { ApiEnvelope, TherapistAvailabilitySlotRecord, TherapistBookingSettingRecord } from '../lib/types';
 
 interface SlotDraft {
     public_id: string | null;
@@ -33,28 +49,10 @@ interface SlotDraft {
     custom_dispatch_base_accuracy_m: string;
 }
 
-interface CalendarDaySummary {
-    date: string;
-    slots: TherapistAvailabilitySlotRecord[];
-    published_count: number;
-    hidden_count: number;
-    first_slot: TherapistAvailabilitySlotRecord | null;
-}
-
-interface TimelinePlacement {
-    slot: TherapistAvailabilitySlotRecord;
-    top: number;
-    height: number;
-}
-
 interface FavoriteNotificationSummary {
     recipient_count: number;
     published_slot_count: number;
 }
-
-type DraftDragState =
-    | { mode: 'resize' }
-    | { mode: 'move'; pointerOffsetMinutes: number };
 
 interface LocationPreviewEditorProps {
     label: string;
@@ -76,14 +74,7 @@ interface MapSearchResult {
     lng: number;
 }
 
-const CALENDAR_DAYS = 7;
-const TIMELINE_START_HOUR = 0;
-const TIMELINE_END_HOUR = 24;
-const TIMELINE_STEP_MINUTES = 30;
-const TIMELINE_ROW_HEIGHT = 28;
 const MIN_SLOT_DURATION_MINUTES = 60;
-const TIMELINE_END_MINUTES = TIMELINE_END_HOUR * 60;
-const LATEST_TIMELINE_START_MINUTES = TIMELINE_END_MINUTES - TIMELINE_STEP_MINUTES;
 const LOCATION_DEFAULT_ACCURACY_METERS = 150;
 const MAP_TILE_SIZE = 256;
 const MAP_DEFAULT_ZOOM = 15;
@@ -105,38 +96,9 @@ function todayDateValue(): string {
     return buildCurrentJstDateValue();
 }
 
-function dateKeyFromLocalValue(value: string | null | undefined): string | null {
-    if (!value || value.length < 10) {
-        return null;
-    }
-
-    return value.slice(0, 10);
-}
-
 function addDaysToDateKey(dateKey: string, days: number): string {
     return addDaysToJstDateValue(dateKey, days);
 }
-
-function buildCalendarDateKeys(anchorDate: string, days: number): string[] {
-    return Array.from({ length: days }, (_, index) => addDaysToDateKey(anchorDate, index));
-}
-
-function timeStringFromMinutes(minutes: number): string {
-    const safeMinutes = Math.max(0, Math.min(minutes, TIMELINE_END_MINUTES));
-    const hours = Math.floor(safeMinutes / 60);
-    const remainder = safeMinutes % 60;
-
-    return `${String(hours).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`;
-}
-
-function buildLocalDateTime(dateKey: string, minutes: number): string {
-    const dayOffset = Math.floor(minutes / TIMELINE_END_MINUTES);
-    const normalizedMinutes = ((minutes % TIMELINE_END_MINUTES) + TIMELINE_END_MINUTES) % TIMELINE_END_MINUTES;
-    const resolvedDateKey = addDaysToDateKey(dateKey, dayOffset);
-
-    return `${resolvedDateKey}T${timeStringFromMinutes(normalizedMinutes)}`;
-}
-
 function addMinutesToLocalValue(value: string, minutes: number): string {
     const date = parseJstDateTimeLocalInput(value);
 
@@ -149,7 +111,10 @@ function addMinutesToLocalValue(value: string, minutes: number): string {
     return formatJstDateTimeLocalValue(date.toISOString());
 }
 
-function durationMinutesBetweenLocalValues(startValue: string | null | undefined, endValue: string | null | undefined): number {
+function durationMinutesBetweenLocalValues(
+    startValue: string | null | undefined,
+    endValue: string | null | undefined,
+): number {
     if (!startValue || !endValue) {
         return 0;
     }
@@ -179,92 +144,24 @@ function durationLabel(minutes: number): string {
     return `${minutes}分`;
 }
 
-function localMinutesFromValue(value: string | null | undefined): number {
-    if (!value || value.length < 16) {
-        return TIMELINE_START_HOUR * 60;
-    }
-
-    const time = value.slice(11, 16);
-    const [hours, minutes] = time.split(':').map((part) => Number(part));
-
-    return (Number.isNaN(hours) ? 0 : hours) * 60 + (Number.isNaN(minutes) ? 0 : minutes);
-}
-
-function minutesOffsetFromDateKey(dateKey: string, value: string | null | undefined): number {
-    if (!value) {
-        return TIMELINE_START_HOUR * 60;
-    }
-
-    const anchor = parseJstDateTimeLocalInput(`${dateKey}T00:00`);
-    const target = parseJstDateTimeLocalInput(value);
-
-    if (!anchor || !target) {
-        return TIMELINE_START_HOUR * 60;
-    }
-
-    return Math.round((target.getTime() - anchor.getTime()) / (60 * 1000));
-}
-
-function timeRangeOverlaps(startMinutes: number, endMinutes: number, compareStartMinutes: number, compareEndMinutes: number): boolean {
-    return startMinutes < compareEndMinutes && endMinutes > compareStartMinutes;
-}
-
 function formatDateTime(value: string | null): string {
-    return formatJstDateTime(value, {
-        month: 'numeric',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-    }) ?? '未設定';
-}
-
-function formatCalendarLabel(value: string): string {
-    return formatJstDateValue(value, {
-        month: 'numeric',
-        day: 'numeric',
-        weekday: 'short',
-    }) ?? '日付未設定';
-}
-
-function formatCalendarDayNumber(value: string): string {
-    const dayValue = Number(value.slice(8, 10));
-
-    if (Number.isNaN(dayValue)) {
-        return '--';
-    }
-
-    return String(dayValue);
-}
-
-function formatCalendarWeekday(value: string): string {
-    return formatJstDateValue(value, {
-        weekday: 'short',
-    }) ?? '--';
-}
-
-function calendarWeekdayTone(value: string): string {
-    const dayOfWeek = weekdayIndexFromJstDateValue(value);
-
-    if (dayOfWeek == null) {
-        return 'text-slate-400';
-    }
-
-    if (dayOfWeek === 0) {
-        return 'text-rose-300';
-    }
-
-    if (dayOfWeek === 6) {
-        return 'text-sky-300';
-    }
-
-    return 'text-slate-400';
+    return (
+        formatJstDateTime(value, {
+            month: 'numeric',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+        }) ?? '未設定'
+    );
 }
 
 function formatTime(value: string | null | undefined): string {
-    return formatJstTime(value, {
-        hour: '2-digit',
-        minute: '2-digit',
-    }) ?? '--:--';
+    return (
+        formatJstTime(value, {
+            hour: '2-digit',
+            minute: '2-digit',
+        }) ?? '--:--'
+    );
 }
 
 function toDateTimeLocalValue(value: string | null | undefined): string {
@@ -296,19 +193,6 @@ function slotStatusLabel(status: TherapistAvailabilitySlotRecord['status'] | Slo
     }
 }
 
-function slotStatusTone(status: TherapistAvailabilitySlotRecord['status'] | SlotDraft['status']): string {
-    switch (status) {
-        case 'published':
-            return 'border-emerald-400/30 bg-emerald-400/12 text-emerald-100';
-        case 'hidden':
-            return 'border-white/10 bg-white/5 text-slate-300';
-        case 'expired':
-            return 'border-amber-300/30 bg-amber-300/10 text-amber-100';
-        default:
-            return 'border-white/10 bg-white/5 text-slate-300';
-    }
-}
-
 function normalizeAreaLabel(baseLabel: string | null | undefined, fallback: string): string {
     if (!baseLabel) {
         return fallback;
@@ -324,7 +208,12 @@ function normalizeAreaLabel(baseLabel: string | null | undefined, fallback: stri
         return normalized;
     }
 
-    const stripped = normalized.replace(/(?:\s|-)?(ベース|拠点|サテライト|Base|BASE|base|Visit|VISIT|visit|Satellite|SATELLITE|satellite|Hub|HUB|hub)$/u, '').trim();
+    const stripped = normalized
+        .replace(
+            /(?:\s|-)?(ベース|拠点|サテライト|Base|BASE|base|Visit|VISIT|visit|Satellite|SATELLITE|satellite|Hub|HUB|hub)$/u,
+            '',
+        )
+        .trim();
 
     return stripped ? `${stripped}周辺` : fallback;
 }
@@ -338,28 +227,6 @@ function slotBaseLabel(
     }
 
     return bookingSetting?.scheduled_base_location?.label?.trim() || '基本拠点';
-}
-
-function slotBaseSummary(
-    slot: TherapistAvailabilitySlotRecord,
-    bookingSetting: TherapistBookingSettingRecord | null,
-): string {
-    const baseLabel = slotBaseLabel(slot, bookingSetting);
-    const typeLabel = slot.dispatch_base_type === 'custom' ? '枠専用拠点' : '基本拠点';
-
-    return `${baseLabel}（${typeLabel}）`;
-}
-
-function draftBaseSummary(
-    draft: SlotDraft,
-    bookingSetting: TherapistBookingSettingRecord | null,
-): string {
-    const baseLabel = draft.dispatch_base_type === 'custom'
-        ? draft.custom_dispatch_base_label.trim() || '枠専用拠点'
-        : bookingSetting?.scheduled_base_location?.label?.trim() || '基本拠点';
-    const typeLabel = draft.dispatch_base_type === 'custom' ? '枠専用拠点' : '基本拠点';
-
-    return `${baseLabel}（${typeLabel}）`;
 }
 
 function parseCoordinateValue(value: string): number | null {
@@ -397,7 +264,7 @@ function normalizeLongitude(value: number): number {
 }
 
 function latLngToWorldPixel(lat: number, lng: number, zoom: number): { x: number; y: number } {
-    const worldSize = MAP_TILE_SIZE * (2 ** zoom);
+    const worldSize = MAP_TILE_SIZE * 2 ** zoom;
     const normalizedLat = clampMapLatitude(lat);
     const normalizedLng = normalizeLongitude(lng);
     const latitudeRadians = (normalizedLat * Math.PI) / 180;
@@ -405,12 +272,12 @@ function latLngToWorldPixel(lat: number, lng: number, zoom: number): { x: number
 
     return {
         x: ((normalizedLng + 180) / 360) * worldSize,
-        y: (0.5 - (Math.log((1 + sine) / (1 - sine)) / (4 * Math.PI))) * worldSize,
+        y: (0.5 - Math.log((1 + sine) / (1 - sine)) / (4 * Math.PI)) * worldSize,
     };
 }
 
 function worldPixelToLatLng(x: number, y: number, zoom: number): { lat: number; lng: number } {
-    const worldSize = MAP_TILE_SIZE * (2 ** zoom);
+    const worldSize = MAP_TILE_SIZE * 2 ** zoom;
     const wrappedX = ((x % worldSize) + worldSize) % worldSize;
     const clampedY = clampNumber(y, 0, worldSize);
     const mercatorY = Math.PI * (1 - (2 * clampedY) / worldSize);
@@ -421,7 +288,13 @@ function worldPixelToLatLng(x: number, y: number, zoom: number): { lat: number; 
     };
 }
 
-function buildMapTiles(centerLat: number, centerLng: number, width: number, height: number, zoom: number): Array<{
+function buildMapTiles(
+    centerLat: number,
+    centerLng: number,
+    width: number,
+    height: number,
+    zoom: number,
+): Array<{
     key: string;
     left: number;
     top: number;
@@ -489,7 +362,7 @@ function latLngToMapPoint(
 ): { x: number; y: number } {
     const centerPixel = latLngToWorldPixel(centerLat, centerLng, zoom);
     const targetPixel = latLngToWorldPixel(lat, lng, zoom);
-    const worldSize = MAP_TILE_SIZE * (2 ** zoom);
+    const worldSize = MAP_TILE_SIZE * 2 ** zoom;
     let deltaX = targetPixel.x - centerPixel.x;
 
     if (deltaX > worldSize / 2) {
@@ -523,10 +396,13 @@ function LocationPreviewEditor({
     const fallbackLatitude = parseCoordinateValue(fallbackLatValue ?? '');
     const fallbackLongitude = parseCoordinateValue(fallbackLngValue ?? '');
     const hasCoordinates = latitude !== null && longitude !== null;
-    const initialCenter = useMemo(() => ({
-        lat: latitude ?? fallbackLatitude ?? MAP_DEFAULT_CENTER.lat,
-        lng: longitude ?? fallbackLongitude ?? MAP_DEFAULT_CENTER.lng,
-    }), [fallbackLatitude, fallbackLongitude, latitude, longitude]);
+    const initialCenter = useMemo(
+        () => ({
+            lat: latitude ?? fallbackLatitude ?? MAP_DEFAULT_CENTER.lat,
+            lng: longitude ?? fallbackLongitude ?? MAP_DEFAULT_CENTER.lng,
+        }),
+        [fallbackLatitude, fallbackLongitude, latitude, longitude],
+    );
     const [viewCenter, setViewCenter] = useState(initialCenter);
     const [mapZoom, setMapZoom] = useState(MAP_DEFAULT_ZOOM);
     const mapRef = useRef<HTMLDivElement | null>(null);
@@ -546,19 +422,30 @@ function LocationPreviewEditor({
         () => buildMapTiles(viewCenter.lat, viewCenter.lng, mapViewportSize.width, mapViewportSize.height, mapZoom),
         [mapViewportSize.height, mapViewportSize.width, mapZoom, viewCenter.lat, viewCenter.lng],
     );
-    const selectedPinPoint = useMemo(() => (
-        hasCoordinates && latitude !== null && longitude !== null
-            ? latLngToMapPoint(
-                latitude,
-                longitude,
-                viewCenter.lat,
-                viewCenter.lng,
-                mapViewportSize.width,
-                mapViewportSize.height,
-                mapZoom,
-            )
-            : null
-    ), [hasCoordinates, latitude, longitude, mapViewportSize.height, mapViewportSize.width, mapZoom, viewCenter.lat, viewCenter.lng]);
+    const selectedPinPoint = useMemo(
+        () =>
+            hasCoordinates && latitude !== null && longitude !== null
+                ? latLngToMapPoint(
+                      latitude,
+                      longitude,
+                      viewCenter.lat,
+                      viewCenter.lng,
+                      mapViewportSize.width,
+                      mapViewportSize.height,
+                      mapZoom,
+                  )
+                : null,
+        [
+            hasCoordinates,
+            latitude,
+            longitude,
+            mapViewportSize.height,
+            mapViewportSize.width,
+            mapZoom,
+            viewCenter.lat,
+            viewCenter.lng,
+        ],
+    );
 
     useEffect(() => {
         setViewCenter(initialCenter);
@@ -591,122 +478,141 @@ function LocationPreviewEditor({
         };
     }, []);
 
-    const updatePinFromClientPosition = useCallback((clientX: number, clientY: number) => {
-        const mapElement = mapRef.current;
+    const updatePinFromClientPosition = useCallback(
+        (clientX: number, clientY: number) => {
+            const mapElement = mapRef.current;
 
-        if (!mapElement) {
-            return;
-        }
+            if (!mapElement) {
+                return;
+            }
 
-        const rect = mapElement.getBoundingClientRect();
-        const pointX = clampNumber(clientX - rect.left, 0, rect.width);
-        const pointY = clampNumber(clientY - rect.top, 0, rect.height);
-        const nextPoint = mapPointToLatLng(
-            pointX,
-            pointY,
+            const rect = mapElement.getBoundingClientRect();
+            const pointX = clampNumber(clientX - rect.left, 0, rect.width);
+            const pointY = clampNumber(clientY - rect.top, 0, rect.height);
+            const nextPoint = mapPointToLatLng(
+                pointX,
+                pointY,
+                viewCenter.lat,
+                viewCenter.lng,
+                mapViewportSize.width,
+                mapViewportSize.height,
+                mapZoom,
+            );
+
+            onLatChange(nextPoint.lat.toFixed(6));
+            onLngChange(nextPoint.lng.toFixed(6));
+            setViewCenter(nextPoint);
+        },
+        [
+            mapViewportSize.height,
+            mapViewportSize.width,
+            mapZoom,
+            onLatChange,
+            onLngChange,
             viewCenter.lat,
             viewCenter.lng,
-            mapViewportSize.width,
-            mapViewportSize.height,
-            mapZoom,
-        );
+        ],
+    );
 
-        onLatChange(nextPoint.lat.toFixed(6));
-        onLngChange(nextPoint.lng.toFixed(6));
-        setViewCenter(nextPoint);
-    }, [mapViewportSize.height, mapViewportSize.width, mapZoom, onLatChange, onLngChange, viewCenter.lat, viewCenter.lng]);
+    const adjustMapZoom = useCallback(
+        (nextZoom: number, clientX?: number, clientY?: number) => {
+            const normalizedZoom = clampNumber(nextZoom, MAP_MIN_ZOOM, MAP_MAX_ZOOM);
 
-    const adjustMapZoom = useCallback((nextZoom: number, clientX?: number, clientY?: number) => {
-        const normalizedZoom = clampNumber(nextZoom, MAP_MIN_ZOOM, MAP_MAX_ZOOM);
+            if (normalizedZoom === mapZoom) {
+                return;
+            }
 
-        if (normalizedZoom === mapZoom) {
-            return;
-        }
+            const mapElement = mapRef.current;
 
-        const mapElement = mapRef.current;
+            if (!mapElement) {
+                setMapZoom(normalizedZoom);
+                return;
+            }
 
-        if (!mapElement) {
+            const rect = mapElement.getBoundingClientRect();
+            const pointX = clientX == null ? rect.width / 2 : clampNumber(clientX - rect.left, 0, rect.width);
+            const pointY = clientY == null ? rect.height / 2 : clampNumber(clientY - rect.top, 0, rect.height);
+            const focusLatLng = mapPointToLatLng(
+                pointX,
+                pointY,
+                viewCenter.lat,
+                viewCenter.lng,
+                mapViewportSize.width,
+                mapViewportSize.height,
+                mapZoom,
+            );
+            const focusPixel = latLngToWorldPixel(focusLatLng.lat, focusLatLng.lng, normalizedZoom);
+            const nextCenter = worldPixelToLatLng(
+                focusPixel.x - pointX + mapViewportSize.width / 2,
+                focusPixel.y - pointY + mapViewportSize.height / 2,
+                normalizedZoom,
+            );
+
             setMapZoom(normalizedZoom);
-            return;
-        }
+            setViewCenter(nextCenter);
+        },
+        [mapViewportSize.height, mapViewportSize.width, mapZoom, viewCenter.lat, viewCenter.lng],
+    );
 
-        const rect = mapElement.getBoundingClientRect();
-        const pointX = clientX == null
-            ? rect.width / 2
-            : clampNumber(clientX - rect.left, 0, rect.width);
-        const pointY = clientY == null
-            ? rect.height / 2
-            : clampNumber(clientY - rect.top, 0, rect.height);
-        const focusLatLng = mapPointToLatLng(
-            pointX,
-            pointY,
-            viewCenter.lat,
-            viewCenter.lng,
-            mapViewportSize.width,
-            mapViewportSize.height,
-            mapZoom,
-        );
-        const focusPixel = latLngToWorldPixel(focusLatLng.lat, focusLatLng.lng, normalizedZoom);
-        const nextCenter = worldPixelToLatLng(
-            focusPixel.x - pointX + (mapViewportSize.width / 2),
-            focusPixel.y - pointY + (mapViewportSize.height / 2),
-            normalizedZoom,
-        );
+    const handleMapPointerDown = useCallback(
+        (event: ReactPointerEvent<HTMLDivElement>) => {
+            if (disabled) {
+                return;
+            }
 
-        setMapZoom(normalizedZoom);
-        setViewCenter(nextCenter);
-    }, [mapViewportSize.height, mapViewportSize.width, mapZoom, viewCenter.lat, viewCenter.lng]);
+            event.preventDefault();
+            mapDragStateRef.current = {
+                pointerId: event.pointerId,
+                startClientX: event.clientX,
+                startClientY: event.clientY,
+                originCenter: viewCenter,
+                hasMoved: false,
+            };
+            event.currentTarget.setPointerCapture(event.pointerId);
+        },
+        [disabled, viewCenter],
+    );
 
-    const handleMapPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-        if (disabled) {
-            return;
-        }
+    const handleMapPointerMove = useCallback(
+        (event: ReactPointerEvent<HTMLDivElement>) => {
+            const dragState = mapDragStateRef.current;
 
-        event.preventDefault();
-        mapDragStateRef.current = {
-            pointerId: event.pointerId,
-            startClientX: event.clientX,
-            startClientY: event.clientY,
-            originCenter: viewCenter,
-            hasMoved: false,
-        };
-        event.currentTarget.setPointerCapture(event.pointerId);
-    }, [disabled, viewCenter]);
+            if (!dragState || dragState.pointerId !== event.pointerId) {
+                return;
+            }
 
-    const handleMapPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-        const dragState = mapDragStateRef.current;
+            const deltaX = event.clientX - dragState.startClientX;
+            const deltaY = event.clientY - dragState.startClientY;
 
-        if (!dragState || dragState.pointerId !== event.pointerId) {
-            return;
-        }
+            if (Math.abs(deltaX) > 3 || Math.abs(deltaY) > 3) {
+                dragState.hasMoved = true;
+            }
 
-        const deltaX = event.clientX - dragState.startClientX;
-        const deltaY = event.clientY - dragState.startClientY;
+            const originPixel = latLngToWorldPixel(dragState.originCenter.lat, dragState.originCenter.lng, mapZoom);
+            const nextCenter = worldPixelToLatLng(originPixel.x - deltaX, originPixel.y - deltaY, mapZoom);
 
-        if (Math.abs(deltaX) > 3 || Math.abs(deltaY) > 3) {
-            dragState.hasMoved = true;
-        }
+            setViewCenter(nextCenter);
+        },
+        [mapZoom],
+    );
 
-        const originPixel = latLngToWorldPixel(dragState.originCenter.lat, dragState.originCenter.lng, mapZoom);
-        const nextCenter = worldPixelToLatLng(originPixel.x - deltaX, originPixel.y - deltaY, mapZoom);
+    const handleMapPointerUp = useCallback(
+        (event: ReactPointerEvent<HTMLDivElement>) => {
+            const dragState = mapDragStateRef.current;
 
-        setViewCenter(nextCenter);
-    }, [mapZoom]);
+            if (!dragState || dragState.pointerId !== event.pointerId) {
+                return;
+            }
 
-    const handleMapPointerUp = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-        const dragState = mapDragStateRef.current;
+            if (!dragState.hasMoved) {
+                updatePinFromClientPosition(event.clientX, event.clientY);
+            }
 
-        if (!dragState || dragState.pointerId !== event.pointerId) {
-            return;
-        }
-
-        if (!dragState.hasMoved) {
-            updatePinFromClientPosition(event.clientX, event.clientY);
-        }
-
-        mapDragStateRef.current = null;
-        event.currentTarget.releasePointerCapture(event.pointerId);
-    }, [updatePinFromClientPosition]);
+            mapDragStateRef.current = null;
+            event.currentTarget.releasePointerCapture(event.pointerId);
+        },
+        [updatePinFromClientPosition],
+    );
 
     const handleMapPointerCancel = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
         const dragState = mapDragStateRef.current;
@@ -719,14 +625,17 @@ function LocationPreviewEditor({
         event.currentTarget.releasePointerCapture(event.pointerId);
     }, []);
 
-    const handleMapWheel = useCallback((event: React.WheelEvent<HTMLDivElement>) => {
-        if (disabled) {
-            return;
-        }
+    const handleMapWheel = useCallback(
+        (event: React.WheelEvent<HTMLDivElement>) => {
+            if (disabled) {
+                return;
+            }
 
-        event.preventDefault();
-        adjustMapZoom(mapZoom + (event.deltaY < 0 ? 1 : -1), event.clientX, event.clientY);
-    }, [adjustMapZoom, disabled, mapZoom]);
+            event.preventDefault();
+            adjustMapZoom(mapZoom + (event.deltaY < 0 ? 1 : -1), event.clientX, event.clientY);
+        },
+        [adjustMapZoom, disabled, mapZoom],
+    );
 
     const moveToCurrentPin = useCallback(() => {
         if (!hasCoordinates || latitude === null || longitude === null) {
@@ -739,22 +648,25 @@ function LocationPreviewEditor({
         });
     }, [hasCoordinates, latitude, longitude]);
 
-    const applySearchResult = useCallback((result: MapSearchResult) => {
-        onLatChange(result.lat.toFixed(6));
-        onLngChange(result.lng.toFixed(6));
+    const applySearchResult = useCallback(
+        (result: MapSearchResult) => {
+            onLatChange(result.lat.toFixed(6));
+            onLngChange(result.lng.toFixed(6));
 
-        if (accuracyValue.trim() === '') {
-            onAccuracyChange(String(LOCATION_DEFAULT_ACCURACY_METERS));
-        }
+            if (accuracyValue.trim() === '') {
+                onAccuracyChange(String(LOCATION_DEFAULT_ACCURACY_METERS));
+            }
 
-        setViewCenter({
-            lat: result.lat,
-            lng: result.lng,
-        });
-        setMapZoom((current) => Math.max(current, 16));
-        setSearchResults([]);
-        setSearchMessage(null);
-    }, [accuracyValue, onAccuracyChange, onLatChange, onLngChange]);
+            setViewCenter({
+                lat: result.lat,
+                lng: result.lng,
+            });
+            setMapZoom((current) => Math.max(current, 16));
+            setSearchResults([]);
+            setSearchMessage(null);
+        },
+        [accuracyValue, onAccuracyChange, onLatChange, onLngChange],
+    );
 
     const handleSearchRequest = useCallback(async () => {
         const normalizedQuery = searchQuery.trim();
@@ -779,7 +691,9 @@ function LocationPreviewEditor({
             );
 
             setSearchResults(payload.data);
-            setSearchMessage(payload.data.length === 0 ? '候補が見つかりませんでした。別の地名や住所でお試しください。' : null);
+            setSearchMessage(
+                payload.data.length === 0 ? '候補が見つかりませんでした。別の地名や住所でお試しください。' : null,
+            );
         } catch (requestError) {
             const message =
                 requestError instanceof ApiError
@@ -792,14 +706,17 @@ function LocationPreviewEditor({
         }
     }, [disabled, searchQuery, searchToken, showError]);
 
-    const handleSearchInputKeyDown = useCallback((event: ReactKeyboardEvent<HTMLInputElement>) => {
-        if (event.key !== 'Enter') {
-            return;
-        }
+    const handleSearchInputKeyDown = useCallback(
+        (event: ReactKeyboardEvent<HTMLInputElement>) => {
+            if (event.key !== 'Enter') {
+                return;
+            }
 
-        event.preventDefault();
-        void handleSearchRequest();
-    }, [handleSearchRequest]);
+            event.preventDefault();
+            void handleSearchRequest();
+        },
+        [handleSearchRequest],
+    );
 
     return (
         <div className="space-y-4">
@@ -908,9 +825,7 @@ function LocationPreviewEditor({
                             </div>
                         </div>
                     ) : (
-                        <div
-                            className="pointer-events-none absolute left-1/2 top-1/2 z-10 h-10 w-10 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-dashed border-white/70 bg-slate-950/20"
-                        >
+                        <div className="pointer-events-none absolute left-1/2 top-1/2 z-10 h-10 w-10 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-dashed border-white/70 bg-slate-950/20">
                             <div className="absolute left-1/2 top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/80" />
                         </div>
                     )}
@@ -938,9 +853,7 @@ function LocationPreviewEditor({
                         </button>
                     </div>
 
-                    {searchMessage ? (
-                        <p className="text-sm text-slate-400">{searchMessage}</p>
-                    ) : null}
+                    {searchMessage ? <p className="text-sm text-slate-400">{searchMessage}</p> : null}
 
                     {searchResults.length > 0 ? (
                         <div className="space-y-2">
@@ -965,21 +878,27 @@ function LocationPreviewEditor({
 }
 
 function slotDraftMatchesSlot(draft: SlotDraft, slot: TherapistAvailabilitySlotRecord): boolean {
-    return draft.public_id === slot.public_id
-        && draft.start_at === toDateTimeLocalValue(slot.start_at)
-        && draft.end_at === toDateTimeLocalValue(slot.end_at)
-        && draft.status === (slot.status === 'hidden' ? 'hidden' : 'published')
-        && draft.dispatch_base_type === slot.dispatch_base_type
-        && draft.custom_dispatch_base_label === (slot.custom_dispatch_base?.label ?? '')
-        && draft.custom_dispatch_base_lat === (slot.custom_dispatch_base?.lat != null ? String(slot.custom_dispatch_base.lat) : '')
-        && draft.custom_dispatch_base_lng === (slot.custom_dispatch_base?.lng != null ? String(slot.custom_dispatch_base.lng) : '')
-        && draft.custom_dispatch_base_accuracy_m === (slot.custom_dispatch_base?.accuracy_m != null ? String(slot.custom_dispatch_base.accuracy_m) : '');
+    return (
+        draft.public_id === slot.public_id &&
+        draft.start_at === toDateTimeLocalValue(slot.start_at) &&
+        draft.end_at === toDateTimeLocalValue(slot.end_at) &&
+        draft.status === (slot.status === 'hidden' ? 'hidden' : 'published') &&
+        draft.dispatch_base_type === slot.dispatch_base_type &&
+        draft.custom_dispatch_base_label === (slot.custom_dispatch_base?.label ?? '') &&
+        draft.custom_dispatch_base_lat ===
+            (slot.custom_dispatch_base?.lat != null ? String(slot.custom_dispatch_base.lat) : '') &&
+        draft.custom_dispatch_base_lng ===
+            (slot.custom_dispatch_base?.lng != null ? String(slot.custom_dispatch_base.lng) : '') &&
+        draft.custom_dispatch_base_accuracy_m ===
+            (slot.custom_dispatch_base?.accuracy_m != null ? String(slot.custom_dispatch_base.accuracy_m) : '')
+    );
 }
 
 function createEmptySlotDraft(dateKey = todayDateValue()): SlotDraft {
-    const defaultStart = dateKey === todayDateValue()
-        ? buildCurrentJstDateTimeLocalValue(new Date(Date.now() + 60 * 60 * 1000))
-        : `${dateKey}T18:00`;
+    const defaultStart =
+        dateKey === todayDateValue()
+            ? buildCurrentJstDateTimeLocalValue(new Date(Math.ceil((Date.now() + 3600000) / 900000) * 900000))
+            : `${dateKey}T18:00`;
     const defaultEnd = addMinutesToLocalValue(defaultStart, MIN_SLOT_DURATION_MINUTES);
 
     return {
@@ -1009,76 +928,153 @@ function createSlotDraft(slot?: TherapistAvailabilitySlotRecord | null): SlotDra
         custom_dispatch_base_label: slot.custom_dispatch_base?.label ?? '',
         custom_dispatch_base_lat: slot.custom_dispatch_base?.lat != null ? String(slot.custom_dispatch_base.lat) : '',
         custom_dispatch_base_lng: slot.custom_dispatch_base?.lng != null ? String(slot.custom_dispatch_base.lng) : '',
-        custom_dispatch_base_accuracy_m: slot.custom_dispatch_base?.accuracy_m != null ? String(slot.custom_dispatch_base.accuracy_m) : '',
+        custom_dispatch_base_accuracy_m:
+            slot.custom_dispatch_base?.accuracy_m != null ? String(slot.custom_dispatch_base.accuracy_m) : '',
     };
 }
 
-function createTimelineDraft(dateKey: string, startMinutes: number, currentDraft?: SlotDraft | null): SlotDraft {
-    const template = currentDraft && !currentDraft.public_id ? currentDraft : createEmptySlotDraft(dateKey);
-
-    return {
-        ...template,
-        public_id: null,
-        start_at: buildLocalDateTime(dateKey, startMinutes),
-        end_at: buildLocalDateTime(dateKey, startMinutes + MIN_SLOT_DURATION_MINUTES),
-    };
-}
-
-function resizeTimelineDraft(currentDraft: SlotDraft, dateKey: string, rowStartMinutes: number): SlotDraft {
-    const draftDateKey = dateKeyFromLocalValue(currentDraft.start_at) ?? dateKey;
-    const startMinutes = minutesOffsetFromDateKey(draftDateKey, currentDraft.start_at);
-    const requestedEndMinutes = Math.min(rowStartMinutes + TIMELINE_STEP_MINUTES, TIMELINE_END_MINUTES);
-    const nextEndMinutes = Math.min(
-        Math.max(requestedEndMinutes, startMinutes + MIN_SLOT_DURATION_MINUTES),
-        TIMELINE_END_MINUTES + MIN_SLOT_DURATION_MINUTES,
+type Slot = TherapistAvailabilitySlotRecord;
+type Editor = 'edit' | 'copy' | 'base' | null;
+const endpoint = '/me/therapist/availability-slots';
+const times = Array.from(
+    { length: 96 },
+    (_, i) => String(Math.floor(i / 4)).padStart(2, '0') + ':' + String((i % 4) * 15).padStart(2, '0'),
+);
+const dateOf = (value: string) => value.slice(0, 10);
+const shiftDate = (value: string, days: number) => addDaysToDateKey(dateOf(value), days) + value.slice(10);
+function period(draft: SlotDraft) {
+    return (
+        draft.start_at.slice(11) +
+        ' 〜 ' +
+        (dateOf(draft.start_at) === dateOf(draft.end_at) ? '' : dayLabel(dateOf(draft.end_at)) + ' ') +
+        draft.end_at.slice(11)
     );
-
+}
+function toPayload(d: SlotDraft) {
     return {
-        ...currentDraft,
-        end_at: buildLocalDateTime(dateKey, nextEndMinutes),
+        start_at: fromDateTimeLocalValue(d.start_at),
+        end_at: fromDateTimeLocalValue(d.end_at),
+        status: d.status,
+        dispatch_base_type: d.dispatch_base_type,
+        ...(d.dispatch_base_type === 'custom'
+            ? {
+                  custom_dispatch_base: {
+                      label: d.custom_dispatch_base_label.trim() || null,
+                      lat: Number(d.custom_dispatch_base_lat),
+                      lng: Number(d.custom_dispatch_base_lng),
+                      accuracy_m: d.custom_dispatch_base_accuracy_m ? Number(d.custom_dispatch_base_accuracy_m) : null,
+                  },
+              }
+            : {}),
     };
 }
-
-function buildTimelineMetrics(startValue: string, endValue: string, anchorDateKey?: string): { top: number; height: number } | null {
-    const resolvedAnchorDateKey = anchorDateKey ?? dateKeyFromLocalValue(startValue) ?? todayDateValue();
-    const slotStart = minutesOffsetFromDateKey(resolvedAnchorDateKey, startValue);
-    const slotEnd = minutesOffsetFromDateKey(resolvedAnchorDateKey, endValue);
-    const clippedStart = Math.max(slotStart, TIMELINE_START_HOUR * 60);
-    const clippedEnd = Math.min(slotEnd, TIMELINE_END_MINUTES);
-
-    if (clippedEnd <= clippedStart) {
-        return null;
-    }
-
-    return {
-        top: ((clippedStart - TIMELINE_START_HOUR * 60) / TIMELINE_STEP_MINUTES) * TIMELINE_ROW_HEIGHT,
-        height: Math.max(
-            ((clippedEnd - clippedStart) / TIMELINE_STEP_MINUTES) * TIMELINE_ROW_HEIGHT - 4,
-            TIMELINE_ROW_HEIGHT - 6,
-        ),
-    };
+function problem(d: SlotDraft, slots: Slot[], hasBase: boolean) {
+    const from = parseJstDateTimeLocalInput(d.start_at),
+        to = parseJstDateTimeLocalInput(d.end_at);
+    if (!from || !to) return '開始と終了の日時を選択してください。';
+    if (from.getTime() <= Date.now()) return 'これからの時間を選んでください。';
+    if (to.getTime() - from.getTime() < 3600000) return '終了は開始の60分後以降を指定してください。';
+    if (
+        slots.some(
+            (s) =>
+                s.public_id !== d.public_id &&
+                Date.parse(s.start_at) < to.getTime() &&
+                Date.parse(s.end_at) > from.getTime(),
+        )
+    )
+        return '登録済みの枠と重なっています。';
+    if (d.dispatch_base_type === 'default' && !hasBase) return '基本拠点を設定するか、この枠の拠点を指定してください。';
+    if (d.dispatch_base_type === 'custom' && (!d.custom_dispatch_base_lat || !d.custom_dispatch_base_lng))
+        return '地図でこの枠の拠点を指定してください。';
+    return null;
 }
-
-function buildTimelinePlacements(slots: TherapistAvailabilitySlotRecord[], anchorDateKey: string): TimelinePlacement[] {
-    return slots
-        .map((slot) => {
-            const metrics = buildTimelineMetrics(
-                toDateTimeLocalValue(slot.start_at),
-                toDateTimeLocalValue(slot.end_at),
-                anchorDateKey,
-            );
-
-            if (!metrics) {
-                return null;
-            }
-
-            return {
-                slot,
-                top: metrics.top,
-                height: metrics.height,
-            };
-        })
-        .filter((placement): placement is TimelinePlacement => placement !== null);
+function Sheet({
+    title,
+    close,
+    busy,
+    children,
+    actions,
+    error,
+}: {
+    title: string;
+    close: () => void;
+    busy: boolean;
+    children: ReactNode;
+    actions?: ReactNode;
+    error: string;
+}) {
+    const dialog = useRef<HTMLDialogElement>(null);
+    useEffect(() => {
+        const el = dialog.current!;
+        const prev = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        el.showModal();
+        return () => {
+            el.close();
+            document.body.style.overflow = prev;
+        };
+    }, []);
+    return (
+        <dialog
+            ref={dialog}
+            aria-label={title}
+            onCancel={(e) => {
+                e.preventDefault();
+                if (!busy) close();
+            }}
+            className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none bg-transparent p-0 text-[#17202b] backdrop:bg-slate-950/45 open:flex open:items-end open:justify-center sm:open:items-center sm:p-5"
+        >
+            <div className="flex max-h-[94dvh] w-full max-w-[530px] flex-col rounded-t-3xl bg-white sm:rounded-3xl">
+                <header className="flex shrink-0 items-center justify-between border-b border-slate-200 px-5 py-2">
+                    <h2 className="text-lg font-bold">{title}</h2>
+                    <button
+                        type="button"
+                        disabled={busy}
+                        onClick={close}
+                        className="min-h-11 text-sm font-semibold text-slate-600"
+                    >
+                        閉じる
+                    </button>
+                </header>
+                <div className="min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
+                    <fieldset className="min-w-0 space-y-5" disabled={busy}>
+                        {children}
+                    </fieldset>
+                </div>
+                <footer className="shrink-0 space-y-2 border-t border-slate-200 px-4 pt-3 pb-[calc(0.85rem+env(safe-area-inset-bottom))]">
+                    {error && (
+                        <p role="alert" className="text-sm font-medium text-red-700">
+                            {error}
+                        </p>
+                    )}
+                    {actions}
+                </footer>
+            </div>
+        </dialog>
+    );
+}
+function Visibility({ status, onChange }: { status: SlotDraft['status']; onChange: (s: SlotDraft['status']) => void }) {
+    return (
+        <fieldset>
+            <legend className="mb-2 text-sm font-bold">公開設定</legend>
+            <div className="grid grid-cols-2 gap-2">
+                {(['published', 'hidden'] as const).map((x) => (
+                    <button
+                        type="button"
+                        key={x}
+                        aria-pressed={status === x}
+                        onClick={() => onChange(x)}
+                        className={option(status === x)}
+                    >
+                        {x === 'published' ? '公開する' : '非公開で保存'}
+                    </button>
+                ))}
+            </div>
+        </fieldset>
+    );
+}
+function option(active: boolean) {
+    return `min-h-11 rounded-xl border px-2 text-sm font-semibold ${active ? 'border-[#21664e] bg-[#e9f6ef] text-[#18533f] ring-1 ring-[#21664e]' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`;
 }
 
 interface TherapistAvailabilityPageProps {
@@ -1099,24 +1095,19 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
     const [baseLng, setBaseLng] = useState('');
     const [baseAccuracy, setBaseAccuracy] = useState('');
     const [slotDraft, setSlotDraft] = useState<SlotDraft>(() => createEmptySlotDraft());
-    const [hasSlotSelection, setHasSlotSelection] = useState(false);
     const [calendarAnchorDate, setCalendarAnchorDate] = useState(todayDateValue);
     const [selectedCalendarDate, setSelectedCalendarDate] = useState(todayDateValue);
-    const timelineContainerRef = useRef<HTMLDivElement | null>(null);
-    const [activeDraftDrag, setActiveDraftDrag] = useState<DraftDragState | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const [isSavingSetting, setIsSavingSetting] = useState(false);
     const [isSavingSlot, setIsSavingSlot] = useState(false);
     const [isLocatingBase, setIsLocatingBase] = useState(false);
     const [isLocatingCustom, setIsLocatingCustom] = useState(false);
-    const [isLeadTimeHelpOpen, setIsLeadTimeHelpOpen] = useState(false);
-    const [isStatusHelpOpen, setIsStatusHelpOpen] = useState(false);
+
     const [favoriteNotificationSummary, setFavoriteNotificationSummary] = useState<FavoriteNotificationSummary>({
         recipient_count: 0,
         published_slot_count: 0,
     });
     const [isNotifyingFavorites, setIsNotifyingFavorites] = useState(false);
-    const [pendingDeleteSlotId, setPendingDeleteSlotId] = useState<string | null>(null);
 
     usePageTitle(isBaseTab ? '拠点設定' : '空き枠管理');
 
@@ -1126,9 +1117,14 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
         }
 
         const [settingPayload, slotsPayload, favoriteSummaryPayload] = await Promise.all([
-            apiRequest<ApiEnvelope<TherapistBookingSettingRecord>>('/me/therapist/scheduled-booking-settings', { token }),
+            apiRequest<ApiEnvelope<TherapistBookingSettingRecord>>('/me/therapist/scheduled-booking-settings', {
+                token,
+            }),
             apiRequest<ApiEnvelope<TherapistAvailabilitySlotRecord[]>>('/me/therapist/availability-slots', { token }),
-            apiRequest<ApiEnvelope<FavoriteNotificationSummary>>('/me/therapist/availability-slots/favorite-notification-summary', { token }),
+            apiRequest<ApiEnvelope<FavoriteNotificationSummary>>(
+                '/me/therapist/availability-slots/favorite-notification-summary',
+                { token },
+            ),
         ]);
 
         const nextSetting = unwrapData(settingPayload);
@@ -1137,321 +1133,204 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
         setBookingSetting(nextSetting);
         setAvailabilitySlots(nextSlots);
         setFavoriteNotificationSummary(unwrapData(favoriteSummaryPayload));
+        resetSettings(nextSetting);
+    }, [token]);
+    function resetSettings(nextSetting: TherapistBookingSettingRecord) {
         setLeadTimeMinutes(String(nextSetting.booking_request_lead_time_minutes));
         setTravelMode(nextSetting.travel_mode);
         setMaxTravelMinutes(String(nextSetting.max_travel_minutes));
         setBaseLabel(nextSetting.scheduled_base_location?.label ?? '');
-        setBaseLat(nextSetting.scheduled_base_location?.lat != null ? String(nextSetting.scheduled_base_location.lat) : '');
-        setBaseLng(nextSetting.scheduled_base_location?.lng != null ? String(nextSetting.scheduled_base_location.lng) : '');
-        setBaseAccuracy(nextSetting.scheduled_base_location?.accuracy_m != null ? String(nextSetting.scheduled_base_location.accuracy_m) : '');
-        setSlotDraft((currentDraft) => {
-            if (!currentDraft.public_id) {
-                return currentDraft;
-            }
+        setBaseLat(
+            nextSetting.scheduled_base_location?.lat != null ? String(nextSetting.scheduled_base_location.lat) : '',
+        );
+        setBaseLng(
+            nextSetting.scheduled_base_location?.lng != null ? String(nextSetting.scheduled_base_location.lng) : '',
+        );
+        setBaseAccuracy(
+            nextSetting.scheduled_base_location?.accuracy_m != null
+                ? String(nextSetting.scheduled_base_location.accuracy_m)
+                : '',
+        );
+    }
 
-            const matched = nextSlots.find((slot) => slot.public_id === currentDraft.public_id);
-
-            return matched
-                ? createSlotDraft(matched)
-                : createEmptySlotDraft(dateKeyFromLocalValue(currentDraft.start_at) ?? todayDateValue());
-        });
-    }, [token]);
-
-    useEffect(() => {
-        let isMounted = true;
-
-        void loadData()
-            .catch((requestError: unknown) => {
-                if (!isMounted) {
-                    return;
-                }
-
-                const message =
-                    requestError instanceof ApiError
-                        ? requestError.message
-                        : (isBaseTab ? '拠点設定の取得に失敗しました。' : '空き枠設定の取得に失敗しました。');
-
-                showError(message);
-            })
-            .finally(() => {
-                if (isMounted) {
-                    setIsLoading(false);
-                }
-            });
-
-        return () => {
-            isMounted = false;
-        };
-    }, [isBaseTab, loadData, showError]);
-
-    const selectedSlot = useMemo(
-        () => availabilitySlots.find((slot) => slot.public_id === slotDraft.public_id) ?? null,
-        [availabilitySlots, slotDraft.public_id],
-    );
-    const calendarDateKeys = useMemo(
-        () => buildCalendarDateKeys(calendarAnchorDate, CALENDAR_DAYS),
-        [calendarAnchorDate],
-    );
-    const calendarDays = useMemo<CalendarDaySummary[]>(
-        () => calendarDateKeys.map((date) => {
-            const slots = availabilitySlots
-                .filter((slot) => dateKeyFromLocalValue(toDateTimeLocalValue(slot.start_at)) === date)
-                .sort((left, right) => left.start_at.localeCompare(right.start_at));
-
-            return {
-                date,
-                slots,
-                published_count: slots.filter((slot) => slot.status === 'published').length,
-                hidden_count: slots.filter((slot) => slot.status === 'hidden').length,
-                first_slot: slots[0] ?? null,
-            };
-        }),
-        [availabilitySlots, calendarDateKeys],
-    );
-    const selectedCalendarDay = useMemo(
-        () => calendarDays.find((day) => day.date === selectedCalendarDate) ?? {
-            date: selectedCalendarDate,
-            slots: [],
-            published_count: 0,
-            hidden_count: 0,
-            first_slot: null,
-        },
-        [calendarDays, selectedCalendarDate],
-    );
-    const timelinePlacements = useMemo(
-        () => buildTimelinePlacements(selectedCalendarDay.slots, selectedCalendarDate),
-        [selectedCalendarDate, selectedCalendarDay.slots],
-    );
-    const isSelectedSlotDirty = useMemo(
-        () => (selectedSlot ? !slotDraftMatchesSlot(slotDraft, selectedSlot) : false),
-        [selectedSlot, slotDraft],
-    );
-    const draftAreaLabelPreview = useMemo(() => {
-        if (!hasSlotSelection) {
-            return '枠を選ぶとここに表示されます。';
+    const [editor, setEditor] = useState<Editor>(null);
+    const [resume, setResume] = useState<Editor>(null);
+    const [extra, setExtra] = useState<string[]>([]);
+    const [copyIds, setCopyIds] = useState<string[]>([]);
+    const [copyStatus, setCopyStatus] = useState<SlotDraft['status']>('hidden');
+    const [error, setError] = useState('');
+    const [loadError, setLoadError] = useState(false);
+    const [published, setPublished] = useState(false);
+    const busy = isSavingSlot || isSavingSetting || isLocatingBase || isLocatingCustom || isNotifyingFavorites;
+    const hasBase = !!bookingSetting?.has_scheduled_base_location;
+    async function reload() {
+        try {
+            await loadData();
+            setLoadError(false);
+        } catch {
+            setLoadError(true);
+        } finally {
+            setIsLoading(false);
         }
-
+    }
+    useEffect(() => {
+        void reload();
+    }, [loadData]);
+    const day = selectedCalendarDate;
+    const today = todayDateValue();
+    const daySlots = useMemo(
+        () =>
+            availabilitySlots.map((slot) => ({
+                slot,
+                from: toDateTimeLocalValue(slot.start_at),
+                to: toDateTimeLocalValue(slot.end_at),
+            })),
+        [availabilitySlots],
+    );
+    const priorWeek = addDaysToDateKey(calendarAnchorDate, -7);
+    const followingWeek = addDaysToDateKey(calendarAnchorDate, 7);
+    const byDay = (key: string) =>
+        daySlots.filter((s) => dateOf(s.from) <= key && s.to > key + 'T00:00').map((s) => s.slot);
+    const weekSlots = daySlots.filter((s) => dateOf(s.from) < followingWeek && s.to > calendarAnchorDate + 'T00:00');
+    const current = byDay(day);
+    const existing = availabilitySlots.find((s) => s.public_id === slotDraft.public_id);
+    const draftDate = dateOf(slotDraft.start_at);
+    const minutes = durationMinutesBetweenLocalValues(slotDraft.start_at, slotDraft.end_at);
+    const copies = daySlots
+        .filter((s) => dateOf(s.from) >= priorWeek && dateOf(s.from) < calendarAnchorDate)
+        .map(({ slot }) => {
+            const d = createSlotDraft(slot);
+            const draft = {
+                ...d,
+                public_id: null,
+                status: copyStatus,
+                start_at: shiftDate(d.start_at, 7),
+                end_at: shiftDate(d.end_at, 7),
+            };
+            return { slot, draft, issue: problem(draft, availabilitySlots, hasBase) };
+        });
+    const drafts =
+        editor === 'copy'
+            ? copies.filter((x) => copyIds.includes(x.slot.public_id)).map((x) => x.draft)
+            : [
+                  slotDraft,
+                  ...extra
+                      .filter((d) => d !== draftDate)
+                      .sort()
+                      .map((d) => {
+                          const start_at = d + slotDraft.start_at.slice(10);
+                          return { ...slotDraft, start_at, end_at: addMinutesToLocalValue(start_at, minutes) };
+                      }),
+              ];
+    const invalid = drafts.find((d) => problem(d, availabilitySlots, hasBase));
+    const clashes = drafts.some((d, i) =>
+        drafts.slice(0, i).some((other) => d.start_at < other.end_at && d.end_at > other.start_at),
+    );
+    const issue = invalid
+        ? (drafts.length > 1 ? dayLabel(dateOf(invalid.start_at)) + ' ' : '') +
+          problem(invalid, availabilitySlots, hasBase)
+        : clashes
+          ? '選んだ枠どうしが重なっています。'
+          : '';
+    function changeDay(date: string, start: string) {
+        setSelectedCalendarDate(date);
+        setCalendarAnchorDate(start);
+        setPublished(false);
+    }
+    function begin(slot?: Slot, time?: string) {
+        let d = slot ? createSlotDraft(slot) : createEmptySlotDraft(day);
+        if (!slot && !time && problem(d, availabilitySlots, true)) {
+            const preferred = quick.find((t) => t >= '09:00') ?? quick[0];
+            if (preferred) time = preferred;
+        }
+        if (time) {
+            const start_at = day + 'T' + time;
+            d = { ...d, start_at, end_at: addMinutesToLocalValue(start_at, 60) };
+        }
+        setExtra([]);
+        setError('');
+        setSlotDraft(d);
+        setEditor('edit');
+    }
+    function openBase() {
+        if (bookingSetting) resetSettings(bookingSetting);
+        setResume(editor);
+        setError('');
+        setEditor('base');
+    }
+    function close() {
+        setEditor(editor === 'base' ? resume : null);
+        setError('');
+    }
+    function adjustStart(start_at: string) {
+        setSlotDraft({ ...slotDraft, start_at, end_at: addMinutesToLocalValue(start_at, Math.max(60, minutes)) });
+        if (dateOf(start_at) !== draftDate) setExtra([]);
+    }
+    async function save() {
+        if (!token || busy || issue || !drafts.length) return;
+        const visibility = drafts[0].status;
         if (
-            selectedSlot?.dispatch_area_label
-            && slotDraft.public_id === selectedSlot.public_id
-            && slotDraft.dispatch_base_type === selectedSlot.dispatch_base_type
-        ) {
-            return selectedSlot.dispatch_area_label;
-        }
-
-        return slotDraft.dispatch_base_type === 'custom'
-            ? normalizeAreaLabel(slotDraft.custom_dispatch_base_label, '枠専用拠点周辺')
-            : normalizeAreaLabel(bookingSetting?.scheduled_base_location?.label, '基本拠点周辺');
-    }, [bookingSetting?.scheduled_base_location?.label, hasSlotSelection, selectedSlot, slotDraft]);
-    const draftDateKey = hasSlotSelection ? dateKeyFromLocalValue(slotDraft.start_at) : null;
-    const draftDurationMinutes = useMemo(
-        () => (hasSlotSelection ? durationMinutesBetweenLocalValues(slotDraft.start_at, slotDraft.end_at) : 0),
-        [hasSlotSelection, slotDraft.end_at, slotDraft.start_at],
-    );
-    const draftTimelinePlacement = useMemo(() => {
-        if (!hasSlotSelection || !draftDateKey || draftDateKey !== selectedCalendarDate) {
-            return null;
-        }
-
-        if (slotDraft.public_id && !isSelectedSlotDirty) {
-            return null;
-        }
-
-        return buildTimelineMetrics(slotDraft.start_at, slotDraft.end_at, selectedCalendarDate);
-    }, [draftDateKey, hasSlotSelection, isSelectedSlotDirty, selectedCalendarDate, slotDraft.end_at, slotDraft.public_id, slotDraft.start_at]);
-    const timelineRows = useMemo(
-        () => Array.from(
-            { length: ((TIMELINE_END_HOUR - TIMELINE_START_HOUR) * 60) / TIMELINE_STEP_MINUTES },
-            (_, index) => {
-                const startMinutes = TIMELINE_START_HOUR * 60 + index * TIMELINE_STEP_MINUTES;
-
-                return {
-                    startMinutes,
-                    top: index * TIMELINE_ROW_HEIGHT,
-                    label: startMinutes % 60 === 0 ? timeStringFromMinutes(startMinutes) : '',
-                };
-            },
-        ),
-        [],
-    );
-    const slotCreationDisabledStartMinutes = useMemo(() => {
-        const occupiedRanges = selectedCalendarDay.slots.map((slot) => ({
-            startMinutes: minutesOffsetFromDateKey(selectedCalendarDate, toDateTimeLocalValue(slot.start_at)),
-            endMinutes: minutesOffsetFromDateKey(selectedCalendarDate, toDateTimeLocalValue(slot.end_at)),
-        }));
-
-        return new Set(
-            timelineRows
-                .filter((row) => {
-                    const rowEndMinutes = row.startMinutes + MIN_SLOT_DURATION_MINUTES;
-
-                    return occupiedRanges.some((range) => timeRangeOverlaps(
-                        row.startMinutes,
-                        rowEndMinutes,
-                        range.startMinutes,
-                        range.endMinutes,
-                    ));
-                })
-                .map((row) => row.startMinutes),
-        );
-    }, [selectedCalendarDay.slots, timelineRows]);
-    const occupiedRangesExcludingDraft = useMemo(
-        () => selectedCalendarDay.slots
-            .filter((slot) => slot.public_id !== slotDraft.public_id)
-            .map((slot) => ({
-                startMinutes: minutesOffsetFromDateKey(selectedCalendarDate, toDateTimeLocalValue(slot.start_at)),
-                endMinutes: minutesOffsetFromDateKey(selectedCalendarDate, toDateTimeLocalValue(slot.end_at)),
-            }))
-            .sort((left, right) => left.startMinutes - right.startMinutes),
-        [selectedCalendarDate, selectedCalendarDay.slots, slotDraft.public_id],
-    );
-    const saveDisabled = isSavingSlot
-        || !hasSlotSelection
-        || (slotDraft.dispatch_base_type === 'default' && !bookingSetting?.has_scheduled_base_location)
-        || draftDurationMinutes < MIN_SLOT_DURATION_MINUTES
-        || Boolean(selectedSlot?.has_blocking_booking);
-    const slotEditorDisabled = !hasSlotSelection;
-    const timelineRowStartMinutesFromPointerPosition = useCallback((clientY: number) => {
-        const container = timelineContainerRef.current;
-
-        if (!container) {
-            return null;
-        }
-
-        const rect = container.getBoundingClientRect();
-        const relativeY = Math.max(0, Math.min(clientY - rect.top, rect.height - 1));
-        const rowIndex = Math.max(0, Math.min(timelineRows.length - 1, Math.floor(relativeY / TIMELINE_ROW_HEIGHT)));
-
-        return TIMELINE_START_HOUR * 60 + rowIndex * TIMELINE_STEP_MINUTES;
-    }, [timelineRows.length]);
-    const clampDraftStartMinutes = useCallback((candidateStartMinutes: number, durationMinutes: number) => {
-        const maximumStartMinutes = LATEST_TIMELINE_START_MINUTES;
-        const boundedCandidate = Math.max(
-            TIMELINE_START_HOUR * 60,
-            Math.min(candidateStartMinutes, maximumStartMinutes),
-        );
-        const availableRanges: Array<{ startMinutes: number; endMinutes: number }> = [];
-        let cursor = TIMELINE_START_HOUR * 60;
-
-        occupiedRangesExcludingDraft.forEach((range) => {
-            const availableEnd = Math.min(range.startMinutes - durationMinutes, maximumStartMinutes);
-
-            if (availableEnd >= cursor) {
-                availableRanges.push({
-                    startMinutes: cursor,
-                    endMinutes: availableEnd,
-                });
-            }
-
-            cursor = Math.max(cursor, range.endMinutes);
-        });
-
-        if (maximumStartMinutes >= cursor) {
-            availableRanges.push({
-                startMinutes: cursor,
-                endMinutes: maximumStartMinutes,
+            drafts.length > 1 &&
+            !window.confirm(
+                drafts.length + '件の空き枠を' + (visibility === 'published' ? '公開' : '非公開で保存') + 'しますか？',
+            )
+        )
+            return;
+        setIsSavingSlot(true);
+        setError('');
+        try {
+            const id = drafts[0].public_id;
+            const batch = drafts.length > 1;
+            await apiRequest(endpoint + (id ? '/' + id : batch ? '/batch' : ''), {
+                token,
+                method: id ? 'PATCH' : 'POST',
+                body: batch ? { slots: drafts.map(toPayload) } : toPayload(drafts[0]),
             });
+            const first = dateOf(drafts[0].start_at);
+            window.scrollTo({ top: 0, behavior: 'instant' });
+            changeDay(
+                first,
+                first >= calendarAnchorDate && first < addDaysToDateKey(calendarAnchorDate, 7)
+                    ? calendarAnchorDate
+                    : first,
+            );
+            setEditor(null);
+            setPublished(visibility === 'published');
+            showSuccess(
+                id
+                    ? '空き枠を更新しました。'
+                    : drafts.length +
+                          '件の空き枠を' +
+                          (visibility === 'published' ? '公開しました。' : '非公開で保存しました。'),
+            );
+            await reload();
+        } catch (e) {
+            setError(
+                e instanceof ApiError && e.status === 409
+                    ? '予約がある枠は変更できません。'
+                    : e instanceof ApiError && e.status === 422
+                      ? '時刻・拠点・他の枠との重なりを確認してください。'
+                      : '保存を確認できません。再読み込みしてください。',
+            );
+        } finally {
+            setIsSavingSlot(false);
         }
-
-        const containingRange = availableRanges.find((range) => (
-            boundedCandidate >= range.startMinutes && boundedCandidate <= range.endMinutes
-        ));
-
-        if (containingRange) {
-            return boundedCandidate;
+    }
+    async function remove(slot: Slot) {
+        if (!token || busy || !window.confirm(formatDateTime(slot.start_at) + ' の空き枠を削除しますか？')) return;
+        setIsSavingSlot(true);
+        try {
+            await apiRequest(endpoint + '/' + slot.public_id, { method: 'DELETE', token });
+            setEditor(null);
+            setPublished(false);
+            showSuccess('空き枠を削除しました。');
+            await reload();
+        } catch {
+            setError('削除できませんでした。予約の有無をご確認ください。');
+        } finally {
+            setIsSavingSlot(false);
         }
-
-        if (availableRanges.length === 0) {
-            return boundedCandidate;
-        }
-
-        return availableRanges.reduce((nearestMinutes, range) => {
-            const candidates = [range.startMinutes, range.endMinutes];
-
-            return candidates.reduce((bestMinutes, currentMinutes) => (
-                Math.abs(currentMinutes - boundedCandidate) < Math.abs(bestMinutes - boundedCandidate)
-                    ? currentMinutes
-                    : bestMinutes
-            ), nearestMinutes);
-        }, availableRanges[0].startMinutes);
-    }, [occupiedRangesExcludingDraft]);
-    const resizeDraftFromPointerPosition = useCallback((clientY: number) => {
-        const rowStartMinutes = timelineRowStartMinutesFromPointerPosition(clientY);
-
-        if (rowStartMinutes === null) {
-            return;
-        }
-
-        setSlotDraft((current) => {
-            const resized = resizeTimelineDraft(current, selectedCalendarDate, rowStartMinutes);
-            const currentStartMinutes = minutesOffsetFromDateKey(selectedCalendarDate, resized.start_at);
-            const resizedEndMinutes = minutesOffsetFromDateKey(selectedCalendarDate, resized.end_at);
-            const nextOccupiedStartMinutes = occupiedRangesExcludingDraft
-                .map((range) => range.startMinutes)
-                .filter((startMinutes) => startMinutes > currentStartMinutes)
-                .sort((left, right) => left - right)[0] ?? null;
-
-            if (nextOccupiedStartMinutes === null || resizedEndMinutes <= nextOccupiedStartMinutes) {
-                return resized;
-            }
-
-            return {
-                ...resized,
-                end_at: buildLocalDateTime(selectedCalendarDate, nextOccupiedStartMinutes),
-            };
-        });
-    }, [occupiedRangesExcludingDraft, selectedCalendarDate, timelineRowStartMinutesFromPointerPosition]);
-    const moveDraftFromPointerPosition = useCallback((clientY: number, pointerOffsetMinutes: number) => {
-        const rowStartMinutes = timelineRowStartMinutesFromPointerPosition(clientY);
-
-        if (rowStartMinutes === null) {
-            return;
-        }
-
-        setSlotDraft((current) => {
-            const durationMinutes = durationMinutesBetweenLocalValues(current.start_at, current.end_at);
-            const nextStartMinutes = clampDraftStartMinutes(rowStartMinutes - pointerOffsetMinutes, durationMinutes);
-
-            return {
-                ...current,
-                start_at: buildLocalDateTime(selectedCalendarDate, nextStartMinutes),
-                end_at: buildLocalDateTime(selectedCalendarDate, nextStartMinutes + durationMinutes),
-            };
-        });
-    }, [clampDraftStartMinutes, selectedCalendarDate, timelineRowStartMinutesFromPointerPosition]);
-
-    useEffect(() => {
-        if (!activeDraftDrag) {
-            return;
-        }
-
-        const handlePointerMove = (event: PointerEvent) => {
-            if (activeDraftDrag.mode === 'resize') {
-                resizeDraftFromPointerPosition(event.clientY);
-                return;
-            }
-
-            moveDraftFromPointerPosition(event.clientY, activeDraftDrag.pointerOffsetMinutes);
-        };
-        const handlePointerUp = () => {
-            setActiveDraftDrag(null);
-        };
-
-        window.addEventListener('pointermove', handlePointerMove);
-        window.addEventListener('pointerup', handlePointerUp);
-        window.addEventListener('pointercancel', handlePointerUp);
-        document.body.style.cursor = activeDraftDrag.mode === 'resize' ? 'ns-resize' : 'grab';
-        document.body.style.userSelect = 'none';
-
-        return () => {
-            window.removeEventListener('pointermove', handlePointerMove);
-            window.removeEventListener('pointerup', handlePointerUp);
-            window.removeEventListener('pointercancel', handlePointerUp);
-            document.body.style.cursor = '';
-            document.body.style.userSelect = '';
-        };
-    }, [activeDraftDrag, moveDraftFromPointerPosition, resizeDraftFromPointerPosition]);
-
+    }
     async function handleSettingsSave(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
 
@@ -1478,81 +1357,16 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
                 },
             });
 
-            await loadData();
+            await reload();
+            close();
             showSuccess('予定予約の基本設定を更新しました。');
         } catch (requestError) {
-            const message =
-                requestError instanceof ApiError
-                    ? requestError.message
-                    : '基本設定の保存に失敗しました。';
+            const message = requestError instanceof ApiError ? requestError.message : '基本設定の保存に失敗しました。';
 
-            showError(message);
+            if (isBaseTab) showError(message);
+            else setError(message);
         } finally {
             setIsSavingSetting(false);
-        }
-    }
-
-    async function handleSlotSave(event: FormEvent<HTMLFormElement>) {
-        event.preventDefault();
-
-        if (!token || !hasSlotSelection) {
-            return;
-        }
-
-        setIsSavingSlot(true);
-
-        try {
-            const body = {
-                start_at: fromDateTimeLocalValue(slotDraft.start_at),
-                end_at: fromDateTimeLocalValue(slotDraft.end_at),
-                status: slotDraft.status,
-                dispatch_base_type: slotDraft.dispatch_base_type,
-                ...(slotDraft.dispatch_base_type === 'custom'
-                    ? {
-                        custom_dispatch_base: {
-                            label: slotDraft.custom_dispatch_base_label || null,
-                            lat: slotDraft.custom_dispatch_base_lat.trim() === '' ? null : Number(slotDraft.custom_dispatch_base_lat),
-                            lng: slotDraft.custom_dispatch_base_lng.trim() === '' ? null : Number(slotDraft.custom_dispatch_base_lng),
-                            accuracy_m: slotDraft.custom_dispatch_base_accuracy_m
-                                ? Number(slotDraft.custom_dispatch_base_accuracy_m)
-                                : null,
-                        },
-                    }
-                    : {}),
-            };
-
-            if (slotDraft.public_id) {
-                await apiRequest<ApiEnvelope<TherapistAvailabilitySlotRecord>>(`/me/therapist/availability-slots/${slotDraft.public_id}`, {
-                    method: 'PATCH',
-                    token,
-                    body,
-                });
-
-                await loadData();
-                showSuccess('空き枠を更新しました。');
-                return;
-            }
-
-            await apiRequest<ApiEnvelope<TherapistAvailabilitySlotRecord>>('/me/therapist/availability-slots', {
-                method: 'POST',
-                token,
-                body,
-            });
-
-            await loadData();
-            setSlotDraft(createEmptySlotDraft(selectedCalendarDate));
-            setHasSlotSelection(false);
-            setActiveDraftDrag(null);
-            showSuccess('空き枠を追加しました。');
-        } catch (requestError) {
-            const message =
-                requestError instanceof ApiError
-                    ? requestError.message
-                    : '空き枠の保存に失敗しました。';
-
-            showError(message);
-        } finally {
-            setIsSavingSlot(false);
         }
     }
 
@@ -1561,16 +1375,28 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
             return;
         }
 
+        if (
+            !window.confirm(
+                'お気に入り登録者' +
+                    favoriteNotificationSummary.recipient_count +
+                    '人に、現在公開中の空き枠を通知しますか？',
+            )
+        )
+            return;
         setIsNotifyingFavorites(true);
 
         try {
-            const payload = await apiRequest<ApiEnvelope<{ sent_count: number; recipient_count: number }>>('/me/therapist/availability-slots/notify-favorites', {
-                method: 'POST',
-                token,
-            });
+            const payload = await apiRequest<ApiEnvelope<{ sent_count: number; recipient_count: number }>>(
+                '/me/therapist/availability-slots/notify-favorites',
+                {
+                    method: 'POST',
+                    token,
+                },
+            );
             const result = unwrapData(payload);
 
-            await loadData();
+            await reload();
+            setPublished(false);
             showSuccess(`${result.sent_count}件のお気に入り利用者に空き枠通知を送信しました。`);
         } catch (requestError) {
             const message =
@@ -1584,47 +1410,9 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
         }
     }
 
-    async function handleDeleteSlot(slot: TherapistAvailabilitySlotRecord) {
-        if (!token) {
-            return;
-        }
-
-        if (!window.confirm(`「${formatDateTime(slot.start_at)} - ${formatDateTime(slot.end_at)}」の枠を削除しますか？`)) {
-            return;
-        }
-
-        setPendingDeleteSlotId(slot.public_id);
-
-        try {
-            await apiRequest<null>(`/me/therapist/availability-slots/${slot.public_id}`, {
-                method: 'DELETE',
-                token,
-            });
-
-            await loadData();
-
-            if (slotDraft.public_id === slot.public_id) {
-                setSlotDraft(createEmptySlotDraft(selectedCalendarDate));
-                setHasSlotSelection(false);
-                setActiveDraftDrag(null);
-            }
-
-            showSuccess('空き枠を削除しました。');
-        } catch (requestError) {
-            const message =
-                requestError instanceof ApiError
-                    ? requestError.message
-                    : '空き枠の削除に失敗しました。';
-
-            showError(message);
-        } finally {
-            setPendingDeleteSlotId(null);
-        }
-    }
-
     function handleUseCurrentLocation(target: 'base' | 'custom') {
         if (!navigator.geolocation) {
-            showError('このブラウザでは現在地取得を利用できません。');
+            setError('このブラウザでは現在地取得を利用できません。');
             return;
         }
 
@@ -1658,7 +1446,7 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
                 showSuccess('枠専用拠点に現在地のピン位置を反映しました。');
             },
             () => {
-                showError('現在地の取得に失敗しました。地図の位置を手動で調整してください。');
+                setError('現在地の取得に失敗しました。地図で位置を指定してください。');
 
                 if (target === 'base') {
                     setIsLocatingBase(false);
@@ -1673,654 +1461,547 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
         );
     }
 
-    function handleShiftCalendar(days: number) {
-        const nextAnchor = addDaysToDateKey(calendarAnchorDate, days);
-        const nextCalendarDateKeys = buildCalendarDateKeys(nextAnchor, CALENDAR_DAYS);
-
-        setCalendarAnchorDate(nextAnchor);
-
-        if (!nextCalendarDateKeys.includes(selectedCalendarDate)) {
-            setSelectedCalendarDate(nextAnchor);
-        }
-    }
-
-    function handleSelectCalendarDate(date: string) {
-        setSelectedCalendarDate(date);
-    }
-
-    function handleSelectExistingSlot(slot: TherapistAvailabilitySlotRecord) {
-        const slotDate = dateKeyFromLocalValue(toDateTimeLocalValue(slot.start_at)) ?? todayDateValue();
-
-        setSelectedCalendarDate(slotDate);
-
-        if (!calendarDateKeys.includes(slotDate)) {
-            setCalendarAnchorDate(slotDate);
-        }
-
-        setSlotDraft(createSlotDraft(slot));
-        setHasSlotSelection(true);
-        setActiveDraftDrag(null);
-    }
-
-    function handleCreateFromTimeline(startMinutes: number) {
-        setSlotDraft((current) => createTimelineDraft(selectedCalendarDate, startMinutes, current));
-        setHasSlotSelection(true);
-        setActiveDraftDrag(null);
-    }
-
-    function handleStartDateTimeChange(nextValue: string) {
-        setSlotDraft((current) => {
-            const nextStart = nextValue;
-            const currentEnd = parseJstDateTimeLocalInput(current.end_at);
-            const nextStartDate = parseJstDateTimeLocalInput(nextStart);
-            const minimumEndDate = nextStartDate ? new Date(nextStartDate.getTime()) : null;
-
-            if (minimumEndDate) {
-                minimumEndDate.setUTCMinutes(minimumEndDate.getUTCMinutes() + MIN_SLOT_DURATION_MINUTES);
-            }
-
-            if (
-                !currentEnd
-                || !nextStartDate
-                || !minimumEndDate
-                || currentEnd.getTime() < minimumEndDate.getTime()
-            ) {
-                return {
-                    ...current,
-                    start_at: nextStart,
-                    end_at: addMinutesToLocalValue(nextStart, MIN_SLOT_DURATION_MINUTES),
-                };
-            }
-
-            return {
-                ...current,
-                start_at: nextStart,
-            };
-        });
-
-        const nextDate = dateKeyFromLocalValue(nextValue);
-
-        if (nextDate) {
-            setSelectedCalendarDate(nextDate);
-
-            if (!calendarDateKeys.includes(nextDate)) {
-                setCalendarAnchorDate(nextDate);
-            }
-        }
-    }
-
-    function handleEndDateTimeChange(nextValue: string) {
-        setSlotDraft((current) => {
-            const currentStart = parseJstDateTimeLocalInput(current.start_at);
-            const nextEnd = parseJstDateTimeLocalInput(nextValue);
-
-            if (!currentStart || !nextEnd) {
-                return {
-                    ...current,
-                    end_at: nextValue,
-                };
-            }
-
-            const minimumEnd = new Date(currentStart.getTime());
-            minimumEnd.setUTCMinutes(minimumEnd.getUTCMinutes() + MIN_SLOT_DURATION_MINUTES);
-
-            if (nextEnd.getTime() < minimumEnd.getTime()) {
-                return {
-                    ...current,
-                    end_at: formatJstDateTimeLocalValue(minimumEnd.toISOString()),
-                };
-            }
-
-            return {
-                ...current,
-                end_at: nextValue,
-            };
-        });
-    }
-
-    function handleDraftResizeHandlePointerDown(event: ReactPointerEvent<HTMLElement>) {
-        event.preventDefault();
-        event.stopPropagation();
-
-        if (!hasSlotSelection || selectedSlot?.has_blocking_booking) {
-            return;
-        }
-
-        resizeDraftFromPointerPosition(event.clientY);
-        setActiveDraftDrag({ mode: 'resize' });
-    }
-
-    function handleDraftMovePointerDown(event: ReactPointerEvent<HTMLElement>) {
-        event.preventDefault();
-        event.stopPropagation();
-
-        if (!hasSlotSelection || selectedSlot?.has_blocking_booking) {
-            return;
-        }
-
-        const pointerStartMinutes = timelineRowStartMinutesFromPointerPosition(event.clientY);
-
-        if (pointerStartMinutes === null) {
-            return;
-        }
-
-        const draftStartMinutes = minutesOffsetFromDateKey(selectedCalendarDate, slotDraft.start_at);
-        const pointerOffsetMinutes = Math.max(
-            0,
-            Math.min(pointerStartMinutes - draftStartMinutes, Math.max(draftDurationMinutes - TIMELINE_STEP_MINUTES, 0)),
-        );
-
-        setActiveDraftDrag({
-            mode: 'move',
-            pointerOffsetMinutes,
-        });
-    }
-
-    if (isLoading) {
+    if (isLoading) return <LoadingScreen title="空き枠を読み込み中" message="スケジュールを確認しています。" />;
+    if (loadError)
         return (
-            <LoadingScreen
-                title={isBaseTab ? '拠点設定を読み込み中' : '空き枠設定を読み込み中'}
-                message={isBaseTab ? '予定予約の基本拠点と受付条件を読み込んでいます。' : '公開中の空き枠を読み込んでいます。'}
-            />
+            <div className="min-h-screen bg-slate-50 p-6 text-slate-800">
+                空き枠の取得に失敗しました。
+                <button className={secondaryButton} onClick={() => void reload()}>
+                    再読み込み
+                </button>
+            </div>
         );
-    }
-
+    const baseForm = (
+        <form id="base-form" onSubmit={handleSettingsSave} className="space-y-4 text-sm font-semibold">
+            <label className="block">
+                基本拠点の名前
+                <input
+                    maxLength={120}
+                    className={fieldClass}
+                    value={baseLabel}
+                    onChange={(e) => setBaseLabel(e.target.value)}
+                    placeholder="例　新宿駅"
+                />
+            </label>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>出発する場所</span>
+                <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleUseCurrentLocation('base')}
+                    className={secondaryButton}
+                >
+                    {isLocatingBase ? '取得中…' : '現在地を使う'}
+                </button>
+            </div>
+            <div className="rounded-2xl bg-[#172333] p-3 text-white [color-scheme:dark]">
+                <LocationPreviewEditor
+                    label="基本拠点"
+                    latValue={baseLat}
+                    lngValue={baseLng}
+                    accuracyValue={baseAccuracy}
+                    onLatChange={setBaseLat}
+                    onLngChange={setBaseLng}
+                    onAccuracyChange={setBaseAccuracy}
+                    searchToken={token}
+                />
+            </div>
+            <p className="text-xs font-medium text-slate-600">
+                公開エリア　{normalizeAreaLabel(baseLabel, '基本拠点周辺')}
+            </p>
+            <div className="grid grid-cols-2 gap-3">
+                <label>
+                    移動手段
+                    <AvailabilitySelect
+                        value={travelMode}
+                        onChange={(e) => setTravelMode(e.target.value as TherapistBookingSettingRecord['travel_mode'])}
+                    >
+                        {TRAVEL_MODE_OPTIONS.map((x) => (
+                            <option key={x.value} value={x.value}>
+                                {x.label}
+                            </option>
+                        ))}
+                    </AvailabilitySelect>
+                </label>
+                <label>
+                    移動上限（分）
+                    <input
+                        className={fieldClass}
+                        type="number"
+                        min={15}
+                        max={240}
+                        required
+                        step={1}
+                        value={maxTravelMinutes}
+                        onChange={(e) => setMaxTravelMinutes(e.target.value)}
+                    />
+                </label>
+            </div>
+            <label className="block">
+                予約受付の締切（開始の何分前まで）
+                <input
+                    className={fieldClass}
+                    type="number"
+                    required
+                    min={15}
+                    max={10080}
+                    step={1}
+                    value={leadTimeMinutes}
+                    onChange={(e) => setLeadTimeMinutes(e.target.value)}
+                />
+            </label>
+        </form>
+    );
+    const baseSave = (
+        <button
+            className={primaryButton + ' w-full'}
+            type="submit"
+            form="base-form"
+            disabled={busy || !baseLat || !baseLng}
+        >
+            {isSavingSetting ? '保存中…' : '基本拠点を保存'}
+        </button>
+    );
+    if (isBaseTab)
+        return (
+            <div className="mx-auto max-w-xl space-y-4 rounded-2xl bg-white p-5 text-slate-900 [color-scheme:light]">
+                <h1 className="text-xl font-bold">基本拠点・受付設定</h1>
+                {baseForm}
+                {error && <p role="alert">{error}</p>}
+                {baseSave}
+                <Link to="/therapist/availability" className={secondaryButton + ' w-full'}>
+                    空き枠管理へ
+                </Link>
+            </div>
+        );
+    const quick = times.filter((time) => {
+        if (!time.endsWith(':00')) return false;
+        const start = day + 'T' + time;
+        const end = addMinutesToLocalValue(start, 60);
+        return (
+            (parseJstDateTimeLocalInput(start)?.getTime() ?? 0) > Date.now() &&
+            !daySlots.some((s) => s.from < end && s.to > start)
+        );
+    });
+    const available = copies.filter((c) => !c.issue);
+    const count = favoriteNotificationSummary.recipient_count;
+    const saveButton = (
+        <button
+            type="button"
+            className={primaryButton + ' w-full'}
+            onClick={() => void save()}
+            disabled={busy || !!issue || !drafts.length || !!(existing && slotDraftMatchesSlot(slotDraft, existing))}
+        >
+            {isSavingSlot
+                ? '保存中…'
+                : editor === 'edit' && existing
+                  ? slotDraft.status === 'hidden'
+                      ? '非公開で更新'
+                      : '公開して更新'
+                  : drafts.length + '件を' + (drafts[0]?.status === 'published' ? '公開する' : '非公開で保存')}
+        </button>
+    );
+    const notification = favoriteNotificationSummary.published_slot_count > 0 && (
+        <section className={panelClass + ' p-4'}>
+            <h2 className="flex items-center gap-2 text-sm font-bold">
+                <BookingIcon name="bell" className="size-4" />
+                {published ? '公開した空き枠をお知らせしますか？' : 'お気に入り登録者への通知'}
+            </h2>
+            <p className="mt-2 text-xs leading-5 text-slate-600">
+                公開中の全{favoriteNotificationSummary.published_slot_count}枠が対象です。
+                {count ? '通知対象は' + count + '人です。' : '現在、通知できる登録者はいません。'}
+            </p>
+            {count > 0 && (
+                <button
+                    className={secondaryButton + ' mt-3 w-full'}
+                    disabled={busy}
+                    onClick={() => void handleNotifyFavorites()}
+                >
+                    {isNotifyingFavorites ? '送信中…' : 'お知らせを送る'}
+                </button>
+            )}
+        </section>
+    );
+    const width = 'mx-auto w-full max-w-[860px] px-3 sm:px-6';
     return (
-        <div className="min-w-0 space-y-8 overflow-x-hidden">
-            {isBaseTab ? (
-                <section className="min-w-0">
-                    <form onSubmit={handleSettingsSave} className="min-w-0 space-y-5 rounded-[24px] border border-white/10 bg-white/5 p-6">
-                        <div className="space-y-2">
-                            <p className="text-xs font-semibold tracking-wide text-rose-200">予定予約設定</p>
-                            <h2 className="text-xl font-semibold text-white">予定予約の基本設定</h2>
-                            <p className="text-sm leading-7 text-slate-300">
-                                基本の出動拠点と受付締切を先に整えると、デフォルト拠点の枠をすぐ増やせます。
-                            </p>
-                        </div>
+        <main className="min-h-[calc(100dvh-var(--mode-bar-height,0px))] bg-[#f5f6f7] pb-[calc(7rem+env(safe-area-inset-bottom))] text-[#17202b] [color-scheme:light] [overflow-wrap:anywhere]">
+            <header className="mode-sticky-header sticky z-20 border-b border-slate-200 bg-white">
+                <div className={width + ' grid min-h-15 grid-cols-[1fr_auto_1fr] items-center'}>
+                    <Link
+                        className="flex min-h-11 items-center gap-1 text-[13px] font-semibold"
+                        to="/therapist/dashboard"
+                    >
+                        <BookingIcon name="back" />
+                        マイページ
+                    </Link>
+                    <h1 className="font-bold sm:text-lg">空き枠管理</h1>
+                    <button
+                        className="flex min-h-11 items-center gap-1 justify-self-end text-[13px] font-semibold"
+                        onClick={openBase}
+                    >
+                        <BookingIcon name="pin" className="size-4" />
+                        拠点設定
+                    </button>
+                </div>
+            </header>
+            <div className={width + ' space-y-4 pt-3 sm:pt-5'}>
+                <section className={panelClass}>
+                    <AvailabilityWeek
+                        selected={day}
+                        start={calendarAnchorDate}
+                        onChange={changeDay}
+                        mark={(date) => {
+                            const slots = byDay(date);
+                            return {
+                                text: slots.length ? slots.length + '枠' : '−',
+                                active: slots.some((s) => s.status === 'published'),
+                            };
+                        }}
+                    />
+                    <div className="flex items-center justify-between gap-1 border-t border-slate-100 px-4 text-xs">
+                        <span className="text-slate-500">
+                            公開中 {weekSlots.filter((s) => s.slot.status === 'published').length}枠 ・ 非公開{' '}
+                            {weekSlots.filter((s) => s.slot.status === 'hidden').length}枠
+                        </span>
+                        <button
+                            className="flex min-h-11 items-center gap-1 font-bold text-[#21664e]"
+                            onClick={() => {
+                                setCopyStatus('hidden');
+                                setCopyIds(available.map((c) => c.slot.public_id));
+                                setError('');
+                                setEditor('copy');
+                            }}
+                        >
+                            <BookingIcon name="history" className="size-4" />
+                            前週からコピー
+                        </button>
+                    </div>
+                </section>
+                {published && notification}
+                {!hasBase && (
+                    <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 pt-4 pb-2 text-sm">
+                        <h2 className="font-bold">出発する拠点を設定しましょう</h2>
+                        <p className="mt-1 text-xs leading-5 text-amber-950">
+                            基本拠点と予約の受付締切を保存すると、空き枠ごとに出発場所を変更できます。
+                        </p>
+                        <button className="min-h-11 font-bold text-amber-900 underline" onClick={openBase}>
+                            基本拠点を設定
+                        </button>
+                    </div>
+                )}
+                <section>
+                    <div className="mb-2 flex min-h-9 items-center justify-between gap-2 px-1">
+                        <h2 className="text-lg font-bold">{dayLabel(day)}の空き枠</h2>
+                        <span className="text-xs font-semibold text-slate-500">{current.length}枠</span>
+                    </div>
+                    <div className={panelClass + ' divide-y divide-slate-100'}>
+                        {current.map((slot) => {
+                            const locked = slot.has_blocking_booking || Date.parse(slot.start_at) <= Date.now();
+                            return (
+                                <div key={slot.public_id} className="flex items-center gap-2 p-4">
+                                    <span
+                                        className={`h-14 w-1 shrink-0 rounded-full ${slot.status === 'published' ? 'bg-emerald-600' : 'bg-slate-300'}`}
+                                    />
+                                    <div className="min-w-0 flex-1 pl-1">
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <span className="text-lg font-bold tabular-nums">
+                                                {dateOf(toDateTimeLocalValue(slot.start_at)) !== day
+                                                    ? dayLabel(dateOf(toDateTimeLocalValue(slot.start_at))) + ' '
+                                                    : ''}
+                                                {period(createSlotDraft(slot))}
+                                            </span>
+                                            <span
+                                                className={`rounded-full px-2 py-1 text-[11px] font-bold ${slot.status === 'published' ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}
+                                            >
+                                                {slotStatusLabel(slot.status)}
+                                            </span>
+                                        </div>
+                                        <div className="mt-1 text-xs text-slate-600">
+                                            {slot.dispatch_area_label || slotBaseLabel(slot, bookingSetting)}
+                                            {slot.has_blocking_booking
+                                                ? ' ・ 予約あり（変更不可）'
+                                                : locked
+                                                  ? ' ・ 開始済み'
+                                                  : ''}
+                                        </div>
+                                    </div>
+                                    {!locked && (
+                                        <button
+                                            className={secondaryButton}
+                                            aria-label={formatTime(slot.start_at) + ' の枠を編集'}
+                                            onClick={() => begin(slot)}
+                                        >
+                                            編集
+                                        </button>
+                                    )}
+                                </div>
+                            );
+                        })}
+                        {!current.length && (
+                            <div className="px-3 py-5 text-center text-sm font-semibold text-slate-600">
+                                この日の空き枠はありません
+                            </div>
+                        )}
+                        {day >= today && quick.length > 0 && (
+                            <div className="p-4">
+                                <p className="mb-3 text-xs font-semibold text-slate-600">
+                                    開始時刻から追加 <span className="font-normal">（あとで調整できます）</span>
+                                </p>
+                                <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
+                                    {quick
+                                        .filter((t) => t >= '09:00' || !quick.some((x) => x >= '09:00'))
+                                        .map((t) => (
+                                            <button
+                                                key={t}
+                                                onClick={() => begin(undefined, t)}
+                                                className="min-h-11 rounded-xl border border-[#c9e3d7] bg-[#f3faf6] text-sm font-bold text-[#21664e] tabular-nums hover:bg-emerald-100"
+                                            >
+                                                {t}
+                                            </button>
+                                        ))}
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                </section>
+                {!published && notification}
+            </div>
+            <div className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+                <div className={width + ' flex items-center justify-between gap-3'}>
+                    <div className="min-w-0">
+                        <p className="truncate text-sm font-bold">{dayLabel(day)}</p>
+                        <p className="truncate text-xs text-slate-500">
+                            {hasBase
+                                ? leadTimeLabel(Number(bookingSetting?.booking_request_lead_time_minutes)) + '受付'
+                                : '基本拠点未設定'}
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        className={primaryButton + ' shrink-0 sm:min-w-56'}
+                        disabled={busy || day < today}
+                        onClick={() => begin()}
+                    >
+                        ＋ 空き枠を追加
+                    </button>
+                </div>
+            </div>
+            {editor === 'base' && (
+                <Sheet title="基本拠点・受付設定" close={close} busy={busy} error={error} actions={baseSave}>
+                    {baseForm}
+                </Sheet>
+            )}
 
-                    <div className="max-w-[240px] space-y-2">
-                        <label className="space-y-2">
-                            <span className="flex items-center gap-2 text-sm font-semibold text-white">
-                                <span>受付締切（分）</span>
-                                <span className="relative">
+            {editor === 'copy' && (
+                <Sheet
+                    title="前週からコピー"
+                    close={close}
+                    busy={busy}
+                    error={error || issue}
+                    actions={copies.length ? saveButton : null}
+                >
+                    <p className="text-sm leading-6 text-slate-600">
+                        {dayLabel(addDaysToDateKey(calendarAnchorDate, -7))}
+                        から7日間の枠を、同じ曜日・時刻に追加します。予約情報はコピーされません。
+                    </p>
+                    {copies.length === 0 ? (
+                        <p className="rounded-xl bg-slate-50 p-4 text-sm">前週にコピーできる枠がありません。</p>
+                    ) : (
+                        <>
+                            <Visibility status={copyStatus} onChange={setCopyStatus} />
+                            <div>
+                                <div className="flex items-center justify-between text-sm font-bold">
+                                    追加先（{copyIds.length}件）
                                     <button
                                         type="button"
-                                        onClick={() => setIsLeadTimeHelpOpen((current) => !current)}
-                                        className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-white/10 bg-[#111923] text-xs font-semibold text-slate-200 transition hover:bg-[#16212d]"
-                                        aria-expanded={isLeadTimeHelpOpen}
-                                        aria-label="受付締切の補足を表示"
+                                        disabled={!available.length}
+                                        className="min-h-11 text-[#21664e]"
+                                        onClick={() =>
+                                            setCopyIds(
+                                                copyIds.length === available.length
+                                                    ? []
+                                                    : available.map((c) => c.slot.public_id),
+                                            )
+                                        }
                                     >
-                                        ?
+                                        {copyIds.length === available.length ? 'すべて解除' : 'すべて選択'}
                                     </button>
-                                    {isLeadTimeHelpOpen ? (
-                                        <div className="absolute left-0 top-full z-20 mt-2 w-[260px] rounded-[18px] border border-white/10 bg-[#111923] px-4 py-3 text-sm leading-7 text-slate-300 shadow-[0_16px_40px_rgba(0,0,0,0.32)]">
-                                            開始時刻の <span className="font-semibold text-white">{leadTimeLabel(Number(leadTimeMinutes))}</span> 前まで予約リクエストを受け付けます。
-                                        </div>
-                                    ) : null}
-                                </span>
-                            </span>
-                            <input
-                                type="number"
-                                min={15}
-                                max={10080}
-                                step={15}
-                                value={leadTimeMinutes}
-                                onChange={(event) => setLeadTimeMinutes(event.target.value)}
-                                className="w-full rounded-[18px] border border-white/10 bg-[#111923] px-4 py-3 text-sm text-white outline-none transition focus:border-rose-300/50"
-                            />
-                        </label>
-                    </div>
-
-                    <div className="grid gap-4 md:grid-cols-2">
-                        <label className="space-y-2">
-                            <span className="text-sm font-semibold text-white">基本移動手段</span>
-                            <select
-                                value={travelMode}
-                                onChange={(event) => setTravelMode(event.target.value as TherapistBookingSettingRecord['travel_mode'])}
-                                className="w-full rounded-[18px] border border-white/10 bg-[#111923] px-4 py-3 text-sm text-white outline-none transition focus:border-rose-300/50"
-                            >
-                                {TRAVEL_MODE_OPTIONS.map((option) => (
-                                    <option key={option.value} value={option.value}>
-                                        {option.label}
-                                    </option>
-                                ))}
-                            </select>
-                        </label>
-
-                        <label className="space-y-2">
-                            <span className="text-sm font-semibold text-white">対応可能範囲（分）</span>
-                            <input
-                                type="number"
-                                min={15}
-                                max={240}
-                                step={15}
-                                value={maxTravelMinutes}
-                                onChange={(event) => setMaxTravelMinutes(event.target.value)}
-                                className="w-full rounded-[18px] border border-white/10 bg-[#111923] px-4 py-3 text-sm text-white outline-none transition focus:border-rose-300/50"
-                            />
-                        </label>
-                    </div>
-
-                    <div className="grid gap-4 md:grid-cols-2">
-                        <label className="space-y-2">
-                            <span className="text-sm font-semibold text-white">拠点ラベル</span>
-                            <input
-                                value={baseLabel}
-                                onChange={(event) => setBaseLabel(event.target.value)}
-                                className="w-full rounded-[18px] border border-white/10 bg-[#111923] px-4 py-3 text-sm text-white outline-none transition focus:border-rose-300/50"
-                                placeholder="例: 新宿ベース / 平日拠点"
-                            />
-                        </label>
-
-                        <div className="flex items-end">
-                            <button
-                                type="button"
-                                onClick={() => handleUseCurrentLocation('base')}
-                                disabled={isLocatingBase}
-                                className="inline-flex items-center rounded-full border border-white/10 px-4 py-3 text-sm text-slate-200 transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-60"
-                            >
-                                {isLocatingBase ? '取得中...' : '現在地を使う'}
-                            </button>
-                        </div>
-                    </div>
-
-                    <LocationPreviewEditor
-                        label="基本拠点"
-                        latValue={baseLat}
-                        lngValue={baseLng}
-                        accuracyValue={baseAccuracy}
-                        onLatChange={setBaseLat}
-                        onLngChange={setBaseLng}
-                        onAccuracyChange={setBaseAccuracy}
-                        searchToken={token}
-                    />
-
-                    <div className="rounded-2xl border border-white/10 bg-[#111923] px-4 py-4 text-sm text-slate-300">
-                        <p className="font-semibold text-white">自動で表示される公開エリア</p>
-                        <p className="mt-2 leading-7">
-                            基本拠点を使う枠は <span className="font-semibold text-white">{normalizeAreaLabel(baseLabel, '基本拠点周辺')}</span> のように表示されます。
-                        </p>
-                        <p className="mt-2 leading-7">
-                            利用者には <span className="font-semibold text-white">{TRAVEL_MODE_OPTIONS.find((option) => option.value === travelMode)?.label ?? '徒歩'}</span> を基準に、
-                            <span className="font-semibold text-white"> {Number(maxTravelMinutes)}分以内 </span>
-                            まで対応できる枠として表示されます。
-                        </p>
-                    </div>
-
-                    <button
-                        type="submit"
-                        disabled={isSavingSetting}
-                        className="inline-flex items-center rounded-full bg-rose-300 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-rose-200 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                        {isSavingSetting ? '保存中...' : '基本設定を保存する'}
-                    </button>
-                    </form>
-                </section>
-            ) : null}
-
-            {isBaseTab ? null : (
-                <section className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_400px]">
-                    <section className="min-w-0 space-y-5 rounded-[24px] border border-white/10 bg-white/5 p-6">
-                        <div className="flex min-w-0 flex-col gap-4 2xl:flex-row 2xl:items-start 2xl:justify-between">
-                        <div className="space-y-2">
-                            <p className="text-xs font-semibold tracking-wide text-rose-200">公開カレンダー</p>
-                            <h2 className="text-xl font-semibold text-white">今週の空き枠をカレンダーで確認</h2>
-                            <p className="text-sm leading-7 text-slate-300">
-                                まず開始したい時間を押すと1時間枠が入ります。既存枠はそのままドラッグで移動でき、下中央のハンドルでは長さを調整できます。
-                            </p>
-                        </div>
-
-                        <div className="flex flex-col gap-3 2xl:items-end">
-                            <div className="rounded-2xl border border-rose-200/20 bg-[#111923] p-4 text-sm text-slate-200 2xl:w-[360px]">
-                                <div className="flex items-start justify-between gap-3">
-                                    <div>
-                                        <p className="font-semibold text-white">お気に入り利用者に通知する</p>
-                                        <p className="mt-1 text-xs leading-5 text-slate-400">
-                                            現在公開している空き枠をお知らせとして送信します。
-                                        </p>
-                                    </div>
-                                    <span className="shrink-0 rounded-full bg-rose-300 px-3 py-1 text-xs font-semibold text-slate-950">
-                                        {favoriteNotificationSummary.recipient_count}件
-                                    </span>
                                 </div>
-                                <button
-                                    type="button"
-                                    onClick={handleNotifyFavorites}
-                                    disabled={isNotifyingFavorites || favoriteNotificationSummary.recipient_count === 0 || favoriteNotificationSummary.published_slot_count === 0}
-                                    className="mt-3 inline-flex w-full items-center justify-center rounded-full bg-rose-300 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-rose-200 disabled:cursor-not-allowed disabled:opacity-60"
-                                >
-                                    {isNotifyingFavorites ? '送信中...' : `${favoriteNotificationSummary.recipient_count}件に通知を送信`}
-                                </button>
-                                <p className="mt-2 text-xs leading-5 text-slate-500">
-                                    公開中の空き枠 {favoriteNotificationSummary.published_slot_count}件が対象です。通知OFF・クールダウン中の利用者は除外されます。
-                                </p>
+                                {copies.map(({ slot, draft, issue }) => (
+                                    <label
+                                        key={slot.public_id}
+                                        className="flex items-center gap-3 border-t border-slate-100 py-3"
+                                    >
+                                        <input
+                                            type="checkbox"
+                                            className="size-5 accent-[#21664e]"
+                                            disabled={!!issue}
+                                            checked={copyIds.includes(slot.public_id)}
+                                            onChange={(e) =>
+                                                setCopyIds(
+                                                    e.target.checked
+                                                        ? [...copyIds, slot.public_id]
+                                                        : copyIds.filter((id) => id !== slot.public_id),
+                                                )
+                                            }
+                                        />
+                                        <span className="text-sm font-bold">
+                                            {dayLabel(dateOf(draft.start_at))}　{period(draft)}
+                                            <span className="mt-1 block text-xs font-normal text-slate-600">
+                                                {slot.dispatch_base_type === 'default' ? '基本拠点' : '枠専用'} ・{' '}
+                                                {slotBaseLabel(slot, bookingSetting)}
+                                            </span>
+                                            {issue && <span className="block text-xs text-red-700">{issue}</span>}
+                                        </span>
+                                    </label>
+                                ))}
                             </div>
-
-                            <div className="flex flex-nowrap items-center gap-2 self-start 2xl:self-auto">
+                        </>
+                    )}
+                </Sheet>
+            )}
+            {editor === 'edit' && (
+                <Sheet
+                    busy={busy}
+                    title={existing ? '空き枠を編集' : '空き枠を追加'}
+                    error={error || issue}
+                    close={close}
+                    actions={
+                        <div className="flex gap-2">
+                            {existing && (
                                 <button
-                                    type="button"
-                                    onClick={() => handleShiftCalendar(-CALENDAR_DAYS)}
-                                    className="inline-flex items-center whitespace-nowrap rounded-full border border-white/10 px-4 py-2 text-sm text-slate-200 transition hover:bg-white/5"
+                                    className={secondaryButton + ' shrink-0 text-red-700'}
+                                    disabled={busy}
+                                    onClick={() => void remove(existing)}
                                 >
-                                    前の週
+                                    削除
                                 </button>
-                                <button
-                                    type="button"
-                                    onClick={() => handleShiftCalendar(CALENDAR_DAYS)}
-                                    className="inline-flex items-center whitespace-nowrap rounded-full border border-white/10 px-4 py-2 text-sm text-slate-200 transition hover:bg-white/5"
-                                >
-                                    次の週
-                                </button>
-                            </div>
+                            )}
+                            {saveButton}
                         </div>
-                    </div>
-
-                    <div className="grid grid-cols-7 gap-1.5 sm:gap-3">
-                        {calendarDays.map((day) => {
-                            const isSelected = day.date === selectedCalendarDate;
-                            const hasAnySlots = day.slots.length > 0;
-
+                    }
+                >
+                    <div className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-3 text-sm font-bold">
+                        {(['開始', '終了'] as const).map((label, i) => {
+                            const value = i ? slotDraft.end_at : slotDraft.start_at;
+                            const change = (v: string) => {
+                                if (i) setSlotDraft({ ...slotDraft, end_at: v });
+                                else adjustStart(v);
+                            };
                             return (
-                                <button
-                                    key={day.date}
-                                    type="button"
-                                    onClick={() => handleSelectCalendarDate(day.date)}
-                                    className={[
-                                        'relative min-w-0 rounded-[18px] border px-1 py-3 text-center transition sm:rounded-[22px] sm:px-4 sm:py-4',
-                                        isSelected
-                                            ? 'border-rose-300/40 bg-[#131d28]'
-                                            : 'border-white/10 bg-[#111923] hover:bg-[#16212d]',
-                                    ].join(' ')}
-                                >
-                                    {hasAnySlots ? (
-                                        <span className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-emerald-400 shadow-[0_0_0_3px_rgba(16,185,129,0.12)] sm:right-3 sm:top-3 sm:h-3 sm:w-3 sm:shadow-[0_0_0_4px_rgba(16,185,129,0.12)]" />
-                                    ) : null}
-                                    <div className="flex min-h-[72px] flex-col items-center justify-center gap-1.5 sm:min-h-[88px] sm:gap-3">
-                                        <div className="min-w-0 text-center">
-                                            <p className={`text-[10px] font-semibold ${calendarWeekdayTone(day.date)} sm:text-xs`}>
-                                                {formatCalendarWeekday(day.date)}
-                                            </p>
-                                            <p className="mt-1 whitespace-nowrap text-[1.55rem] font-semibold leading-none text-white sm:mt-2 sm:text-4xl">
-                                                {formatCalendarDayNumber(day.date)}
-                                            </p>
-                                        </div>
-                                    </div>
-                                </button>
+                                <div key={label} className="contents">
+                                    <label className="min-w-0">
+                                        {label}日
+                                        <input
+                                            className={fieldClass}
+                                            type="date"
+                                            value={dateOf(value)}
+                                            min={i ? draftDate : today}
+                                            onChange={(e) => {
+                                                if (e.target.value) change(e.target.value + value.slice(10));
+                                            }}
+                                        />
+                                    </label>
+                                    <label className="min-w-0">
+                                        {label}時刻
+                                        <AvailabilitySelect
+                                            value={value.slice(11)}
+                                            onChange={(e) => change(dateOf(value) + 'T' + e.target.value)}
+                                        >
+                                            {times.map((t) => (
+                                                <option key={t}>{t}</option>
+                                            ))}
+                                        </AvailabilitySelect>
+                                    </label>
+                                </div>
                             );
                         })}
                     </div>
-
-                    <div className="min-w-0 space-y-3 rounded-[24px] border border-white/10 bg-[#111923] p-5">
-                        <div className="flex flex-col gap-2 md:flex-row md:items-end md:justify-between">
-                            <div>
-                                <p className="text-xs font-semibold tracking-wide text-rose-200">選択中の日</p>
-                                <h3 className="mt-1 text-base font-semibold text-white sm:text-lg">{formatCalendarLabel(selectedCalendarDate)}</h3>
-                            </div>
-                            <div className="text-sm text-slate-400">
-                                クリックで新規作成、枠ドラッグで移動、ハンドルで長さ調整
-                            </div>
+                    <div>
+                        <p className="mb-2 text-sm font-bold">
+                            枠の長さ　
+                            <span className="text-[#21664e]">{minutes > 0 ? durationLabel(minutes) : '−'}</span>
+                        </p>
+                        <div className="grid grid-cols-4 gap-2">
+                            {[60, 120, 180, 240].map((m) => (
+                                <button
+                                    key={m}
+                                    type="button"
+                                    className={option(minutes === m)}
+                                    onClick={() =>
+                                        setSlotDraft({
+                                            ...slotDraft,
+                                            end_at: addMinutesToLocalValue(slotDraft.start_at, m),
+                                        })
+                                    }
+                                >
+                                    {m / 60}時間
+                                </button>
+                            ))}
                         </div>
-
-                        <div className="grid min-w-0 grid-cols-[48px_minmax(0,1fr)] gap-2 sm:grid-cols-[88px_minmax(0,1fr)] sm:gap-4">
-                            <div className="min-w-0 pt-2">
-                                {timelineRows.map((row) => (
-                                    <div
-                                        key={row.startMinutes}
-                                        style={{ height: `${TIMELINE_ROW_HEIGHT}px` }}
-                                        className="flex items-start pr-2 text-[11px] text-slate-500 sm:pr-3 sm:text-xs"
-                                    >
-                                        {row.label ? row.label : ''}
-                                    </div>
-                                ))}
-                            </div>
-
-                            <div
-                                ref={timelineContainerRef}
-                                className="relative min-w-0 overflow-hidden rounded-[22px] border border-white/10 bg-[#0f1720]"
-                                style={{ height: `${timelineRows.length * TIMELINE_ROW_HEIGHT}px` }}
-                            >
-                                {timelineRows.map((row) => {
-                                    const disabled = row.startMinutes > LATEST_TIMELINE_START_MINUTES
-                                        || slotCreationDisabledStartMinutes.has(row.startMinutes);
-
-                                    return (
-                                        <button
-                                            key={`cell-${row.startMinutes}`}
-                                            type="button"
-                                            onClick={() => handleCreateFromTimeline(row.startMinutes)}
-                                            disabled={disabled}
-                                            style={{ top: `${row.top}px`, height: `${TIMELINE_ROW_HEIGHT}px` }}
-                                            className={[
-                                                'absolute inset-x-0 border-t border-white/5 transition',
-                                                disabled ? 'cursor-not-allowed opacity-30' : 'hover:bg-white/5',
-                                            ].join(' ')}
-                                            aria-label={`${formatCalendarLabel(selectedCalendarDate)} ${timeStringFromMinutes(row.startMinutes)} から枠を作成`}
-                                        />
-                                    );
-                                })}
-
-                                {timelinePlacements.map((placement) => {
-                                    const isSelected = placement.slot.public_id === slotDraft.public_id;
-                                    const isDeleting = pendingDeleteSlotId === placement.slot.public_id;
-                                    const showInlineResizeHandle = isSelected && !placement.slot.has_blocking_booking && !draftTimelinePlacement;
-
-                                    return (
-                                        <button
-                                            key={placement.slot.public_id}
-                                            type="button"
-                                            onClick={isSelected ? undefined : () => handleSelectExistingSlot(placement.slot)}
-                                            onPointerDown={isSelected ? handleDraftMovePointerDown : undefined}
-                                            style={{ top: `${placement.top}px`, height: `${placement.height}px` }}
-                                            className={[
-                                                'absolute left-3 right-3 overflow-hidden rounded-[18px] border px-4 py-3 text-left shadow-[0_10px_24px_rgba(0,0,0,0.18)] transition',
-                                                placement.slot.status === 'published'
-                                                    ? 'border-emerald-400/30 bg-emerald-400/12 hover:bg-emerald-400/18'
-                                                    : 'border-white/10 bg-[#172330] hover:bg-[#1b2a38]',
-                                                isSelected ? 'ring-2 ring-rose-300/60' : '',
-                                                isDeleting ? 'opacity-50' : '',
-                                            ].join(' ')}
-                                        >
-                                            <div className="flex items-start justify-between gap-3">
-                                                <div className="min-w-0 flex-1">
-                                                    <p className="text-sm font-semibold text-white">
-                                                        {formatTime(placement.slot.start_at)} - {formatTime(placement.slot.end_at)}
-                                                    </p>
-                                                    <p className="mt-1 truncate whitespace-nowrap text-xs text-slate-200">
-                                                        {slotBaseSummary(placement.slot, bookingSetting)}
-                                                    </p>
-                                                </div>
-                                                <span className={`shrink-0 rounded-full border px-2 py-1 text-[11px] font-semibold ${slotStatusTone(placement.slot.status)}`}>
-                                                    {slotStatusLabel(placement.slot.status)}
-                                                </span>
-                                            </div>
-                                            {placement.slot.has_blocking_booking ? (
-                                                <p className="mt-2 truncate text-[11px] text-slate-300">予約あり</p>
-                                            ) : null}
-                                            {showInlineResizeHandle ? (
-                                                <div
-                                                    onPointerDown={handleDraftResizeHandlePointerDown}
-                                                    className="absolute left-1/2 bottom-1 z-10 flex h-7 w-7 -translate-x-1/2 items-center justify-center rounded-full border border-rose-100/80 bg-rose-200 text-sm font-semibold text-slate-950 shadow-[0_10px_24px_rgba(0,0,0,0.24)] transition hover:bg-white active:scale-95"
-                                                    aria-hidden="true"
-                                                >
-                                                    ↓
-                                                </div>
-                                            ) : null}
-                                        </button>
-                                    );
-                                })}
-
-                                {draftTimelinePlacement ? (
-                                    <div
-                                        style={{ top: `${draftTimelinePlacement.top}px`, height: `${draftTimelinePlacement.height}px` }}
-                                        onPointerDown={slotDraft.public_id ? handleDraftMovePointerDown : undefined}
-                                        className={[
-                                            'absolute left-2 right-2 rounded-[20px] border border-dashed border-rose-300/60 bg-rose-300/10',
-                                            slotDraft.public_id ? 'pointer-events-auto cursor-grab active:cursor-grabbing' : 'pointer-events-none',
-                                        ].join(' ')}
-                                    >
-                                        <div className="absolute inset-x-3 top-3 flex items-center justify-between text-xs text-rose-100">
-                                            <span>{slotDraft.start_at ? slotDraft.start_at.slice(11, 16) : '--:--'} - {slotDraft.end_at ? slotDraft.end_at.slice(11, 16) : '--:--'}</span>
-                                            <span>{slotDraft.public_id ? '変更案' : durationLabel(draftDurationMinutes)}</span>
-                                        </div>
-                                        {slotDraft.public_id ? (
-                                            <div className="absolute inset-x-3 bottom-4 text-xs text-rose-100">
-                                                <p className="truncate whitespace-nowrap">{draftBaseSummary(slotDraft, bookingSetting)}</p>
-                                            </div>
-                                        ) : null}
-                                        {!selectedSlot?.has_blocking_booking ? (
-                                            <button
-                                                type="button"
-                                                onPointerDown={handleDraftResizeHandlePointerDown}
-                                                className="pointer-events-auto absolute left-1/2 bottom-0 flex h-9 w-9 -translate-x-1/2 translate-y-1/2 items-center justify-center rounded-full border border-rose-100/80 bg-rose-200 text-lg font-semibold text-slate-950 shadow-[0_10px_24px_rgba(0,0,0,0.24)] transition hover:bg-white active:scale-95"
-                                                aria-label="枠の長さをドラッグして変更"
-                                            >
-                                                ↓
-                                            </button>
-                                        ) : null}
-                                    </div>
-                                ) : null}
-                            </div>
-                        </div>
-
-                        <div className="rounded-2xl border border-white/10 bg-[#0f1720] px-4 py-3 text-sm leading-7 text-slate-300">
-                            公開エリア名は拠点ラベルから自動で作成します。細かい文言を毎回入れなくても、公開側では「{draftAreaLabelPreview}」のように表示されます。
-                        </div>
-                    </div>
-                </section>
-
-                <form onSubmit={handleSlotSave} className="min-w-0 space-y-5 rounded-[24px] border border-white/10 bg-white/5 p-6">
-                    <div className="space-y-2">
-                        <p className="text-xs font-semibold tracking-wide text-rose-200">
-                            {!hasSlotSelection ? '未選択' : slotDraft.public_id ? '枠を編集' : '新しい枠'}
-                        </p>
-                        <h2 className="text-xl font-semibold text-white">
-                            {!hasSlotSelection ? '時間を選んで枠を作成' : slotDraft.public_id ? '選択中の枠を編集' : '選んだ時間で枠を作成'}
-                        </h2>
-                        <p className="text-sm leading-7 text-slate-300">
-                            {!hasSlotSelection
-                                ? '左のカレンダーで時間帯を押すと新しい枠を作れます。既存枠を選ぶと、移動や長さ変更もここから確定できます。'
-                                : 'タイムラインで新規枠を作るか、既存枠をドラッグして変更案を作成できます。右側では公開状態と使う拠点を整えます。'}
+                        <p className="mt-2 text-xs text-slate-500">
+                            15分単位・最短60分。深夜は終了日を翌日に設定できます。
                         </p>
                     </div>
-
-                    <div className="rounded-[22px] border border-white/10 bg-[#111923] px-4 py-4">
-                        <p className="text-xs font-semibold tracking-wide text-rose-200">開始時刻</p>
-                        <p className="mt-2 text-base font-semibold text-white sm:text-lg">
-                            {hasSlotSelection
-                                ? `${formatCalendarLabel(draftDateKey ?? selectedCalendarDate)} ${slotDraft.start_at ? slotDraft.start_at.slice(11, 16) : '--:--'}`
-                                : 'まだ選択していません'}
-                        </p>
-                        <p className="mt-2 text-xs text-slate-400">
-                            {hasSlotSelection
-                                ? '左のカレンダーで移動と長さ変更ができます。更新ボタンで確定します。'
-                                : '左のカレンダーで開始時間を押すか、既存枠を選ぶと編集できます。'}
-                        </p>
-                    </div>
-
-                    <div className="grid gap-4 md:grid-cols-2">
-                        <label className="space-y-2">
-                            <span className="text-sm font-semibold text-white">開始日時</span>
-                            <input
-                                type="datetime-local"
-                                step={900}
-                                value={hasSlotSelection ? slotDraft.start_at : ''}
-                                onChange={(event) => handleStartDateTimeChange(event.target.value)}
-                                className="min-w-0 w-full rounded-[18px] border border-white/10 bg-[#111923] px-3 py-3 text-xs text-white outline-none transition focus:border-rose-300/50 sm:px-4 sm:text-sm"
-                                required={hasSlotSelection}
-                                disabled={slotEditorDisabled}
-                            />
-                        </label>
-
-                        <label className="space-y-2">
-                            <span className="text-sm font-semibold text-white">終了日時</span>
-                            <input
-                                type="datetime-local"
-                                step={900}
-                                value={hasSlotSelection ? slotDraft.end_at : ''}
-                                onChange={(event) => handleEndDateTimeChange(event.target.value)}
-                                className="min-w-0 w-full rounded-[18px] border border-white/10 bg-[#111923] px-3 py-3 text-xs text-white outline-none transition focus:border-rose-300/50 sm:px-4 sm:text-sm"
-                                required={hasSlotSelection}
-                                disabled={slotEditorDisabled}
-                            />
-                        </label>
-                    </div>
-
-                    <div className="space-y-2">
-                        <label className="space-y-2">
-                            <span className="flex items-center gap-2 text-sm font-semibold text-white">
-                                <span>公開状態</span>
-                                <span className="relative">
+                    {!existing && (
+                        <details open={extra.length > 0 || undefined}>
+                            <summary className="cursor-pointer py-3 text-sm font-semibold text-[#21664e]">
+                                同じ時間をほかの日にも追加 {extra.length ? '（＋' + extra.length + '日）' : ''}
+                            </summary>
+                            <div className="grid grid-cols-3 gap-2">
+                                {Array.from({ length: 6 }, (_, i) => addDaysToDateKey(draftDate, i + 1)).map((d) => (
                                     <button
                                         type="button"
-                                        onClick={() => setIsStatusHelpOpen((current) => !current)}
-                                        className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-white/10 bg-[#111923] text-xs font-semibold text-slate-200 transition hover:bg-[#16212d]"
-                                        aria-expanded={isStatusHelpOpen}
-                                        aria-label="公開状態の補足を表示"
+                                        className={option(extra.includes(d))}
+                                        key={d}
+                                        aria-pressed={extra.includes(d)}
+                                        onClick={() =>
+                                            setExtra(extra.includes(d) ? extra.filter((x) => x !== d) : [...extra, d])
+                                        }
                                     >
-                                        ?
+                                        {dayLabel(d)}
                                     </button>
-                                    {isStatusHelpOpen ? (
-                                        <div className="absolute left-0 top-full z-20 mt-2 w-[260px] rounded-[18px] border border-white/10 bg-[#111923] px-4 py-3 text-sm leading-7 text-slate-300 shadow-[0_16px_40px_rgba(0,0,0,0.32)]">
-                                            公開すると利用者の空き時間画面に表示されます。非公開は下書き保存です。空き枠の長さは最低 {durationLabel(MIN_SLOT_DURATION_MINUTES)} です。
-                                        </div>
-                                    ) : null}
-                                </span>
-                            </span>
-                            <select
-                                value={slotDraft.status}
-                                onChange={(event) => setSlotDraft((current) => ({ ...current, status: event.target.value as SlotDraft['status'] }))}
-                                className="min-w-0 w-full rounded-[18px] border border-white/10 bg-[#111923] px-3 py-3 text-xs text-white outline-none transition focus:border-rose-300/50 sm:px-4 sm:text-sm"
-                                disabled={slotEditorDisabled}
-                            >
-                                <option value="published">公開する</option>
-                                <option value="hidden">非公開で保存</option>
-                            </select>
-                        </label>
-                    </div>
-
-                    <div className="space-y-3">
-                        <p className="text-sm font-semibold text-white">使う拠点</p>
-                        <div className="grid gap-3 sm:grid-cols-2">
-                            {[
-                                { value: 'default', label: '基本拠点', description: '上で設定した標準の出動拠点を使います。' },
-                                { value: 'custom', label: '枠専用拠点', description: 'この枠だけ別の拠点を使います。' },
-                            ].map((option) => (
+                                ))}
+                            </div>
+                        </details>
+                    )}
+                    <Visibility
+                        status={slotDraft.status}
+                        onChange={(status) => setSlotDraft({ ...slotDraft, status })}
+                    />
+                    <div>
+                        <h3 className="mb-2 text-sm font-bold">出発する拠点</h3>
+                        <div className="grid grid-cols-2 gap-2">
+                            {(['default', 'custom'] as const).map((x) => (
                                 <button
-                                    key={option.value}
                                     type="button"
-                                    onClick={() => setSlotDraft((current) => ({ ...current, dispatch_base_type: option.value as SlotDraft['dispatch_base_type'] }))}
-                                    disabled={slotEditorDisabled}
-                                    className={[
-                                        'rounded-[20px] border px-4 py-4 text-left transition',
-                                        slotDraft.dispatch_base_type === option.value
-                                            ? 'border-rose-300/40 bg-[#131d28]'
-                                            : 'border-white/10 bg-[#111923] hover:bg-[#16212d]',
-                                        slotEditorDisabled ? 'cursor-not-allowed opacity-50' : '',
-                                    ].join(' ')}
+                                    key={x}
+                                    aria-pressed={slotDraft.dispatch_base_type === x}
+                                    onClick={() => setSlotDraft({ ...slotDraft, dispatch_base_type: x })}
+                                    className={option(slotDraft.dispatch_base_type === x)}
                                 >
-                                    <p className="text-sm font-semibold text-white">{option.label}</p>
-                                    <p className="mt-2 text-sm leading-6 text-slate-400">{option.description}</p>
+                                    {x === 'default' ? '基本拠点' : 'この枠だけ指定'}
                                 </button>
                             ))}
                         </div>
                     </div>
-
-                    {slotDraft.dispatch_base_type === 'default' || slotEditorDisabled ? (
-                        <div className="rounded-2xl border border-white/10 bg-[#111923] px-4 py-4 text-sm leading-7 text-slate-300">
-                            {!hasSlotSelection
-                                ? 'まずは左のカレンダーで時間帯を選んでください。'
-                                : bookingSetting?.has_scheduled_base_location
-                                ? `現在の基本拠点: ${bookingSetting.scheduled_base_location?.label ?? 'ラベル未設定'}`
-                                : 'まだ基本拠点がありません。上の予定予約設定を先に保存してください。'}
+                    {slotDraft.dispatch_base_type === 'default' ? (
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                            <span>
+                                {hasBase ? bookingSetting?.scheduled_base_location?.label || '基本拠点' : '未設定'}
+                            </span>
+                            <button onClick={openBase} className={secondaryButton}>
+                                {hasBase ? '設定を変更' : '基本拠点を設定'}
+                            </button>
                         </div>
                     ) : (
-                        <div className="space-y-4 rounded-[22px] border border-white/10 bg-[#111923] p-5">
+                        <div className="space-y-4 rounded-[22px] border border-white/10 bg-[#111923] p-3 [color-scheme:dark]">
                             <div className="flex flex-wrap items-center justify-between gap-3">
                                 <p className="text-sm font-semibold text-white">枠専用の出動拠点</p>
                                 <button
                                     type="button"
                                     onClick={() => handleUseCurrentLocation('custom')}
-                                    disabled={isLocatingCustom || slotEditorDisabled}
+                                    disabled={isLocatingCustom || busy}
                                     className="inline-flex items-center rounded-full border border-white/10 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-60"
                                 >
                                     {isLocatingCustom ? '取得中...' : '現在地を使う'}
@@ -2331,10 +2012,15 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
                                 <span className="text-sm font-semibold text-white">拠点ラベル</span>
                                 <input
                                     value={slotDraft.custom_dispatch_base_label}
-                                    onChange={(event) => setSlotDraft((current) => ({ ...current, custom_dispatch_base_label: event.target.value }))}
+                                    onChange={(event) =>
+                                        setSlotDraft((current) => ({
+                                            ...current,
+                                            custom_dispatch_base_label: event.target.value,
+                                        }))
+                                    }
                                     className="min-w-0 w-full rounded-[18px] border border-white/10 bg-transparent px-3 py-3 text-xs text-white outline-none transition focus:border-rose-300/50 sm:px-4 sm:text-sm"
                                     placeholder="例: 渋谷サテライト / 週末拠点"
-                                    disabled={slotEditorDisabled}
+                                    disabled={busy}
                                 />
                             </label>
 
@@ -2343,69 +2029,38 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
                                 latValue={slotDraft.custom_dispatch_base_lat}
                                 lngValue={slotDraft.custom_dispatch_base_lng}
                                 accuracyValue={slotDraft.custom_dispatch_base_accuracy_m}
-                                onLatChange={(value) => setSlotDraft((current) => ({ ...current, custom_dispatch_base_lat: value }))}
-                                onLngChange={(value) => setSlotDraft((current) => ({ ...current, custom_dispatch_base_lng: value }))}
-                                onAccuracyChange={(value) => setSlotDraft((current) => ({ ...current, custom_dispatch_base_accuracy_m: value }))}
+                                onLatChange={(value) =>
+                                    setSlotDraft((current) => ({ ...current, custom_dispatch_base_lat: value }))
+                                }
+                                onLngChange={(value) =>
+                                    setSlotDraft((current) => ({ ...current, custom_dispatch_base_lng: value }))
+                                }
+                                onAccuracyChange={(value) =>
+                                    setSlotDraft((current) => ({ ...current, custom_dispatch_base_accuracy_m: value }))
+                                }
                                 fallbackLatValue={baseLat}
                                 fallbackLngValue={baseLng}
                                 searchToken={token}
-                                disabled={slotEditorDisabled}
+                                disabled={busy}
                             />
                         </div>
                     )}
-
-                    <div className="rounded-[22px] border border-white/10 bg-[#111923] px-4 py-4">
-                        <p className="text-xs font-semibold tracking-wide text-rose-200">公開エリア表示</p>
-                        <p className="mt-2 text-lg font-semibold text-white">{draftAreaLabelPreview}</p>
-                        <p className="mt-2 text-xs leading-6 text-slate-400">
-                            公開側ではこの名前で表示されます。手入力ではなく、選んだ拠点ラベルから自動で作成します。
-                        </p>
-                    </div>
-
-                    {selectedSlot?.has_blocking_booking ? (
-                        <div className="rounded-2xl border border-amber-300/20 bg-amber-300/10 px-4 py-3 text-sm leading-7 text-amber-100">
-                            この枠には予約が紐づいているため、時間変更と削除はできません。
-                        </div>
-                    ) : null}
-
-                    <div className="flex flex-wrap gap-3">
-                        <button
-                            type="submit"
-                            disabled={saveDisabled}
-                            className="inline-flex items-center rounded-full bg-rose-300 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-rose-200 disabled:cursor-not-allowed disabled:opacity-60"
-                        >
-                            {isSavingSlot ? '保存中...' : slotDraft.public_id ? 'この枠を更新する' : 'この時間で枠を追加する'}
-                        </button>
-
-                        <button
-                            type="button"
-                            onClick={() => {
-                                setSlotDraft(createEmptySlotDraft(selectedCalendarDate));
-                                setHasSlotSelection(false);
-                                setActiveDraftDrag(null);
-                            }}
-                            disabled={!hasSlotSelection}
-                            className="inline-flex items-center rounded-full border border-white/10 px-4 py-3 text-sm text-slate-200 transition hover:bg-white/5"
-                        >
-                            選択を解除する
-                        </button>
-
-                        {selectedSlot ? (
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    void handleDeleteSlot(selectedSlot);
-                                }}
-                                disabled={pendingDeleteSlotId === selectedSlot.public_id || selectedSlot.has_blocking_booking}
-                                className="inline-flex items-center rounded-full border border-white/10 px-4 py-3 text-sm text-slate-200 transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-60"
-                            >
-                                {pendingDeleteSlotId === selectedSlot.public_id ? '削除中...' : 'この枠を削除'}
+                    {!hasBase && slotDraft.dispatch_base_type === 'custom' && (
+                        <p className="rounded-xl bg-amber-50 px-3 pt-3 text-xs leading-5 text-amber-950">
+                            予約の受付には基本拠点と締切の設定も必要です。
+                            <button type="button" className="block min-h-11 font-bold underline" onClick={openBase}>
+                                基本拠点を設定
                             </button>
-                        ) : null}
-                    </div>
-                </form>
-                </section>
+                        </p>
+                    )}
+                    <p className="rounded-xl bg-slate-50 p-3 text-xs leading-5 text-slate-600">
+                        公開エリア　
+                        {slotDraft.dispatch_base_type === 'default'
+                            ? normalizeAreaLabel(bookingSetting?.scheduled_base_location?.label, '基本拠点周辺')
+                            : normalizeAreaLabel(slotDraft.custom_dispatch_base_label, '枠専用拠点周辺')}
+                    </p>
+                </Sheet>
             )}
-        </div>
+        </main>
     );
 }
