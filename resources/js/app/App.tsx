@@ -193,6 +193,7 @@ function AppRoutes() {
                     <Route path="waiting" element={<UserBookingWaitingPage />} />
                 </Route>
                 <Route path="/user/service-addresses" element={<UserServiceAddressesPage />} />
+                <Route path="/user/notifications" element={<NotificationsPage />} />
                 <Route path="/user/bookings" element={<BookingsPage role="user" />} />
                 <Route path="/user/bookings/:publicId" element={<BookingDetailRoute role="user" />} />
                 <Route element={<MessagesLayout role="user" />}>
@@ -228,7 +229,6 @@ function AppRoutes() {
                     />
                     <Route path="offers" element={<UserCampaignOffersPage />} />
                     <Route path="favorites" element={<UserFavoriteTherapistsPage />} />
-                    <Route path="notifications" element={<NotificationsPage />} />
                     <Route path="bookings/:publicId/review" element={<UserBookingReviewPage />} />
                     <Route path="bookings/:publicId/interrupt" element={<UserBookingInterruptPage />} />
                     <Route path="bookings/:publicId/cancel" element={<UserBookingCancelPage />} />
@@ -282,6 +282,7 @@ function AppRoutes() {
             >
                 <Route path="/therapist/menus" element={<TherapistMenusPage />} />
                 <Route path="/therapist/pricing" element={<TherapistPricingPage />} />
+                <Route path="/therapist/notifications" element={<NotificationsPage />} />
                 <Route path="/therapist/bookings" element={<BookingsPage role="therapist" />} />
                 <Route path="/therapist/bookings/:publicId" element={<BookingDetailRoute role="therapist" />} />
                 <Route element={<MessagesLayout role="therapist" />}>
@@ -323,7 +324,6 @@ function AppRoutes() {
                     <Route path="stripe-connect" element={<TherapistStripeConnectPage />} />
                     <Route path="photos" element={<Navigate to="/therapist/profile#profile-photos" replace />} />
                     <Route path="profile" element={<TherapistProfilePage />} />
-                    <Route path="notifications" element={<NotificationsPage />} />
                     <Route path="availability" element={<TherapistAvailabilityPage />} />
                     <Route path="favorites" element={<TherapistFavoritesPage />} />
                     <Route path="bases" element={<TherapistAvailabilityPage tab="bases" />} />
@@ -353,12 +353,12 @@ function AppRoutes() {
             </Route>
 
             <Route element={<RoleRoute role="admin" hasRole={hasRole} isAuthenticated={isAuthenticated} activeRole={activeRole} selectRole={selectRole} />}>
+                <Route path="/admin/notifications" element={<NotificationsPage />} />
                 <Route
                     path="/admin"
                     element={<DashboardLayout role="admin" navItems={adminNavItems} />}
                 >
                     <Route index element={<AdminDashboardPage />} />
-                    <Route path="notifications" element={<NotificationsPage />} />
                     <Route path="accounts" element={<AdminAccountsPage />} />
                     <Route path="accounts/:publicId" element={<AdminAccountsPage />} />
                     <Route path="identity-verifications" element={<AdminIdentityVerificationsPage />} />
