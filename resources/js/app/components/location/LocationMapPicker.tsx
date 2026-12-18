@@ -1,21 +1,27 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { useToast } from '../../hooks/useToast';
-import { ApiError, apiRequest } from '../../lib/api';
-
-interface MapSearchResult {
-    display_name: string;
-    lat: number;
-    lng: number;
-}
+import {
+    useCallback,
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
+    type KeyboardEvent as ReactKeyboardEvent,
+    type PointerEvent as ReactPointerEvent,
+} from 'react';
+import { BookingIcon } from '../booking/BookingIcon';
+import { ApiError } from '../../lib/api';
+import { normalizeSearchQuery, searchLocations, type AddressCandidate } from '../../lib/addressSearch';
 
 interface LocationMapPickerProps {
     label: string;
     latValue: string;
     lngValue: string;
-    onLatChange: (value: string) => void;
-    onLngChange: (value: string) => void;
-    fallbackLatValue?: string;
-    fallbackLngValue?: string;
+    onChange: (lat: string, lng: string) => void;
+    initialQuery: string;
+    clearPin: () => void;
+    isSearching: boolean;
+    setIsSearching: (value: boolean) => void;
+    locating: boolean;
+    setLocating: (value: boolean) => void;
     searchToken?: string | null;
     disabled?: boolean;
 }
@@ -65,7 +71,7 @@ function normalizeLongitude(value: number): number {
 }
 
 function latLngToWorldPixel(lat: number, lng: number, zoom: number): { x: number; y: number } {
-    const worldSize = MAP_TILE_SIZE * (2 ** zoom);
+    const worldSize = MAP_TILE_SIZE * 2 ** zoom;
     const normalizedLat = clampMapLatitude(lat);
     const normalizedLng = normalizeLongitude(lng);
     const latitudeRadians = (normalizedLat * Math.PI) / 180;
@@ -73,12 +79,12 @@ function latLngToWorldPixel(lat: number, lng: number, zoom: number): { x: number
 
     return {
         x: ((normalizedLng + 180) / 360) * worldSize,
-        y: (0.5 - (Math.log((1 + sine) / (1 - sine)) / (4 * Math.PI))) * worldSize,
+        y: (0.5 - Math.log((1 + sine) / (1 - sine)) / (4 * Math.PI)) * worldSize,
     };
 }
 
 function worldPixelToLatLng(x: number, y: number, zoom: number): { lat: number; lng: number } {
-    const worldSize = MAP_TILE_SIZE * (2 ** zoom);
+    const worldSize = MAP_TILE_SIZE * 2 ** zoom;
     const wrappedX = ((x % worldSize) + worldSize) % worldSize;
     const clampedY = clampNumber(y, 0, worldSize);
     const mercatorY = Math.PI * (1 - (2 * clampedY) / worldSize);
@@ -89,7 +95,13 @@ function worldPixelToLatLng(x: number, y: number, zoom: number): { lat: number; 
     };
 }
 
-function buildMapTiles(centerLat: number, centerLng: number, width: number, height: number, zoom: number): Array<{
+function buildMapTiles(
+    centerLat: number,
+    centerLng: number,
+    width: number,
+    height: number,
+    zoom: number,
+): Array<{
     key: string;
     left: number;
     top: number;
@@ -157,7 +169,7 @@ function latLngToMapPoint(
 ): { x: number; y: number } {
     const centerPixel = latLngToWorldPixel(centerLat, centerLng, zoom);
     const targetPixel = latLngToWorldPixel(lat, lng, zoom);
-    const worldSize = MAP_TILE_SIZE * (2 ** zoom);
+    const worldSize = MAP_TILE_SIZE * 2 ** zoom;
     let deltaX = targetPixel.x - centerPixel.x;
 
     if (deltaX > worldSize / 2) {
@@ -176,23 +188,39 @@ export function LocationMapPicker({
     label,
     latValue,
     lngValue,
-    onLatChange,
-    onLngChange,
-    fallbackLatValue,
-    fallbackLngValue,
+    onChange,
+    initialQuery,
+    clearPin,
+    isSearching,
+    setIsSearching,
+    locating: isLocating,
+    setLocating: setIsLocating,
     searchToken,
     disabled = false,
 }: LocationMapPickerProps) {
-    const { showError, showSuccess } = useToast();
+    const [locationMessage, setLocationMessage] = useState('');
+    const locateRequest = useRef(0);
+    const searchRequest = useRef<AbortController | null>(null);
+    const queryInput = useRef<HTMLInputElement>(null);
+    const [area, setArea] = useState('');
+    useEffect(
+        () => () => {
+            locateRequest.current++;
+            searchRequest.current?.abort();
+        },
+        [],
+    );
+
     const latitude = parseCoordinateValue(latValue);
     const longitude = parseCoordinateValue(lngValue);
-    const fallbackLatitude = parseCoordinateValue(fallbackLatValue ?? '');
-    const fallbackLongitude = parseCoordinateValue(fallbackLngValue ?? '');
     const hasCoordinates = latitude !== null && longitude !== null;
-    const initialCenter = useMemo(() => ({
-        lat: latitude ?? fallbackLatitude ?? MAP_DEFAULT_CENTER.lat,
-        lng: longitude ?? fallbackLongitude ?? MAP_DEFAULT_CENTER.lng,
-    }), [fallbackLatitude, fallbackLongitude, latitude, longitude]);
+    const initialCenter = useMemo(
+        () => ({
+            lat: latitude ?? MAP_DEFAULT_CENTER.lat,
+            lng: longitude ?? MAP_DEFAULT_CENTER.lng,
+        }),
+        [latitude, longitude],
+    );
     const [viewCenter, setViewCenter] = useState(initialCenter);
     const [mapZoom, setMapZoom] = useState(MAP_DEFAULT_ZOOM);
     const mapRef = useRef<HTMLDivElement | null>(null);
@@ -204,32 +232,39 @@ export function LocationMapPicker({
         hasMoved: boolean;
     } | null>(null);
     const [mapViewportSize, setMapViewportSize] = useState({ width: 320, height: 176 });
-    const [searchQuery, setSearchQuery] = useState('');
-    const [searchResults, setSearchResults] = useState<MapSearchResult[]>([]);
+    const [searchQuery, setSearchQuery] = useState(initialQuery);
+    const [searchResults, setSearchResults] = useState<AddressCandidate[]>([]);
+    const [tileError, setTileError] = useState(false);
     const [searchMessage, setSearchMessage] = useState<string | null>(null);
-    const [isSearching, setIsSearching] = useState(false);
-    const [isLocating, setIsLocating] = useState(false);
+
     const mapTiles = useMemo(
         () => buildMapTiles(viewCenter.lat, viewCenter.lng, mapViewportSize.width, mapViewportSize.height, mapZoom),
         [mapViewportSize.height, mapViewportSize.width, mapZoom, viewCenter.lat, viewCenter.lng],
     );
-    const selectedPinPoint = useMemo(() => (
-        hasCoordinates && latitude !== null && longitude !== null
-            ? latLngToMapPoint(
-                latitude,
-                longitude,
-                viewCenter.lat,
-                viewCenter.lng,
-                mapViewportSize.width,
-                mapViewportSize.height,
-                mapZoom,
-            )
-            : null
-    ), [hasCoordinates, latitude, longitude, mapViewportSize.height, mapViewportSize.width, mapZoom, viewCenter.lat, viewCenter.lng]);
-
-    useEffect(() => {
-        setViewCenter(initialCenter);
-    }, [initialCenter]);
+    const selectedPinPoint = useMemo(
+        () =>
+            hasCoordinates && latitude !== null && longitude !== null
+                ? latLngToMapPoint(
+                      latitude,
+                      longitude,
+                      viewCenter.lat,
+                      viewCenter.lng,
+                      mapViewportSize.width,
+                      mapViewportSize.height,
+                      mapZoom,
+                  )
+                : null,
+        [
+            hasCoordinates,
+            latitude,
+            longitude,
+            mapViewportSize.height,
+            mapViewportSize.width,
+            mapZoom,
+            viewCenter.lat,
+            viewCenter.lng,
+        ],
+    );
 
     useEffect(() => {
         const mapElement = mapRef.current;
@@ -246,7 +281,7 @@ export function LocationMapPicker({
             }
 
             setMapViewportSize({
-                width: Math.max(240, Math.round(nextEntry.contentRect.width)),
+                width: Math.max(1, Math.round(nextEntry.contentRect.width)),
                 height: Math.max(140, Math.round(nextEntry.contentRect.height)),
             });
         });
@@ -258,122 +293,147 @@ export function LocationMapPicker({
         };
     }, []);
 
-    const updatePinFromClientPosition = useCallback((clientX: number, clientY: number) => {
-        const mapElement = mapRef.current;
+    const selectPosition = useCallback(
+        (lat: string, lng: string) => {
+            locateRequest.current++;
+            searchRequest.current?.abort();
+            setIsSearching(false);
+            setArea('');
+            setIsLocating(false);
+            setSearchMessage(null);
+            setLocationMessage('');
+            setSearchResults([]);
+            onChange(lat, lng);
+        },
+        [onChange, setIsLocating, setIsSearching],
+    );
 
-        if (!mapElement) {
-            return;
-        }
+    const updatePinFromClientPosition = useCallback(
+        (clientX: number, clientY: number) => {
+            const mapElement = mapRef.current;
 
-        const rect = mapElement.getBoundingClientRect();
-        const pointX = clampNumber(clientX - rect.left, 0, rect.width);
-        const pointY = clampNumber(clientY - rect.top, 0, rect.height);
-        const nextPoint = mapPointToLatLng(
-            pointX,
-            pointY,
-            viewCenter.lat,
-            viewCenter.lng,
-            mapViewportSize.width,
-            mapViewportSize.height,
-            mapZoom,
-        );
+            if (!mapElement) {
+                return;
+            }
 
-        onLatChange(nextPoint.lat.toFixed(6));
-        onLngChange(nextPoint.lng.toFixed(6));
-        setViewCenter(nextPoint);
-    }, [mapViewportSize.height, mapViewportSize.width, mapZoom, onLatChange, onLngChange, viewCenter.lat, viewCenter.lng]);
+            const rect = mapElement.getBoundingClientRect();
+            const pointX = clampNumber(clientX - rect.left, 0, rect.width);
+            const pointY = clampNumber(clientY - rect.top, 0, rect.height);
+            const nextPoint = mapPointToLatLng(
+                pointX,
+                pointY,
+                viewCenter.lat,
+                viewCenter.lng,
+                mapViewportSize.width,
+                mapViewportSize.height,
+                mapZoom,
+            );
 
-    const adjustMapZoom = useCallback((nextZoom: number, clientX?: number, clientY?: number) => {
-        const normalizedZoom = clampNumber(nextZoom, MAP_MIN_ZOOM, MAP_MAX_ZOOM);
+            selectPosition(nextPoint.lat.toFixed(6), nextPoint.lng.toFixed(6));
+            setViewCenter(nextPoint);
+        },
+        [mapViewportSize.height, mapViewportSize.width, mapZoom, selectPosition, viewCenter.lat, viewCenter.lng],
+    );
 
-        if (normalizedZoom === mapZoom) {
-            return;
-        }
+    const adjustMapZoom = useCallback(
+        (nextZoom: number, clientX?: number, clientY?: number) => {
+            const normalizedZoom = clampNumber(nextZoom, MAP_MIN_ZOOM, MAP_MAX_ZOOM);
 
-        const mapElement = mapRef.current;
+            if (normalizedZoom === mapZoom) {
+                return;
+            }
 
-        if (!mapElement) {
+            const mapElement = mapRef.current;
+
+            if (!mapElement) {
+                setMapZoom(normalizedZoom);
+                return;
+            }
+
+            const rect = mapElement.getBoundingClientRect();
+            const pointX = clientX == null ? rect.width / 2 : clampNumber(clientX - rect.left, 0, rect.width);
+            const pointY = clientY == null ? rect.height / 2 : clampNumber(clientY - rect.top, 0, rect.height);
+            const focusLatLng = mapPointToLatLng(
+                pointX,
+                pointY,
+                viewCenter.lat,
+                viewCenter.lng,
+                mapViewportSize.width,
+                mapViewportSize.height,
+                mapZoom,
+            );
+            const focusPixel = latLngToWorldPixel(focusLatLng.lat, focusLatLng.lng, normalizedZoom);
+            const nextCenter = worldPixelToLatLng(
+                focusPixel.x - pointX + mapViewportSize.width / 2,
+                focusPixel.y - pointY + mapViewportSize.height / 2,
+                normalizedZoom,
+            );
+
             setMapZoom(normalizedZoom);
-            return;
-        }
+            setViewCenter(nextCenter);
+        },
+        [mapViewportSize.height, mapViewportSize.width, mapZoom, viewCenter.lat, viewCenter.lng],
+    );
 
-        const rect = mapElement.getBoundingClientRect();
-        const pointX = clientX == null
-            ? rect.width / 2
-            : clampNumber(clientX - rect.left, 0, rect.width);
-        const pointY = clientY == null
-            ? rect.height / 2
-            : clampNumber(clientY - rect.top, 0, rect.height);
-        const focusLatLng = mapPointToLatLng(
-            pointX,
-            pointY,
-            viewCenter.lat,
-            viewCenter.lng,
-            mapViewportSize.width,
-            mapViewportSize.height,
-            mapZoom,
-        );
-        const focusPixel = latLngToWorldPixel(focusLatLng.lat, focusLatLng.lng, normalizedZoom);
-        const nextCenter = worldPixelToLatLng(
-            focusPixel.x - pointX + (mapViewportSize.width / 2),
-            focusPixel.y - pointY + (mapViewportSize.height / 2),
-            normalizedZoom,
-        );
+    const handleMapPointerDown = useCallback(
+        (event: ReactPointerEvent<HTMLDivElement>) => {
+            if (disabled) {
+                return;
+            }
 
-        setMapZoom(normalizedZoom);
-        setViewCenter(nextCenter);
-    }, [mapViewportSize.height, mapViewportSize.width, mapZoom, viewCenter.lat, viewCenter.lng]);
+            event.preventDefault();
+            mapDragStateRef.current = {
+                pointerId: event.pointerId,
+                startClientX: event.clientX,
+                startClientY: event.clientY,
+                originCenter: viewCenter,
+                hasMoved: false,
+            };
+            event.currentTarget.setPointerCapture(event.pointerId);
+        },
+        [disabled, viewCenter],
+    );
 
-    const handleMapPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-        if (disabled) {
-            return;
-        }
+    const handleMapPointerMove = useCallback(
+        (event: ReactPointerEvent<HTMLDivElement>) => {
+            const dragState = mapDragStateRef.current;
 
-        event.preventDefault();
-        mapDragStateRef.current = {
-            pointerId: event.pointerId,
-            startClientX: event.clientX,
-            startClientY: event.clientY,
-            originCenter: viewCenter,
-            hasMoved: false,
-        };
-        event.currentTarget.setPointerCapture(event.pointerId);
-    }, [disabled, viewCenter]);
+            if (!dragState || dragState.pointerId !== event.pointerId) {
+                return;
+            }
 
-    const handleMapPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-        const dragState = mapDragStateRef.current;
+            const deltaX = event.clientX - dragState.startClientX;
+            const deltaY = event.clientY - dragState.startClientY;
 
-        if (!dragState || dragState.pointerId !== event.pointerId) {
-            return;
-        }
+            if (Math.abs(deltaX) > 3 || Math.abs(deltaY) > 3) {
+                dragState.hasMoved = true;
+            }
 
-        const deltaX = event.clientX - dragState.startClientX;
-        const deltaY = event.clientY - dragState.startClientY;
+            const originPixel = latLngToWorldPixel(dragState.originCenter.lat, dragState.originCenter.lng, mapZoom);
+            const nextCenter = worldPixelToLatLng(originPixel.x - deltaX, originPixel.y - deltaY, mapZoom);
 
-        if (Math.abs(deltaX) > 3 || Math.abs(deltaY) > 3) {
-            dragState.hasMoved = true;
-        }
+            setViewCenter(nextCenter);
+        },
+        [mapZoom],
+    );
 
-        const originPixel = latLngToWorldPixel(dragState.originCenter.lat, dragState.originCenter.lng, mapZoom);
-        const nextCenter = worldPixelToLatLng(originPixel.x - deltaX, originPixel.y - deltaY, mapZoom);
+    const handleMapPointerUp = useCallback(
+        (event: ReactPointerEvent<HTMLDivElement>) => {
+            const dragState = mapDragStateRef.current;
 
-        setViewCenter(nextCenter);
-    }, [mapZoom]);
+            if (!dragState || dragState.pointerId !== event.pointerId) {
+                return;
+            }
 
-    const handleMapPointerUp = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-        const dragState = mapDragStateRef.current;
+            if (!dragState.hasMoved) {
+                updatePinFromClientPosition(event.clientX, event.clientY);
+            }
 
-        if (!dragState || dragState.pointerId !== event.pointerId) {
-            return;
-        }
-
-        if (!dragState.hasMoved) {
-            updatePinFromClientPosition(event.clientX, event.clientY);
-        }
-
-        mapDragStateRef.current = null;
-        event.currentTarget.releasePointerCapture(event.pointerId);
-    }, [updatePinFromClientPosition]);
+            mapDragStateRef.current = null;
+            event.currentTarget.releasePointerCapture(event.pointerId);
+        },
+        [updatePinFromClientPosition],
+    );
 
     const handleMapPointerCancel = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
         const dragState = mapDragStateRef.current;
@@ -386,14 +446,17 @@ export function LocationMapPicker({
         event.currentTarget.releasePointerCapture(event.pointerId);
     }, []);
 
-    const handleMapWheel = useCallback((event: React.WheelEvent<HTMLDivElement>) => {
-        if (disabled) {
-            return;
-        }
+    const handleMapWheel = useCallback(
+        (event: React.WheelEvent<HTMLDivElement>) => {
+            if (disabled || !(event.ctrlKey || event.metaKey)) {
+                return;
+            }
 
-        event.preventDefault();
-        adjustMapZoom(mapZoom + (event.deltaY < 0 ? 1 : -1), event.clientX, event.clientY);
-    }, [adjustMapZoom, disabled, mapZoom]);
+            event.preventDefault();
+            adjustMapZoom(mapZoom + (event.deltaY < 0 ? 1 : -1), event.clientX, event.clientY);
+        },
+        [adjustMapZoom, disabled, mapZoom],
+    );
 
     const moveToCurrentPin = useCallback(() => {
         if (!hasCoordinates || latitude === null || longitude === null) {
@@ -406,62 +469,77 @@ export function LocationMapPicker({
         });
     }, [hasCoordinates, latitude, longitude]);
 
-    const applySearchResult = useCallback((result: MapSearchResult) => {
-        onLatChange(result.lat.toFixed(6));
-        onLngChange(result.lng.toFixed(6));
-        setViewCenter({
-            lat: result.lat,
-            lng: result.lng,
-        });
-        setMapZoom((current) => Math.max(current, 16));
+    function applySearchResult(result: AddressCandidate) {
+        if (result.kind === 'area') {
+            // Showing a neighborhood must not commit its center as the meeting place.
+            clearPin();
+            setArea(result.display_name);
+            setLocationMessage('');
+            setSearchResults([]);
+            setMapZoom(16);
+        } else {
+            selectPosition(result.lat.toFixed(6), result.lng.toFixed(6));
+            setMapZoom(17);
+        }
+        setViewCenter({ lat: result.lat, lng: result.lng });
+        requestAnimationFrame(() => mapRef.current?.scrollIntoView({ block: 'nearest' }));
+    }
+
+    function changeQuery(value: string) {
+        setSearchQuery(value);
+        setArea('');
         setSearchResults([]);
         setSearchMessage(null);
-    }, [onLatChange, onLngChange]);
+    }
 
-    const handleSearchRequest = useCallback(async () => {
-        const normalizedQuery = searchQuery.trim();
-
-        if (disabled || normalizedQuery === '') {
-            return;
-        }
-
+    async function handleSearchRequest() {
+        const query = normalizeSearchQuery(searchQuery);
+        if (disabled || isSearching || isLocating || !query) return;
         if (!searchToken) {
-            showError('ログイン状態を確認できなかったため、住所検索を実行できませんでした。');
+            setSearchMessage('ログイン状態を確認してください。');
             return;
         }
-
+        if (query.length > 160) {
+            setArea('');
+            setSearchMessage('検索する住所は160文字以内にしてください。');
+            return;
+        }
+        queryInput.current?.blur();
+        searchRequest.current?.abort();
+        const controller = new AbortController();
+        searchRequest.current = controller;
         setIsSearching(true);
+        setLocationMessage('');
         setSearchResults([]);
         setSearchMessage(null);
-
+        setArea('');
         try {
-            const payload = await apiRequest<{ data: MapSearchResult[] }>(
-                `/me/location-search?q=${encodeURIComponent(normalizedQuery)}`,
-                { token: searchToken },
-            );
-
-            setSearchResults(payload.data);
-            setSearchMessage(payload.data.length === 0 ? '候補が見つかりませんでした。別の地名や住所でお試しください。' : null);
-        } catch (requestError) {
-            const message =
-                requestError instanceof ApiError
-                    ? requestError.message
-                    : '住所検索に失敗しました。しばらくしてからもう一度お試しください。';
-
-            showError(message);
+            const results = await searchLocations(query, searchToken, controller.signal);
+            if (controller.signal.aborted) return;
+            if (!results.length) {
+                setSearchMessage(
+                    '候補が見つかりませんでした。近くの駅名や施設名で検索するか、地図をタップして位置を指定してください。',
+                );
+            } else if (results.length === 1 && results[0].kind === 'area') {
+                applySearchResult(results[0]);
+            } else {
+                setSearchResults(results);
+            }
+        } catch (e) {
+            if (!controller.signal.aborted)
+                setSearchMessage(
+                    e instanceof ApiError ? e.message : '検索できませんでした。時間をおいて再度お試しください。',
+                );
         } finally {
-            setIsSearching(false);
+            if (!controller.signal.aborted) setIsSearching(false);
         }
-    }, [disabled, searchQuery, searchToken, showError]);
+    }
 
-    const handleSearchInputKeyDown = useCallback((event: ReactKeyboardEvent<HTMLInputElement>) => {
-        if (event.key !== 'Enter') {
-            return;
-        }
-
+    function handleSearchInputKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
+        if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
         event.preventDefault();
         void handleSearchRequest();
-    }, [handleSearchRequest]);
+    }
 
     const handleUseCurrentLocation = useCallback(() => {
         if (disabled) {
@@ -469,28 +547,31 @@ export function LocationMapPicker({
         }
 
         if (!navigator.geolocation) {
-            showError('このブラウザでは現在地取得を利用できません。');
+            setLocationMessage('このブラウザでは現在地取得を利用できません。');
             return;
         }
 
+        const request = ++locateRequest.current;
+        setLocationMessage('');
         setIsLocating(true);
 
         navigator.geolocation.getCurrentPosition(
             (position) => {
+                if (request !== locateRequest.current) return;
                 const nextLat = position.coords.latitude.toFixed(6);
                 const nextLng = position.coords.longitude.toFixed(6);
 
-                onLatChange(nextLat);
-                onLngChange(nextLng);
+                selectPosition(nextLat, nextLng);
                 setViewCenter({
                     lat: Number(nextLat),
                     lng: Number(nextLng),
                 });
-                showSuccess('現在地からピン位置を更新しました。住所もあわせて確認してください。');
+                setLocationMessage('現在地からピン位置を更新しました。住所もあわせて確認してください。');
                 setIsLocating(false);
             },
             () => {
-                showError('現在地の取得に失敗しました。地図を押すか、検索から位置を指定してください。');
+                if (request !== locateRequest.current) return;
+                setLocationMessage('現在地の取得に失敗しました。地図を押すか、検索から位置を指定してください。');
                 setIsLocating(false);
             },
             {
@@ -498,11 +579,99 @@ export function LocationMapPicker({
                 timeout: 10000,
             },
         );
-    }, [disabled, onLatChange, onLngChange, showError, showSuccess]);
+    }, [disabled, selectPosition, setIsLocating]);
 
     return (
-        <div className="space-y-4">
-            <div className="overflow-hidden rounded-[22px] border border-white/10 bg-[#0f1720]">
+        <div className="space-y-3">
+            <div role="search" className="flex gap-2">
+                <input
+                    ref={queryInput}
+                    type="search"
+                    aria-label="住所・駅名・施設名で検索"
+                    value={searchQuery}
+                    onChange={(e) => changeQuery(e.target.value)}
+                    onKeyDown={handleSearchInputKeyDown}
+                    placeholder="住所・駅名・施設名"
+                    enterKeyHint="search"
+                    className="min-h-12 min-w-0 flex-1 rounded-xl border border-slate-300 px-3 text-base font-normal focus:outline-[#a57935]"
+                    disabled={disabled || isSearching}
+                />
+                <button
+                    type="button"
+                    onClick={() => void handleSearchRequest()}
+                    disabled={disabled || isLocating || isSearching || !searchQuery.trim()}
+                    className="rounded-xl bg-[#17202b] px-4 text-sm text-white disabled:opacity-50"
+                >
+                    {isSearching ? '検索中…' : '検索'}
+                </button>
+            </div>
+            {isSearching && (
+                <p role="status" className="text-[13px] font-normal text-slate-600">
+                    候補を探しています…
+                </p>
+            )}
+            {(searchMessage || area) && (
+                <div className="rounded-xl bg-[#fff7e8] px-3 py-2.5 text-[13px] leading-5 text-[#674818]">
+                    <div role="status">
+                        {area ? (
+                            <>
+                                <p className="font-bold">{area} 周辺を表示中</p>
+                                <p className="mt-1 font-normal">
+                                    番地までは特定できませんでした。地図をタップしてピンを置いてください。
+                                </p>
+                            </>
+                        ) : (
+                            <p>{searchMessage}</p>
+                        )}
+                    </div>
+                    {searchMessage && (
+                        <button
+                            type="button"
+                            disabled={disabled}
+                            className="min-h-11 font-bold underline"
+                            onClick={() => {
+                                changeQuery('');
+                                queryInput.current?.focus();
+                            }}
+                        >
+                            駅名・施設名で探す
+                        </button>
+                    )}
+                </div>
+            )}
+            {!area && !searchMessage && !isSearching && searchQuery !== initialQuery && (
+                <button
+                    type="button"
+                    disabled={disabled}
+                    className="min-h-11 text-[13px] text-slate-600 underline"
+                    onClick={() => changeQuery(initialQuery)}
+                >
+                    入力した住所に戻す
+                </button>
+            )}
+            {searchResults.length > 0 && (
+                <div className="divide-y divide-slate-200 rounded-xl border border-slate-200">
+                    {searchResults.map((result, i) => (
+                        <button
+                            key={i}
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => applySearchResult(result)}
+                            className="flex min-h-12 w-full items-center gap-2 p-3 text-left text-[13px] leading-5 hover:bg-slate-50"
+                        >
+                            <BookingIcon name="pin" className="size-4 text-[#875d21]" />
+                            <span className="flex-1">
+                                {result.display_name}
+                                <span className="mt-0.5 block text-xs font-normal text-slate-600">
+                                    {result.kind === 'area' ? 'この周辺を地図で見る' : 'この位置にピンを置く'}
+                                </span>
+                            </span>
+                            <BookingIcon name="arrow" className="size-4" />
+                        </button>
+                    ))}
+                </div>
+            )}
+            <div className="relative overflow-hidden rounded-xl border border-slate-200">
                 <div
                     ref={mapRef}
                     role="application"
@@ -513,7 +682,7 @@ export function LocationMapPicker({
                     onPointerCancel={handleMapPointerCancel}
                     onWheel={handleMapWheel}
                     className={[
-                        'relative h-40 w-full overflow-hidden border-b border-white/10 bg-[#0b1220] sm:h-48',
+                        'relative h-[clamp(200px,30dvh,300px)] w-full overflow-hidden bg-slate-100',
                         disabled ? 'cursor-not-allowed opacity-70' : 'cursor-grab active:cursor-grabbing',
                     ].join(' ')}
                     style={{ touchAction: 'none' }}
@@ -523,9 +692,11 @@ export function LocationMapPicker({
                             <img
                                 key={tile.key}
                                 src={tile.src}
+                                onError={() => setTileError(true)}
+                                onLoad={() => setTileError(false)}
                                 alt=""
                                 draggable={false}
-                                className="pointer-events-none absolute select-none"
+                                className="pointer-events-none absolute max-w-none select-none"
                                 style={{
                                     left: tile.left,
                                     top: tile.top,
@@ -536,138 +707,94 @@ export function LocationMapPicker({
                         ))}
                     </div>
 
-                    <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_bottom,rgba(7,10,16,0.08),rgba(7,10,16,0.32))]" />
-
-                    <div className="pointer-events-none absolute left-3 top-3 rounded-full border border-black/20 bg-slate-950/75 px-3 py-1 text-[11px] font-semibold text-white backdrop-blur">
-                        地図を押してピンを変更
-                    </div>
-
-                    <div className="pointer-events-none absolute bottom-3 left-3 rounded-full border border-black/20 bg-slate-950/75 px-3 py-1 text-[11px] font-medium text-slate-200 backdrop-blur">
-                        ドラッグで地図を移動
-                    </div>
-
-                    <div className="absolute right-3 top-3 z-20 flex flex-col items-end gap-2">
-                        <button
-                            type="button"
-                            onPointerDown={(event) => event.stopPropagation()}
-                            onClick={(event) => {
-                                event.stopPropagation();
-                                moveToCurrentPin();
-                            }}
-                            disabled={disabled || !hasCoordinates}
-                            className="inline-flex items-center rounded-full border border-black/20 bg-slate-950/80 px-3 py-2 text-[11px] font-semibold text-white backdrop-blur transition hover:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+                    {hasCoordinates && selectedPinPoint && (
+                        <svg
+                            aria-hidden="true"
+                            viewBox="0 0 36 44"
+                            className="pointer-events-none absolute h-11 w-9 -translate-x-1/2 -translate-y-full drop-shadow-md"
+                            style={{ left: selectedPinPoint.x, top: selectedPinPoint.y }}
                         >
-                            現在のピン位置に移動
-                        </button>
-                        <button
-                            type="button"
-                            onPointerDown={(event) => event.stopPropagation()}
-                            onClick={(event) => {
-                                event.stopPropagation();
-                                handleUseCurrentLocation();
-                            }}
-                            disabled={disabled || isLocating}
-                            className="inline-flex items-center rounded-full border border-black/20 bg-slate-950/80 px-3 py-2 text-[11px] font-semibold text-white backdrop-blur transition hover:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                            {isLocating ? '取得中...' : '現在地を使う'}
-                        </button>
-                        <div className="flex flex-col gap-2">
-                            <button
-                                type="button"
-                                onPointerDown={(event) => event.stopPropagation()}
-                                onClick={(event) => {
-                                    event.stopPropagation();
-                                    adjustMapZoom(mapZoom + 1);
-                                }}
-                                disabled={disabled || mapZoom >= MAP_MAX_ZOOM}
-                                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-black/20 bg-slate-950/80 text-lg font-semibold text-white backdrop-blur transition hover:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
-                                aria-label="地図を拡大"
-                            >
-                                +
-                            </button>
-                            <button
-                                type="button"
-                                onPointerDown={(event) => event.stopPropagation()}
-                                onClick={(event) => {
-                                    event.stopPropagation();
-                                    adjustMapZoom(mapZoom - 1);
-                                }}
-                                disabled={disabled || mapZoom <= MAP_MIN_ZOOM}
-                                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-black/20 bg-slate-950/80 text-lg font-semibold text-white backdrop-blur transition hover:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
-                                aria-label="地図を縮小"
-                            >
-                                -
-                            </button>
-                        </div>
-                    </div>
-
-                    {hasCoordinates && selectedPinPoint ? (
-                        <div
-                            className="pointer-events-none absolute z-10"
-                            style={{
-                                left: `${selectedPinPoint.x}px`,
-                                top: `${selectedPinPoint.y}px`,
-                                transform: 'translate(-50%, -100%)',
-                            }}
-                        >
-                            <div className="flex flex-col items-center gap-1">
-                                <div className="relative h-6 w-6 rounded-full border-2 border-white/90 bg-rose-400 shadow-[0_10px_24px_rgba(0,0,0,0.28)]">
-                                    <div className="absolute left-1/2 top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white" />
-                                </div>
-                                <div className="-mt-1 h-3 w-3 rotate-45 rounded-[3px] bg-rose-400 shadow-[0_10px_24px_rgba(0,0,0,0.28)]" />
-                            </div>
-                        </div>
-                    ) : (
-                        <div className="pointer-events-none absolute left-1/2 top-1/2 z-10 h-10 w-10 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-dashed border-white/70 bg-slate-950/20">
-                            <div className="absolute left-1/2 top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/80" />
-                        </div>
+                            <path
+                                d="M18 42C15 38 2 26 2 18a16 16 0 1 1 32 0c0 8-13 20-16 24Z"
+                                fill="#c64436"
+                                stroke="white"
+                                strokeWidth="2"
+                            />
+                            <circle cx="18" cy="18" r="6" fill="white" />
+                        </svg>
                     )}
                 </div>
-
-                <div className="space-y-3 px-4 py-4">
-                    <div role="search" className="flex flex-col gap-2 sm:flex-row">
-                        <input
-                            value={searchQuery}
-                            onChange={(event) => setSearchQuery(event.target.value)}
-                            onKeyDown={handleSearchInputKeyDown}
-                            placeholder="地名や住所で検索"
-                            className="min-w-0 flex-1 rounded-[18px] border border-white/10 bg-[#111923] px-4 py-3 text-sm text-white outline-none transition focus:border-rose-300/50"
-                            disabled={disabled || isSearching}
-                        />
-                        <button
-                            type="button"
-                            onClick={() => {
-                                void handleSearchRequest();
-                            }}
-                            disabled={disabled || isSearching || searchQuery.trim() === ''}
-                            className="inline-flex items-center justify-center rounded-[18px] border border-white/10 bg-[#111923] px-4 py-3 text-sm font-semibold text-slate-200 transition hover:bg-[#16212d] disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                            {isSearching ? '検索中...' : '検索'}
-                        </button>
-                    </div>
-
-                    {searchMessage ? (
-                        <p className="text-sm text-slate-400">{searchMessage}</p>
-                    ) : null}
-
-                    {searchResults.length > 0 ? (
-                        <div className="space-y-2">
-                            {searchResults.map((result) => (
-                                <button
-                                    key={`${result.lat}-${result.lng}-${result.display_name}`}
-                                    type="button"
-                                    onClick={() => applySearchResult(result)}
-                                    disabled={disabled}
-                                    className="block w-full rounded-[18px] border border-white/10 bg-[#111923] px-4 py-3 text-left transition hover:bg-[#16212d] disabled:cursor-not-allowed disabled:opacity-50"
-                                >
-                                    <p className="text-sm font-semibold text-white">この場所を使う</p>
-                                    <p className="mt-1 text-sm leading-6 text-slate-300">{result.display_name}</p>
-                                </button>
-                            ))}
-                        </div>
-                    ) : null}
+                <div className="absolute top-2 right-2 grid divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white text-xl font-medium shadow">
+                    <button
+                        type="button"
+                        aria-label="拡大"
+                        className="size-11 disabled:opacity-40"
+                        disabled={disabled || mapZoom === MAP_MAX_ZOOM}
+                        onClick={() => adjustMapZoom(mapZoom + 1)}
+                    >
+                        ＋
+                    </button>
+                    <button
+                        type="button"
+                        aria-label="縮小"
+                        className="size-11 disabled:opacity-40"
+                        disabled={disabled || mapZoom === MAP_MIN_ZOOM}
+                        onClick={() => adjustMapZoom(mapZoom - 1)}
+                    >
+                        −
+                    </button>
                 </div>
+                <a
+                    className="absolute right-0 bottom-0 bg-white/90 px-1 text-[11px] font-normal underline"
+                    href="https://www.openstreetmap.org/copyright"
+                    target="_blank"
+                    rel="noreferrer"
+                >
+                    © OpenStreetMap contributors
+                </a>
             </div>
+            {tileError && (
+                <p role="status" className="text-[13px] font-normal text-rose-800">
+                    地図を読み込めませんでした。住所検索や現在地からも位置を指定できます。
+                </p>
+            )}
+            <div className="grid grid-cols-2 gap-2 text-[13px]">
+                <button
+                    type="button"
+                    disabled={disabled || isLocating || isSearching}
+                    onClick={handleUseCurrentLocation}
+                    className="flex min-h-11 items-center justify-center gap-1 rounded-xl border border-slate-200 disabled:opacity-50"
+                >
+                    <BookingIcon name="go" className="size-4" />
+                    {isLocating ? '取得中…' : '現在地を使う'}
+                </button>
+                <button
+                    type="button"
+                    disabled={disabled || !hasCoordinates}
+                    onClick={moveToCurrentPin}
+                    className="flex min-h-11 items-center justify-center gap-1 rounded-xl border border-slate-200 disabled:opacity-50"
+                >
+                    <BookingIcon name="pin" className="size-4" />
+                    ピンに戻る
+                </button>
+            </div>
+            {locationMessage && (
+                <p role="status" className="text-[13px] font-normal text-slate-600">
+                    {locationMessage}
+                </p>
+            )}
+            <p className="text-right text-[11px] font-normal text-slate-500">
+                住所データ　
+                <a
+                    href="https://github.com/geolonia/japanese-addresses-v2"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="underline"
+                >
+                    Geolonia
+                </a>
+                （デジタル庁のアドレス・ベース・レジストリを加工）
+            </p>
         </div>
     );
 }

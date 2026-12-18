@@ -70,10 +70,11 @@ class AdminBookingDetailResource extends JsonResource
                 'duration_minutes' => $this->therapistMenu->duration_minutes,
                 'base_price_amount' => $this->therapistMenu->base_price_amount,
             ] : null),
-            'service_address' => $this->whenLoaded(
-                'serviceAddress',
-                fn () => $this->serviceAddress ? new AdminServiceAddressResource($this->serviceAddress, includeSensitive: true) : null
-            ),
+            'service_address' => $this->when($this->relationLoaded('serviceAddress'), function () {
+                $address = $this->resource->meetingAddress();
+
+                return $address ? new AdminServiceAddressResource($address, includeSensitive: true) : null;
+            }),
             'canceled_by_account' => $this->whenLoaded('canceledBy', fn () => $this->canceledBy ? [
                 'public_id' => $this->canceledBy->public_id,
                 'display_name' => $this->canceledBy->display_name,

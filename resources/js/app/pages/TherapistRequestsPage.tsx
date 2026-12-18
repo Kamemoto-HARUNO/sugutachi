@@ -13,7 +13,7 @@ import {
     getDemandFeeAppliedRules,
 } from '../lib/bookingPricing';
 import { buildJstDateValue, formatJstDateTime, formatJstDateTimeLocalValue } from '../lib/datetime';
-import { formatCurrency, getServiceAddressLabel } from '../lib/discovery';
+import { formatCurrency } from '../lib/discovery';
 import { formatDateTime } from '../lib/therapist';
 import type {
     ApiEnvelope,
@@ -24,21 +24,6 @@ import type {
 
 function requestTypeLabel(value: 'on_demand' | 'scheduled'): string {
     return value === 'scheduled' ? '予定予約' : '今すぐ';
-}
-
-function placeTypeLabel(value: string | null | undefined): string {
-    switch (value) {
-        case 'home':
-            return '自宅';
-        case 'hotel':
-            return 'ホテル';
-        case 'office':
-            return 'オフィス';
-        case 'other':
-            return 'その他';
-        default:
-            return '場所未設定';
-    }
 }
 
 function countdownTone(minutes: number | null): string {
@@ -103,7 +88,7 @@ function buildRequestMeetingPlace(address: BookingDetailRecord['service_address'
 
     const parts = [address.prefecture, address.city].filter(Boolean);
 
-    return parts.length > 0 ? parts.join(' ') : getServiceAddressLabel(address);
+    return parts.length > 0 ? parts.join(' ') : '市区町村未設定';
 }
 
 function formatRequestYear(value: string): string {
@@ -817,7 +802,7 @@ export function TherapistRequestsPage() {
                                     <p className="text-xs font-semibold tracking-wide text-slate-400">待ち合わせ場所</p>
                                     <p className="mt-2 text-sm font-semibold text-white">{buildRequestMeetingPlace(selectedBooking.service_address)}</p>
                                     <p className="mt-2 text-xs text-slate-400">
-                                        {selectedBooking.service_address?.city ?? '市区町村未設定'} / {placeTypeLabel(selectedBooking.service_address?.place_type)}
+                                        詳しい住所と地図は予約確定後に表示されます。
                                     </p>
                                 </div>
                             </div>

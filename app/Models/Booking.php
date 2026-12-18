@@ -3,14 +3,17 @@
 namespace App\Models;
 
 use App\Models\Concerns\UsesPublicIdRouteKey;
+use App\Services\Bookings\BookingAddressSnapshot;
 use App\Services\DirectMessages\RelationshipPolicy;
 use Illuminate\Database\Eloquent\Attributes\Guarded;
+use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
 #[Guarded(['id'])]
+#[Hidden(['confirmed_address_encrypted'])]
 class Booking extends Model
 {
     use UsesPublicIdRouteKey;
@@ -196,6 +199,38 @@ class Booking extends Model
     public function therapistMenu(): BelongsTo
     {
         return $this->belongsTo(TherapistMenu::class);
+    }
+
+    public function canViewFullServiceAddress(?int $accountId): bool
+    {
+        if ($accountId === null) {
+            return false;
+        }
+
+        if ($accountId === $this->user_account_id) {
+            return true;
+        }
+
+        return $accountId === $this->therapist_account_id
+            && $this->confirmed_at !== null
+            && in_array($this->status, [
+                self::STATUS_ACCEPTED,
+                self::STATUS_MOVING,
+                self::STATUS_ARRIVED,
+                self::STATUS_IN_PROGRESS,
+                self::STATUS_THERAPIST_COMPLETED,
+                self::STATUS_COMPLETED,
+                self::STATUS_INTERRUPTED,
+                self::STATUS_CANCELED,
+            ], true);
+    }
+
+    public function meetingAddress(): ?ServiceAddress
+    {
+        // A missing or unreadable historical address must never reveal a later edit.
+        return $this->confirmed_at === null
+            ? $this->serviceAddress
+            : BookingAddressSnapshot::restore($this->confirmed_address_encrypted);
     }
 
     public function serviceAddress(): BelongsTo

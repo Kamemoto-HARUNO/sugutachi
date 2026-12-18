@@ -55,6 +55,18 @@ class BookingStatusTransitionService
                 $beforeTransition($lockedBooking);
             }
 
+            if ($toStatus === Booking::STATUS_ACCEPTED) {
+                $address = $lockedBooking->serviceAddress()
+                    ->where('account_id', $lockedBooking->user_account_id)
+                    ->lockForUpdate()
+                    ->first();
+
+                abort_unless($address, 409, '待ち合わせ場所を確認できないため、予約を確定できません。');
+
+                $attributes['confirmed_at'] = now();
+                $attributes['confirmed_address_encrypted'] = BookingAddressSnapshot::encrypt($address->getRawOriginal());
+            }
+
             $fromStatus = $lockedBooking->status;
 
             $lockedBooking->forceFill([

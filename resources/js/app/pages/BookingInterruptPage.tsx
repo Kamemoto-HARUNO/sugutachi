@@ -11,7 +11,7 @@ import {
     type BookingTroubleActorRole,
 } from '../lib/bookingTrouble';
 import { formatJstDateTime } from '../lib/datetime';
-import { formatCurrency, getServiceAddressLabel } from '../lib/discovery';
+import { formatCurrency, getBookingPlaceLabel } from '../lib/discovery';
 import type { ApiEnvelope, BookingDetailRecord } from '../lib/types';
 
 interface BookingInterruptPageProps {
@@ -409,7 +409,7 @@ export function BookingInterruptPage({ actorRole }: BookingInterruptPageProps) {
                             <div>
                                 <p className="text-xs font-semibold text-[#7d6852]">待ち合わせ場所</p>
                                 <p className="mt-1 font-semibold text-[#17202b]">
-                                    {booking.service_address ? getServiceAddressLabel(booking.service_address) : '未設定'}
+                                    {getBookingPlaceLabel(booking, actorRole)}
                                 </p>
                             </div>
                             <div>

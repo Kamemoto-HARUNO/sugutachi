@@ -17,7 +17,7 @@ import {
     valueOptions,
     type Draft,
 } from '../../lib/therapistPricing';
-import { SettingsDialog } from './SettingsDialog';
+import { SettingsDialog } from '../SettingsDialog';
 
 const card = 'rounded-2xl border border-slate-200 bg-white p-4 text-sm font-semibold';
 const input =

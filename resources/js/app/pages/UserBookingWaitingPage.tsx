@@ -7,7 +7,7 @@ import { usePageTitle } from '../hooks/usePageTitle';
 import { useToastOnMessage } from '../hooks/useToastOnMessage';
 import { ApiError, apiRequest, unwrapData } from '../lib/api';
 import { formatJstDateTime } from '../lib/datetime';
-import { formatCurrency, getServiceAddressLabel } from '../lib/discovery';
+import { formatCurrency, getBookingPlaceLabel } from '../lib/discovery';
 import type {
     ApiEnvelope,
     BookingDetailRecord,
@@ -406,7 +406,7 @@ export function UserBookingWaitingPage() {
                             <div className="rounded-[20px] bg-[#f8f4ed] px-4 py-4">
                                 <p className="text-xs font-semibold tracking-wide text-[#7d6852]">待ち合わせ場所</p>
                                 <p className="mt-2 text-sm font-semibold text-[#17202b]">
-                                    {booking.service_address ? getServiceAddressLabel(booking.service_address) : '未設定'}
+                                    {getBookingPlaceLabel(booking, 'user')}
                                 </p>
                             </div>
                             <div className="rounded-[20px] bg-[#f8f4ed] px-4 py-4">

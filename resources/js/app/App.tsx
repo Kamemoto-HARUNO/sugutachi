@@ -186,6 +186,7 @@ function AppRoutes() {
                     <Route path="payment" element={<UserBookingPaymentPage />} />
                     <Route path="waiting" element={<UserBookingWaitingPage />} />
                 </Route>
+                <Route path="/user/service-addresses" element={<UserServiceAddressesPage />} />
                 <Route path="/user/bookings" element={<BookingsPage role="user" />} />
                 <Route path="/user/bookings/:publicId" element={<BookingDetailRoute role="user" />} />
                 <Route element={<MessagesLayout role="user" />}>
@@ -231,7 +232,6 @@ function AppRoutes() {
                     <Route path="profile" element={<UserProfilePage />} />
                     <Route path="reports" element={<UserReportsPage />} />
                     <Route path="blocks" element={<UserBlocksPage />} />
-                    <Route path="service-addresses" element={<UserServiceAddressesPage />} />
                     <Route path="therapists/:publicId/travel-request" element={<UserTherapistTravelRequestPage />} />
                     {userPlaceholderRoutes
                         .filter(

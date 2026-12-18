@@ -20,12 +20,13 @@ import {
     formatJstDateTimeLocalValue,
     parseJstDateTimeLocalInput,
 } from '../lib/datetime';
-import { formatCurrency, getServiceAddressLabel } from '../lib/discovery';
+import { formatCurrency, getBookingPlaceLabel, getTherapistBookingAddress } from '../lib/discovery';
 import type {
     ApiEnvelope,
     BookingCounterpartyUserProfile,
     BookingDetailRecord,
     BookingRefundRecord,
+    ServiceAddress,
 } from '../lib/types';
 
 interface BookingAmountLine {
@@ -189,7 +190,7 @@ function parseCoordinate(value: number | string | null | undefined): number | nu
     return Number.isFinite(parsed) ? parsed : null;
 }
 
-function buildDetailedServiceAddress(address: BookingDetailRecord['service_address']): string | null {
+function buildDetailedServiceAddress(address: ServiceAddress | null): string | null {
     if (!address) {
         return null;
     }
@@ -205,7 +206,7 @@ function buildDetailedServiceAddress(address: BookingDetailRecord['service_addre
     return parts.length > 0 ? parts.join(' ') : null;
 }
 
-function buildServiceAddressMapEmbedUrl(address: BookingDetailRecord['service_address']): string | null {
+function buildServiceAddressMapEmbedUrl(address: ServiceAddress | null): string | null {
     const latitude = parseCoordinate(address?.lat);
     const longitude = parseCoordinate(address?.lng);
 
@@ -229,7 +230,7 @@ function buildServiceAddressMapEmbedUrl(address: BookingDetailRecord['service_ad
     return `https://www.openstreetmap.org/export/embed.html?${params.toString()}`;
 }
 
-function buildServiceAddressGoogleMapUrl(address: BookingDetailRecord['service_address']): string | null {
+function buildServiceAddressGoogleMapUrl(address: ServiceAddress | null): string | null {
     const latitude = parseCoordinate(address?.lat);
     const longitude = parseCoordinate(address?.lng);
 
@@ -817,9 +818,10 @@ export function TherapistBookingDetailPage() {
     const basicUserProfileItems = buildUserProfileItems(counterpartyUserProfile);
     const sharedUserProfileItems = buildSharedProfileItems(counterpartyUserProfile);
 
-    const address = buildDetailedServiceAddress(booking.service_address);
+    const meetingAddress = getTherapistBookingAddress(booking);
+    const address = buildDetailedServiceAddress(meetingAddress);
     const { date, time } = bookingTime(booking);
-    const mapEmbedUrl = buildServiceAddressMapEmbedUrl(booking.service_address);
+    const mapEmbedUrl = buildServiceAddressMapEmbedUrl(meetingAddress);
 
     const isInactive = ['canceled', 'rejected', 'expired', 'payment_canceled', 'interrupted'].includes(booking.status);
 
@@ -828,7 +830,7 @@ export function TherapistBookingDetailPage() {
             role="therapist"
             booking={booking}
             address={address}
-            mapUrl={buildServiceAddressGoogleMapUrl(booking.service_address)}
+            mapUrl={buildServiceAddressGoogleMapUrl(meetingAddress)}
             details={
                 <>
                     <BookingPanel icon="money" title={isInactive ? '予約時の受取予定額' : '受取予定額'} value={<span className="text-lg tabular-nums">{formatCurrency(booking.therapist_net_amount)}</span>}>
@@ -1137,7 +1139,7 @@ export function TherapistBookingDetailPage() {
                             <div className="my-4 space-y-2 rounded-xl bg-slate-50 p-4 text-sm">
                                 <p className="flex flex-wrap gap-x-3 font-semibold"><span>{date}</span><span>{time}</span></p>
                                 <p>{booking.counterparty?.display_name ?? '利用者'}さん</p>
-                                <p>{booking.service_address ? getServiceAddressLabel(booking.service_address) : '場所未設定'}</p>
+                                <p>{getBookingPlaceLabel(booking, 'therapist')}</p>
                                 {address && <p>{address}</p>}
                             </div>
                             <p className="text-sm leading-6 text-slate-600">利用者に出発を通知し、予約を「移動中」に変更します。利用者の画面に4桁の到着確認コードが表示されます。</p>

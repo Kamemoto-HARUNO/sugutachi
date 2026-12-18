@@ -5,7 +5,7 @@ import { canOpenBookingInterruptFlow, canOpenBookingNoShowFlow } from '../../lib
 import { bookingTime } from '../../lib/bookingTime';
 import { BookingIcon } from './BookingIcon';
 import { formatJstDateTime } from '../../lib/datetime';
-import { getServiceAddressLabel } from '../../lib/discovery';
+import { getBookingPlaceLabel, getTherapistBookingAddress } from '../../lib/discovery';
 import type { BookingConsentRecord, BookingDetailRecord, BookingHealthCheckRecord } from '../../lib/types';
 import { BlockCancellationStatus } from '../messages/BlockCancellationStatus';
 
@@ -188,7 +188,9 @@ export function BookingDetailView({
     const cast = role === 'therapist';
     const name = (!cast && booking.therapist_profile?.public_name) || booking.counterparty?.display_name || '確認中';
     const { date, time } = bookingTime(booking);
-    const place = booking.service_address ? getServiceAddressLabel(booking.service_address) : '未設定';
+    const place = getBookingPlaceLabel(booking, role);
+    const meetingAddress = cast ? getTherapistBookingAddress(booking) : null;
+    const restricted = cast && !meetingAddress;
     const base = `/${role}/bookings`;
     const reviewable = booking.status === 'completed' || (cast && booking.status === 'therapist_completed');
     return (
@@ -259,16 +261,23 @@ export function BookingDetailView({
                                         <span className="sr-only">待ち合わせ場所 </span>
                                         {place}
                                     </p>
-                                    {address && address !== place && (
+                                    {!restricted && address && address !== place && (
                                         <p className="text-[13px] text-slate-600">{address}</p>
                                     )}
-                                    {cast && booking.service_address?.access_notes && (
+                                    {restricted && !booking.confirmed_at && (
                                         <p className="text-[13px] text-slate-600">
-                                            {booking.service_address.access_notes}
+                                            {['requested', 'payment_authorizing'].includes(booking.status)
+                                                ? '詳しい住所と地図は予約確定後に表示されます。'
+                                                : '詳しい住所と地図は非公開です。'}
+                                        </p>
+                                    )}
+                                    {meetingAddress?.access_notes && (
+                                        <p className="text-[13px] text-slate-600">
+                                            {meetingAddress.access_notes}
                                         </p>
                                     )}
                                 </div>
-                                {mapUrl && (
+                                {!restricted && mapUrl && (
                                     <a
                                         href={mapUrl}
                                         target="_blank"
