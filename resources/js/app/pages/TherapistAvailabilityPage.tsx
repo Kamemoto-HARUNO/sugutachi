@@ -1,4 +1,5 @@
 import {
+    AvailabilitySelect,
     AvailabilityWeek,
     dayLabel,
     fieldClass,
@@ -1511,8 +1512,7 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
             <div className="grid grid-cols-2 gap-3">
                 <label>
                     移動手段
-                    <select
-                        className={fieldClass}
+                    <AvailabilitySelect
                         value={travelMode}
                         onChange={(e) => setTravelMode(e.target.value as TherapistBookingSettingRecord['travel_mode'])}
                     >
@@ -1521,7 +1521,7 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
                                 {x.label}
                             </option>
                         ))}
-                    </select>
+                    </AvailabilitySelect>
                 </label>
                 <label>
                     移動上限（分）
@@ -1904,15 +1904,14 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
                                     </label>
                                     <label className="min-w-0">
                                         {label}時刻
-                                        <select
-                                            className={fieldClass}
+                                        <AvailabilitySelect
                                             value={value.slice(11)}
                                             onChange={(e) => change(dateOf(value) + 'T' + e.target.value)}
                                         >
                                             {times.map((t) => (
                                                 <option key={t}>{t}</option>
                                             ))}
-                                        </select>
+                                        </AvailabilitySelect>
                                     </label>
                                 </div>
                             );

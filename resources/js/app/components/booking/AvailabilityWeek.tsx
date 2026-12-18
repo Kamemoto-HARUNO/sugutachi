@@ -1,3 +1,4 @@
+import type { SelectHTMLAttributes } from 'react';
 import {
     addDaysToJstDateValue as shift,
     buildCurrentJstDateValue,
@@ -10,8 +11,22 @@ export const primaryButton =
     'inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-[#21664e] px-4 text-sm font-bold text-white transition hover:bg-[#184d3c] disabled:bg-slate-200 disabled:text-slate-500';
 export const secondaryButton =
     'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50';
-export const fieldClass =
-    'mt-1.5 block min-h-12 w-full min-w-0 max-w-full rounded-xl border border-slate-300 bg-white px-2.5 text-base font-medium text-slate-900 focus:border-emerald-700';
+const fieldStyle =
+    'block min-h-12 w-full min-w-0 max-w-full rounded-xl border border-slate-300 bg-white px-2.5 text-base font-medium text-slate-900 focus:border-emerald-700';
+export const fieldClass = 'mt-1.5 ' + fieldStyle;
+
+export function AvailabilitySelect(props: SelectHTMLAttributes<HTMLSelectElement>) {
+    return (
+        <span className="relative mt-1.5 block min-w-0">
+            <select {...props} className={fieldStyle + ' appearance-none truncate pr-10'} />
+            <BookingIcon
+                name="arrow"
+                className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 rotate-90 text-slate-600"
+            />
+        </span>
+    );
+}
+
 export const panelClass = 'rounded-2xl border border-slate-200 bg-white';
 export const dayLabel = (date: string) =>
     formatJstDateValue(date, { month: 'numeric', day: 'numeric', weekday: 'short' });

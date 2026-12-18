@@ -1,7 +1,7 @@
 import {
+    AvailabilitySelect,
     AvailabilityWeek,
     dayLabel,
-    fieldClass,
     panelClass,
     primaryButton,
     secondaryButton,
@@ -661,8 +661,7 @@ export function UserTherapistAvailabilityPage() {
                         {serviceAddresses.length ? (
                             <label className="mt-1 block">
                                 待ち合わせ場所
-                                <select
-                                    className={fieldClass}
+                                <AvailabilitySelect
                                     value={selectedAddressId ?? ''}
                                     onChange={(e) =>
                                         updateSearchParams({ service_address_id: e.target.value, ...clearTime }, true)
@@ -673,7 +672,7 @@ export function UserTherapistAvailabilityPage() {
                                             {getServiceAddressLabel(a)}
                                         </option>
                                     ))}
-                                </select>
+                                </AvailabilitySelect>
                             </label>
                         ) : (
                             !bootstrapError && (
@@ -687,8 +686,7 @@ export function UserTherapistAvailabilityPage() {
                                 <div className="mt-3 grid grid-cols-[minmax(0,1fr)_6.5rem] gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
                                     <label className="min-w-0">
                                         メニュー
-                                        <select
-                                            className={fieldClass}
+                                        <AvailabilitySelect
                                             value={selectedMenu.public_id}
                                             onChange={(e) =>
                                                 updateSearchParams(
@@ -706,12 +704,11 @@ export function UserTherapistAvailabilityPage() {
                                                     {m.name}
                                                 </option>
                                             ))}
-                                        </select>
+                                        </AvailabilitySelect>
                                     </label>
                                     <label>
                                         利用時間
-                                        <select
-                                            className={fieldClass}
+                                        <AvailabilitySelect
                                             value={selectedDuration}
                                             onChange={(e) => {
                                                 const minutes = Number(e.target.value);
@@ -735,7 +732,7 @@ export function UserTherapistAvailabilityPage() {
                                                     {d}分
                                                 </option>
                                             ))}
-                                        </select>
+                                        </AvailabilitySelect>
                                     </label>
                                 </div>
                                 <p className="mt-2 font-medium leading-5">
