@@ -18,10 +18,11 @@ export function formatSupportCategory(value: string | null | undefined): string 
 
 export function notifySupportTicketsChanged() {
     window.dispatchEvent(new CustomEvent(supportTicketRefreshEvent));
+    window.dispatchEvent(new Event('booking-message-summary:refresh'));
 }
 
-export async function fetchSupportTickets(token: string, query = ''): Promise<SupportTicketRecord[]> {
-    const payload = await apiRequest<ApiEnvelope<SupportTicketRecord[]>>(`/support/tickets${query}`, { token });
+export async function fetchSupportTickets(token: string, role: SupportTicketRecord['requester_role'], signal: AbortSignal): Promise<SupportTicketRecord[]> {
+    const payload = await apiRequest<ApiEnvelope<SupportTicketRecord[]>>(`/support/tickets?requester_role=${role}`, { token, signal });
 
     return unwrapData(payload);
 }

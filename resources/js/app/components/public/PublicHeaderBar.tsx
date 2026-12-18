@@ -5,7 +5,6 @@ import { BrandMark } from '../brand/BrandMark';
 import { BookingMessagesLink } from '../messages/BookingMessagesLink';
 import { NotificationBellLink } from '../notifications/NotificationBellLink';
 import { SupportCenterButton } from '../support/SupportCenterButton';
-import { SupportCenterDrawer } from '../support/SupportCenterDrawer';
 import { useAuth } from '../../hooks/useAuth';
 
 export interface PublicHeaderAction {
@@ -106,7 +105,6 @@ export function PublicHeaderBar({
 }: PublicHeaderBarProps) {
     const { activeRole, isAuthenticated } = useAuth();
     const [isMenuOpen, setIsMenuOpen] = useState(false);
-    const [isSupportCenterOpen, setIsSupportCenterOpen] = useState(false);
     const canUseSupportCenter = isAuthenticated && (activeRole === 'user' || activeRole === 'therapist');
 
     return (
@@ -127,7 +125,6 @@ export function PublicHeaderBar({
                         {canUseSupportCenter ? (
                             <SupportCenterButton
                                 className="border-white/15 bg-white/10 hover:bg-white/15"
-                                onClick={() => setIsSupportCenterOpen(true)}
                             />
                         ) : null}
                         {isAuthenticated ? <BookingMessagesLink className="border-white/15 bg-white/10 hover:bg-white/15" /> : null}
@@ -159,7 +156,7 @@ export function PublicHeaderBar({
                         {canUseSupportCenter ? (
                             <SupportCenterButton
                                 className="w-full border-white/15 bg-white/10 hover:bg-white/15"
-                                onClick={() => { setIsMenuOpen(false); setIsSupportCenterOpen(true); }}
+                                onClick={() => { setIsMenuOpen(false); }}
                             />
                         ) : null}
                         {isAuthenticated ? <BookingMessagesLink className="w-full border-white/15 bg-white/10 hover:bg-white/15" /> : null}
@@ -190,12 +187,6 @@ export function PublicHeaderBar({
                             ))}
                     </MobileHeaderMenu>
                 </>
-            ) : null}
-            {canUseSupportCenter ? (
-                <SupportCenterDrawer
-                    isOpen={isSupportCenterOpen}
-                    onClose={() => setIsSupportCenterOpen(false)}
-                />
             ) : null}
         </div>
     );

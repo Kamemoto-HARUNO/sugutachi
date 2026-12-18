@@ -3,6 +3,8 @@ import { formatFileSize } from '../../lib/bookingMessageImages';
 
 interface MessageComposerProps {
     draft: string;
+    maxLength?: number;
+    separateImage?: boolean;
     onDraftChange: (value: string) => void;
     placeholder: string;
     fileInputRef: RefObject<HTMLInputElement | null>;
@@ -52,6 +54,8 @@ function SendIcon() {
 
 export function MessageComposer({
     draft,
+    maxLength = 1000,
+    separateImage = false,
     onDraftChange,
     placeholder,
     fileInputRef,
@@ -138,8 +142,8 @@ export function MessageComposer({
                         value={draft}
                         onChange={(event) => onDraftChange(event.target.value)}
                         rows={1}
-                        maxLength={1000}
-                        className="min-h-11 w-full resize-none bg-transparent px-1 py-2 text-sm leading-6 text-[#17202b] outline-none placeholder:text-[#9b8c78]"
+                        maxLength={maxLength}
+                        className={['min-h-11 w-full resize-none bg-transparent px-1 py-2 leading-6 text-[#17202b] outline-none placeholder:text-[#9b8c78]', separateImage ? 'max-h-28 [field-sizing:content] text-base' : 'text-sm'].join(' ')}
                         placeholder={placeholder}
                         aria-label="メッセージ"
                         disabled={isSending || isPreparingImage}
@@ -154,7 +158,7 @@ export function MessageComposer({
                         (!draft.trim() && !selectedImage)
                     }
                     className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#17202b] text-white transition hover:bg-[#243447] disabled:cursor-not-allowed disabled:opacity-60"
-                    aria-label="送信"
+                    aria-label={separateImage && selectedImage ? '画像だけ送信' : '送信'}
                 >
                     {isSending ? (
                         <span className="h-5 w-5 animate-spin rounded-full border-2 border-white/30 border-t-white" />
@@ -164,8 +168,13 @@ export function MessageComposer({
                 </button>
             </div>
 
-            <div className="px-1 text-right text-xs text-[#7a7066]">
-                {draft.length}/1000
+            <div className="flex flex-wrap justify-end gap-x-2 px-1 text-xs text-[#7a7066]">
+                {separateImage && selectedImage && (
+                    <span role="status" className="mr-auto font-semibold text-[#83591c]">
+                        画像のみを送信します。本文は下書きに残ります。
+                    </span>
+                )}
+                <span>{draft.length}/{maxLength}</span>
             </div>
         </>
     );

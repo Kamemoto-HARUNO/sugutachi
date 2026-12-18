@@ -18,6 +18,7 @@ export function ReadVisibleMessage({ unread, onRead, ...props }: HTMLAttributes<
             window.clearTimeout(timer);
             if (!visible || document.hidden || busy || stopped) return;
             timer = window.setTimeout(async () => {
+                if (document.hidden || stopped || !visible) return;
                 busy = true;
                 const read = await callback.current();
                 busy = false;
@@ -26,10 +27,11 @@ export function ReadVisibleMessage({ unread, onRead, ...props }: HTMLAttributes<
         };
         const observer = new IntersectionObserver(([entry]) => {
             // Tall image messages need not fit entirely in the viewport.
-            const required = Math.min(entry.boundingClientRect.height, entry.rootBounds?.height ?? innerHeight) * 0.6;
+            const required = Math.min(entry.boundingClientRect.height, entry.rootBounds?.height ?? innerHeight,
+                element.current?.closest('[data-message-scroll]')?.clientHeight ?? Infinity) * 0.6;
             visible = entry.isIntersecting && entry.intersectionRect.height >= required;
             update();
-        }, { threshold: Array.from({ length: 11 }, (_, i) => i / 10) });
+        }, { threshold: Array.from({ length: 101 }, (_, i) => i / 100) });
         observer.observe(element.current);
         document.addEventListener('visibilitychange', update);
         return () => {

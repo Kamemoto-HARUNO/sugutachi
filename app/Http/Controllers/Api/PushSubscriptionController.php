@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\PushSubscriptionResource;
 use App\Models\PushSubscription;
+use App\Services\Notifications\WebPushDeliveryService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
@@ -40,6 +41,31 @@ class PushSubscriptionController extends Controller
         return (new PushSubscriptionResource($subscription))
             ->response()
             ->setStatusCode($subscription->wasRecentlyCreated ? 201 : 200);
+    }
+
+    public function test(Request $request, WebPushDeliveryService $delivery): JsonResponse
+    {
+        $validated = $request->validate([
+            'endpoint_hash' => ['required', 'string', 'size:64', 'regex:/^[a-f0-9]+$/'],
+        ]);
+        $subscription = $request->user()->pushSubscriptions()
+            ->where('endpoint_hash', $validated['endpoint_hash'])
+            ->where('permission_status', 'granted')
+            ->whereNull('revoked_at')
+            ->first();
+
+        if (! $subscription) {
+            return response()->json(['message' => 'この端末の通知登録を確認できません。通知を再設定してください。'], 409);
+        }
+        if (! $delivery->sendTest($subscription)) {
+            if ($subscription->revoked_at) {
+                return response()->json(['message' => '通知登録の期限が切れています。通知を再設定してください。'], 410);
+            }
+
+            return response()->json(['message' => '配信サービスに送信できませんでした。時間をおいて再度お試しください。'], 502);
+        }
+
+        return response()->json(['data' => ['accepted' => true]]);
     }
 
     public function destroy(Request $request, PushSubscription $pushSubscription): JsonResponse

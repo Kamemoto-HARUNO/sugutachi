@@ -9,6 +9,7 @@ use App\Models\Account;
 use App\Models\SupportTicket;
 use App\Models\SupportTicketMessage;
 use App\Services\Notifications\SupportTicketNotificationService;
+use App\Services\Support\SupportReadService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -27,6 +28,7 @@ class SupportTicketController extends Controller
     {
         $account = $this->supportAccount($request);
         $validated = $request->validate([
+            'requester_role' => ['sometimes', Rule::in(['user', 'therapist'])],
             'status' => ['nullable', Rule::in([SupportTicket::STATUS_OPEN, SupportTicket::STATUS_COMPLETED])],
             'category' => ['nullable', Rule::in(SupportTicket::CATEGORIES)],
             'read_status' => ['nullable', Rule::in(['read', 'unread'])],
@@ -34,11 +36,14 @@ class SupportTicketController extends Controller
             'sort' => ['nullable', Rule::in(['last_message_at', 'created_at', 'category'])],
             'direction' => ['nullable', Rule::in(['asc', 'desc'])],
         ]);
+        $role = $validated['requester_role'] ?? $this->supportRole($account);
+        $this->assertActiveRole($account, $role);
         $direction = $validated['direction'] ?? 'desc';
         $sort = $validated['sort'] ?? 'last_message_at';
 
         $tickets = SupportTicket::query()
             ->where('account_id', $account->id)
+            ->where('requester_role', $role)
             ->with(['account', 'createdBy', 'latestMessage'])
             ->withCount(['messages as unread_count' => fn ($query) => $query
                 ->where('sender_role', SupportTicketMessage::SENDER_ADMIN)
@@ -79,7 +84,7 @@ class SupportTicketController extends Controller
         ]);
 
         $requesterRole = $validated['requester_role'] ?? $this->supportRole($account);
-        abort_unless($account->roleAssignments()->where('role', $requesterRole)->where('status', 'active')->whereNull('revoked_at')->exists(), 403);
+        $this->assertActiveRole($account, $requesterRole);
 
         $ticket = DB::transaction(function () use ($account, $requesterRole, $validated): SupportTicket {
             $ticket = SupportTicket::create([
@@ -116,13 +121,27 @@ class SupportTicketController extends Controller
     public function show(Request $request, SupportTicket $ticket): SupportTicketResource
     {
         $account = $this->supportAccount($request);
-        abort_unless($ticket->account_id === $account->id, 404);
+        $this->authorizeTicket($request, $account, $ticket);
 
-        $this->markUserMessagesRead($ticket);
-        $ticket = $ticket->fresh(['account', 'createdBy', 'messages.sender', 'messages.ticket', 'latestMessage']);
+        $after = $request->validate(['after_id' => ['sometimes', 'integer', 'min:0']])['after_id'] ?? 0;
+        $ticket->load([
+            'messages' => fn ($messages) => $messages->where('id', '>', $after)->with(['sender', 'ticket']),
+        ])->loadCount(['messages as unread_count' => fn ($messages) => $messages
+            ->where('sender_role', SupportTicketMessage::SENDER_ADMIN)->whereNull('read_by_user_at')]);
+        if (! $after) {
+            $ticket->load(['account', 'createdBy', 'latestMessage']);
+        }
         $this->markViewer($ticket, $ticket->requester_role, $account->id);
 
         return new SupportTicketResource($ticket);
+    }
+
+    public function read(Request $request, SupportTicket $ticket, SupportReadService $reads): JsonResponse
+    {
+        $this->authorizeTicket($request, $this->supportAccount($request), $ticket);
+        $reads->markVisible($request, $ticket, $ticket->requester_role);
+
+        return response()->json(['data' => ['read' => true]]);
     }
 
     public function message(
@@ -131,11 +150,12 @@ class SupportTicketController extends Controller
         SupportTicketNotificationService $notificationService,
     ): JsonResponse {
         $account = $this->supportAccount($request);
-        abort_unless($ticket->account_id === $account->id, 404);
-        abort_unless($ticket->isOpen(), 409, '完了済みのサポートチケットには返信できません。');
+        $this->authorizeTicket($request, $account, $ticket);
 
         $requesterRole = $ticket->requester_role;
         $message = DB::transaction(function () use ($request, $ticket, $account, $requesterRole): SupportTicketMessage {
+            $ticket = SupportTicket::query()->lockForUpdate()->findOrFail($ticket->id);
+            abort_unless($ticket->isOpen(), 409, '完了済みのサポートチケットには返信できません。');
             $message = $this->createMessageFromRequest($request, $ticket, $account, $requesterRole);
             $ticket->forceFill(['last_message_at' => $message->sent_at])->save();
 
@@ -203,12 +223,17 @@ class SupportTicketController extends Controller
         return $ticket->messages()->create($attributes);
     }
 
-    private function markUserMessagesRead(SupportTicket $ticket): void
+    private function authorizeTicket(Request $request, Account $account, SupportTicket $ticket): void
     {
-        $ticket->messages()
-            ->where('sender_role', SupportTicketMessage::SENDER_ADMIN)
-            ->whereNull('read_by_user_at')
-            ->update(['read_by_user_at' => now(), 'updated_at' => now()]);
+        abort_unless($ticket->account_id === $account->id, 404);
+        abort_unless($request->input('requester_role', $ticket->requester_role) === $ticket->requester_role, 404);
+        $this->assertActiveRole($account, $ticket->requester_role);
+    }
+
+    private function assertActiveRole(Account $account, string $role): void
+    {
+        abort_unless(in_array($role, ['user', 'therapist'], true) && $account->roleAssignments()
+            ->where('role', $role)->where('status', 'active')->whereNull('revoked_at')->exists(), 403);
     }
 
     private function markViewer(SupportTicket $ticket, string $viewerRole, int $viewerAccountId): void

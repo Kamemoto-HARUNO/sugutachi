@@ -1,52 +1,181 @@
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { BrandMark } from '../components/brand/BrandMark';
-import { SupportCenterDrawer } from '../components/support/SupportCenterDrawer';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
-import { getMyPageEntryPath } from '../lib/account';
+import { ApiError, apiRequest, getFieldError } from '../lib/api';
+import type { MessageRole } from '../lib/directMessages';
+import { notifySupportTicketsChanged, supportCategories } from '../lib/supportTickets';
+import type { ApiEnvelope, SupportTicketRecord } from '../lib/types';
+import { useSupportDraft } from '../lib/supportDrafts';
+import { ConversationHeader } from '../components/messages/ConversationHeader';
+import { SupportMark } from '../components/support/SupportInbox';
+import { SupportThread } from '../components/support/SupportThread';
 
-export function SupportTicketPage() {
-    const { publicId } = useParams();
-    const navigate = useNavigate();
-    const { account, activeRole } = useAuth();
-    const myPagePath = getMyPageEntryPath(account, activeRole);
+export function SupportTicketPage({ role }: { role?: MessageRole }) {
+    const { publicId = '' } = useParams();
+    const { account, token } = useAuth();
+    usePageTitle('運営サポート');
+    if (!token || !account) return null;
+    if (role && publicId === 'new') return <NewTicket role={role} token={token} accountId={account.public_id} />;
+    return <TicketLoader key={publicId} id={publicId} token={token} role={role} />;
+}
 
-    usePageTitle('サポートチケット | サポートセンター');
-
-    return (
-        <div className="min-h-screen bg-[#f5efe4] px-4 py-6 sm:px-6 lg:px-8">
-            <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-4">
-                <BrandMark />
-                <div className="flex items-center gap-3">
-                    <Link to="/help" className="text-sm font-semibold text-[#516072]">
-                        FAQ
-                    </Link>
-                    <Link to={myPagePath} className="rounded-full bg-[#17202b] px-4 py-2 text-sm font-semibold text-white">
-                        マイページ
-                    </Link>
-                </div>
+function TicketLoader({ id, token, role }: { id: string; token: string; role?: MessageRole }) {
+    const [ticket, setTicket] = useState<SupportTicketRecord | null>(null);
+    const [error, setError] = useState('');
+    const [revision, retry] = useState(0);
+    useEffect(() => {
+        const controller = new AbortController();
+        setError('');
+        const path = '/support/tickets/' + encodeURIComponent(id) + (role ? '?requester_role=' + role : '');
+        void apiRequest<ApiEnvelope<SupportTicketRecord>>(path, { token, signal: controller.signal })
+            .then(({ data }) => {
+                if (controller.signal.aborted) return;
+                if (data.public_id !== id || (role && data.requester_role !== role)) throw new Error();
+                setTicket(data);
+            })
+            .catch(() => {
+                if (!controller.signal.aborted) setError('問い合わせを開けませんでした。');
+            });
+        return () => controller.abort();
+    }, [id, role, token, revision]);
+    if (!ticket)
+        return (
+            <div className="h-full bg-white p-6 text-sm text-slate-700">
+                {error ? (
+                    <>
+                        <p role="alert">{error}</p>
+                        <button className="mr-4 min-h-11 underline" onClick={() => retry((v) => v + 1)}>
+                            再試行
+                        </button>
+                        <Link className="underline" to={role ? '/' + role + '/messages?tab=support' : '/help'}>
+                            戻る
+                        </Link>
+                    </>
+                ) : (
+                    '読み込み中…'
+                )}
             </div>
+        );
+    // Old notification links did not encode a role. Let RoleRoute handle any required mode change.
+    if (!role) return <Navigate replace to={'/' + ticket.requester_role + '/messages/support/' + ticket.public_id} />;
+    return (
+        <div className="flex h-full min-h-0 flex-col">
+            <SupportThread ticket={ticket} role={role} token={token} />
+        </div>
+    );
+}
 
-            <main className="mx-auto mt-16 w-full max-w-2xl text-center">
-                <p className="text-xs font-semibold tracking-wide text-[#8f5c22]">サポートセンター</p>
-                <h1 className="mt-3 text-3xl font-semibold text-[#17202b]">チケット詳細を表示しています</h1>
-                <p className="mt-4 text-sm leading-7 text-[#5b6470]">
-                    このURLは通知から直接開けるサポートチケットのリンクです。詳細とチャットは右側のサポートドロワー内で確認できます。
-                </p>
-            </main>
-
-            <SupportCenterDrawer
-                isOpen
-                initialTicketPublicId={publicId ?? null}
-                onClose={() => {
-                    if (window.history.length > 1) {
-                        navigate(-1);
-                        return;
-                    }
-
-                    navigate(myPagePath, { replace: true });
-                }}
-            />
+const field =
+    'mt-1.5 w-full rounded-xl border border-slate-300 bg-white p-3 text-base font-normal focus:outline-[#b5894d]';
+function NewTicket({ role, token, accountId }: { role: MessageRole; token: string; accountId: string }) {
+    const { draft, change, reset } = useSupportDraft(accountId, role, 'new');
+    const navigate = useNavigate();
+    const mounted = useRef(false);
+    useEffect(() => {
+        mounted.current = true;
+        return () => {
+            mounted.current = false;
+        };
+    }, []);
+    async function submit(event: FormEvent) {
+        event.preventDefault();
+        if (draft.busy || !draft.title.trim() || draft.body.trim().length < 2) return;
+        const pending = change({ busy: 'sending', error: '' });
+        if (!pending) return;
+        try {
+            const { data } = await apiRequest<ApiEnvelope<SupportTicketRecord>>('/support/tickets', {
+                method: 'POST',
+                token,
+                body: {
+                    title: draft.title.trim(),
+                    category: draft.category,
+                    message: draft.body.trim(),
+                    requester_role: role,
+                },
+            });
+            if (!reset(pending)) return;
+            notifySupportTicketsChanged();
+            if (mounted.current) navigate('/' + role + '/messages/support/' + data.public_id, { replace: true });
+        } catch (e) {
+            change(
+                {
+                    busy: null,
+                    error:
+                        getFieldError(e, 'message') ??
+                        getFieldError(e, 'title') ??
+                        (e instanceof ApiError ? e.message : '送信できませんでした。'),
+                },
+                pending,
+            );
+        }
+    }
+    return (
+        <div className="flex h-full flex-col">
+            <ConversationHeader name="新規問い合わせ" role={role} kind="support" avatar={<SupportMark />}>
+                <Link className="block p-3" to="/help">
+                    よくある質問
+                </Link>
+            </ConversationHeader>
+            <form onSubmit={submit} className="min-h-0 flex-1 overflow-y-auto px-5 py-4 text-sm">
+                <fieldset className="mx-auto max-w-xl space-y-4" disabled={!!draft.busy}>
+                    <p className="rounded-xl bg-[#faf5ee] p-3 text-[#745326]">
+                        {role === 'user' ? '利用者' : 'タチキャスト'}として運営に送信します。
+                    </p>
+                    <label className="block font-bold">
+                        問い合わせの種類
+                        <select
+                            className={field}
+                            value={draft.category}
+                            onChange={(e) => change({ category: e.target.value })}
+                        >
+                            {supportCategories.map((c) => (
+                                <option key={c.value} value={c.value}>
+                                    {c.label}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
+                    <label className="block font-bold">
+                        件名
+                        <input
+                            className={field}
+                            required
+                            maxLength={160}
+                            placeholder="例：予約日時の変更について"
+                            value={draft.title}
+                            onChange={(e) => change({ title: e.target.value })}
+                        />
+                    </label>
+                    <label className="block font-bold">
+                        お問い合わせ内容
+                        <textarea
+                            className={field}
+                            rows={6}
+                            minLength={2}
+                            maxLength={5000}
+                            required
+                            placeholder="2文字以上で入力してください"
+                            value={draft.body}
+                            onChange={(e) => change({ body: e.target.value })}
+                        />
+                    </label>
+                    <p className="text-xs text-slate-600">
+                        画像は送信後の会話で添付できます。<span className="float-right">{draft.body.length}/5000</span>
+                    </p>
+                    {draft.error && (
+                        <p role="alert" className="text-red-700">
+                            {draft.error}
+                        </p>
+                    )}
+                    <button
+                        className="min-h-12 w-full rounded-full bg-[#17202b] font-bold text-white disabled:opacity-50"
+                        disabled={!draft.title.trim() || draft.body.trim().length < 2}
+                    >
+                        {draft.busy ? '送信中…' : '運営に送信する'}
+                    </button>
+                </fieldset>
+            </form>
         </div>
     );
 }

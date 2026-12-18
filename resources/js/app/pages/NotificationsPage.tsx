@@ -6,6 +6,7 @@ import { useNotifications } from '../hooks/useNotifications';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useToastOnMessage } from '../hooks/useToastOnMessage';
 import { ApiError, apiRequest } from '../lib/api';
+import { sendTestPush } from '../lib/push';
 import { formatJstDateTime } from '../lib/datetime';
 import {
     formatNotificationTypeLabel,
@@ -42,7 +43,6 @@ function RoleNotificationsPage() {
         isPushSupported,
         pushPermission,
         refreshNotificationSummary,
-        refreshPushSubscription,
     } = useNotifications();
     const loadSequence = useRef(0);
     const [notifications, setNotifications] = useState<AppNotificationRecord[]>([]);
@@ -54,6 +54,11 @@ function RoleNotificationsPage() {
     const [markingId, setMarkingId] = useState<number | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+    const [testingPush, setTestingPush] = useState(false);
+    const [pushResult, setPushResult] = useState<{ ok: boolean; needsReset?: boolean; text: string } | null>(null);
+
+    const needsPushReset = isPushEnabled && pushResult?.needsReset;
 
     usePageTitle('通知一覧');
     useToastOnMessage(error, 'error');
@@ -128,7 +133,7 @@ function RoleNotificationsPage() {
         }
 
         if (isPushEnabled) {
-            return 'プッシュ通知は有効です。ブラウザを閉じていても、予約やお知らせの更新を受け取れます。';
+            return 'この端末は通知を受け取るように登録されています。テスト通知で実際に届くか確認できます。';
         }
 
         return 'プッシュ通知は現在オフです。必要な更新だけを端末へ受け取りたいときに有効化できます。';
@@ -223,12 +228,36 @@ function RoleNotificationsPage() {
         }
     }
 
+    async function handleTestPush() {
+        if (!token || testingPush || isPushLoading) return;
+        setTestingPush(true);
+        setPushResult(null);
+        try {
+            await sendTestPush(token);
+            setPushResult({
+                ok: true,
+                text: '配信サービスが受け付けました。この端末に「すぐタチ テスト通知」が届くかご確認ください。',
+            });
+        } catch (error) {
+            const needsReset = error instanceof ApiError && [409, 410].includes(error.status);
+            let text = 'テスト通知の送信に失敗しました。時間をおいて再度お試しください。';
+            if (error instanceof ApiError && error.status === 429) {
+                text = 'テストは1分間に3回までです。少し待ってからお試しください。';
+            } else if (needsReset) {
+                text = 'この端末の通知登録を更新するため、プッシュ通知をいったん停止してから再度有効にしてください。';
+            }
+            setPushResult({ ok: false, needsReset, text });
+        } finally {
+            setTestingPush(false);
+        }
+    }
+
     async function handleEnablePush() {
+        setPushResult(null);
         try {
             setError(null);
             setSuccessMessage(null);
             await enablePushNotifications();
-            await refreshPushSubscription();
             setSuccessMessage('プッシュ通知を有効にしました。');
         } catch (requestError) {
             setError(requestError instanceof Error ? requestError.message : 'プッシュ通知の有効化に失敗しました。');
@@ -236,6 +265,7 @@ function RoleNotificationsPage() {
     }
 
     async function handleDisablePush() {
+        setPushResult(null);
         try {
             setError(null);
             setSuccessMessage(null);
@@ -300,29 +330,39 @@ function RoleNotificationsPage() {
                             <span
                                 className={[
                                     'inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold',
-                                    isPushEnabled
+                                    isPushEnabled && !needsPushReset
                                         ? 'bg-emerald-100 text-emerald-700'
                                         : 'bg-[#f1e4cf] text-[#8f7a58]',
                                 ].join(' ')}
                             >
-                                {isPushEnabled ? '有効' : 'オフ'}
+                                {needsPushReset ? '再設定が必要' : isPushEnabled ? '有効' : 'オフ'}
                             </span>
                         </div>
-                        <p className="max-w-3xl text-sm leading-7 text-[#516072]">{pushSummary}</p>
+                        <p className="max-w-3xl text-sm leading-7 text-[#516072]">{needsPushReset ? 'この端末の通知登録を確認できませんでした。' : pushSummary}</p>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-3">
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
                         {isPushEnabled ? (
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    void handleDisablePush();
-                                }}
-                                disabled={isPushLoading}
-                                className="rounded-full border border-[#d8c7ae] px-4 py-2 text-sm font-semibold text-[#17202b] transition hover:bg-[#f1e4cf] disabled:cursor-not-allowed disabled:opacity-60"
-                            >
-                                {isPushLoading ? '停止しています...' : 'プッシュ通知を停止'}
-                            </button>
+                            <>
+                                {!needsPushReset && (
+                                    <button
+                                        type="button"
+                                        onClick={() => void handleTestPush()}
+                                        disabled={isPushLoading || testingPush}
+                                        className="min-h-11 w-full rounded-full bg-[#17202b] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60 sm:w-auto"
+                                    >
+                                        {testingPush ? '送信しています…' : 'テスト通知を送る'}
+                                    </button>
+                                )}
+                                <button
+                                    type="button"
+                                    onClick={() => void handleDisablePush()}
+                                    disabled={isPushLoading || testingPush}
+                                    className="min-h-11 w-full rounded-full border border-[#d8c7ae] px-4 py-2 text-sm font-semibold text-[#17202b] hover:bg-[#f1e4cf] disabled:opacity-60 sm:w-auto"
+                                >
+                                    {isPushLoading ? '停止しています...' : 'プッシュ通知を停止'}
+                                </button>
+                            </>
                         ) : (
                             <button
                                 type="button"
@@ -337,6 +377,14 @@ function RoleNotificationsPage() {
                         )}
                     </div>
                 </div>
+                {isPushEnabled && pushResult && (
+                    <p
+                        role="status"
+                        className={`mt-3 rounded-2xl px-4 py-3 text-sm leading-6 ${pushResult.ok ? 'bg-emerald-50 text-emerald-900' : 'bg-rose-50 text-rose-900'}`}
+                    >
+                        {pushResult.text}
+                    </p>
+                )}
             </section>
 
             <section className="rounded-[32px] border border-[#e7dccd] bg-[#f7f2e8] p-5 shadow-[0_18px_40px_rgba(23,32,43,0.06)] sm:p-6">

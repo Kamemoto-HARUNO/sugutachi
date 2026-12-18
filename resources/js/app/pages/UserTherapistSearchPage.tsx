@@ -1,10 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { BannerPlacementSection } from '../components/banners/BannerPlacementSection';
 import { BlogLatestSection } from '../components/blog/BlogLatestSection';
 import { BookingIcon } from '../components/booking/BookingIcon';
 import { DiscoveryFooter } from '../components/discovery/DiscoveryFooter';
-import { StickyHeroHeader } from '../components/discovery/StickyHeroHeader';
+import {
+    SearchHeader,
+    GuideLinks,
+    SearchNotes,
+    SearchToolbar,
+    container,
+    notice,
+    action,
+} from '../components/discovery/SearchLayout';
 import { UserSearchCard } from '../components/discovery/UserSearchCard';
 import {
     UserSearchFilters,
@@ -20,14 +28,13 @@ import { AddressPrivacyNotice } from '../components/location/AddressPrivacyNotic
 import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { getMyPageEntryPath } from '../lib/account';
-import { ApiError, apiRequest, unwrapData } from '../lib/api';
-import { buildCurrentJstDateTimeLocalValue, formatJstDateTime } from '../lib/datetime';
+import { homePreviewLimit, useSearchData } from '../hooks/useSearchData';
+import { buildCurrentJstDateTimeLocalValue } from '../lib/datetime';
 import {
     buildDiscoverySearchParams,
     buildDefaultDiscoveryScheduledStartAt,
     DISCOVERY_BOOKING_TYPE_OPTIONS,
     DISCOVERY_DURATION_OPTIONS,
-    DISCOVERY_HERO_TITLE,
     DISCOVERY_SORT_OPTIONS,
     formatDiscoveryScheduledApiValue,
     getDefaultServiceAddress,
@@ -35,64 +42,7 @@ import {
     normalizeDiscoveryDuration,
     type BookingStartType,
 } from '../lib/discovery';
-import type { ApiEnvelope, ServiceAddress, TherapistSearchResult } from '../lib/types';
-
-const container = 'mx-auto w-full max-w-[1080px] px-3.5 sm:px-6';
-const notice = 'rounded-2xl border border-[#e9e4db] bg-white p-5 text-center text-sm leading-6 text-slate-600';
-const action =
-    'mt-3 inline-flex min-h-12 items-center justify-center rounded-xl bg-[#17202b] px-5 text-sm font-bold text-white';
-
-// Keep results tied to their exact conditions, including while a previous request is completing.
-function useSearchData<T>(path: string | null, token: string | null) {
-    const [revision, setRevision] = useState(0);
-    const [response, setResponse] = useState<{
-        path: string;
-        token: string;
-        revision: number;
-        data?: T[];
-        error?: string;
-        updated?: Date;
-    } | null>(null);
-
-    useEffect(() => {
-        if (!path || !token) {
-            setResponse(null);
-            return;
-        }
-        const controller = new AbortController();
-        const { signal } = controller;
-        void apiRequest<ApiEnvelope<T[]>>(path, { token, signal })
-            .then((payload) => {
-                if (!signal.aborted)
-                    setResponse({ path, token, revision, data: unwrapData(payload), updated: new Date() });
-            })
-            .catch((error) => {
-                if (!signal.aborted) {
-                    setResponse({
-                        path,
-                        token,
-                        revision,
-                        error: error instanceof ApiError ? error.message : '読み込みに失敗しました。',
-                    });
-                }
-            });
-        return () => controller.abort();
-    }, [path, token, revision]);
-
-    const current =
-        response && response.token === token && response.path === path && response.revision === revision
-            ? response
-            : null;
-    return {
-        data: current?.data,
-        error: current?.error,
-        updated: current?.updated,
-        loading: Boolean(path && !current),
-        reload: () => setRevision((value) => value + 1),
-    };
-}
-
-const homePreviewLimit = 4;
+import type { ServiceAddress, TherapistSearchResult } from '../lib/types';
 
 export function UserTherapistSearchPage({ home = false }: { home?: boolean }) {
     const { account, activeRole, token } = useAuth();
@@ -173,199 +123,147 @@ export function UserTherapistSearchPage({ home = false }: { home?: boolean }) {
 
     return (
         <div className="min-h-screen bg-[#f7f5f0] text-[#17202b] [color-scheme:light]">
-            <header className="bg-linear-to-br from-[#14202e] to-[#25374c] text-white">
-                <div
-                    className={
-                        container +
-                        ' pt-2 pb-4 sm:py-5 md:max-lg:[&_a.rounded-full]:px-2 md:max-lg:[&_a.rounded-full]:whitespace-nowrap'
-                    }
-                >
-                    <StickyHeroHeader
-                        actions={[
-                            { label: 'マイページ', to: myPagePath },
-                            { label: '予約一覧', to: '/user/bookings', variant: 'secondary' },
-                        ]}
-                    />
-                    {home ? (
-                        <div className="mt-1 mb-3 sm:mt-4 sm:mb-4">
-                            <h1 className="text-lg font-bold tracking-wide min-[360px]:text-[21px] sm:text-3xl">
-                                {DISCOVERY_HERO_TITLE}
-                            </h1>
-                            <p className="mt-1 text-xs leading-5 text-slate-200 sm:text-sm">
-                                出張リラクゼーション・ボディケア・もみほぐし
-                            </p>
-                        </div>
-                    ) : (
-                        <div className="mt-1 mb-2 flex min-h-11 items-center justify-between gap-1 sm:mt-4">
-                            <h1 className="text-lg font-bold tracking-wide sm:text-2xl">タチキャストを探す</h1>
-                            {path && (
-                                <button
-                                    type="button"
-                                    aria-label="検索結果を更新"
-                                    onClick={results.reload}
-                                    disabled={results.loading}
-                                    className="flex min-h-11 min-w-11 items-center justify-center gap-1 text-xs font-semibold text-[#f3deb5]"
-                                >
-                                    <BookingIcon
-                                        name="refresh"
-                                        className={`size-4 ${results.loading ? 'motion-safe:animate-spin' : ''}`}
-                                    />
-                                    {results.updated &&
-                                        formatJstDateTime(results.updated, { hour: '2-digit', minute: '2-digit' })}{' '}
-                                    更新
-                                </button>
-                            )}
-                        </div>
-                    )}
-                    {addresses.loading ? (
-                        <p role="status" className="py-4 text-sm">
-                            待ち合わせ場所を確認中…
+            <SearchHeader
+                home={home}
+                title="タチキャストを探す"
+                actions={[
+                    { label: 'マイページ', to: myPagePath },
+                    { label: '予約一覧', to: '/user/bookings', variant: 'secondary' },
+                ]}
+                refresh={path ? results.reload : undefined}
+                loading={results.loading}
+                updated={results.updated}
+            >
+                {addresses.loading ? (
+                    <p role="status" className="py-4 text-sm">
+                        待ち合わせ場所を確認中…
+                    </p>
+                ) : addresses.error ? (
+                    <div role="alert" className={notice}>
+                        <p>待ち合わせ場所を取得できませんでした。</p>
+                        <button className={action} onClick={addresses.reload}>
+                            もう一度読み込む
+                        </button>
+                    </div>
+                ) : !places.length ? (
+                    <div className="mx-auto max-w-lg rounded-2xl bg-white p-5 text-[#17202b]">
+                        <BookingIcon name="pin" className="mb-3 size-7 text-[#986725]" />
+                        <h2 className="text-lg font-bold">どこで待ち合わせますか？</h2>
+                        <p className="mt-2 text-sm leading-6 text-slate-600">
+                            来てほしい場所を登録すると、近くのタチキャストの移動時間と料金の目安がわかります。
                         </p>
-                    ) : addresses.error ? (
-                        <div role="alert" className={notice}>
-                            <p>待ち合わせ場所を取得できませんでした。</p>
-                            <button className={action} onClick={addresses.reload}>
-                                もう一度読み込む
-                            </button>
-                        </div>
-                    ) : !places.length ? (
-                        <div className="mx-auto max-w-lg rounded-2xl bg-white p-5 text-[#17202b]">
-                            <BookingIcon name="pin" className="mb-3 size-7 text-[#986725]" />
-                            <h2 className="text-lg font-bold">どこで待ち合わせますか？</h2>
-                            <p className="mt-2 text-sm leading-6 text-slate-600">
-                                来てほしい場所を登録すると、近くのタチキャストの移動時間と料金の目安がわかります。
-                            </p>
-                            <p className="mt-4 flex items-start gap-2 rounded-xl bg-[#eaf5ef] p-3 text-[13px] leading-5 text-[#19543f]">
-                                <BookingIcon name="shield" />
-                                <span>
-                                    <strong>登録や検索だけで住所が相手に伝わることはありません。</strong>
-                                    予約を申し込んでも、確定までは都道府県と市区町村だけが伝わります。
-                                </span>
-                            </p>
-                            <button className={action + ' w-full'} onClick={() => setEditor('notice')}>
-                                待ち合わせ場所を追加
-                            </button>
-                        </div>
-                    ) : (
-                        <div className="grid min-w-0 gap-2.5 md:grid-cols-2">
-                            <div className="flex min-w-0 items-center rounded-xl bg-white text-[#17202b]">
-                                <label className="relative flex min-h-14 min-w-0 flex-1 items-center gap-2.5 px-3 focus-within:ring-2 focus-within:ring-amber-400">
-                                    <BookingIcon name="pin" className="size-5 text-[#966524]" />
-                                    <span className="min-w-0 flex-1">
-                                        <span className="block text-[11px] text-slate-600">待ち合わせ場所</span>
-                                        <span className="block truncate text-[15px] font-bold">
-                                            {address ? getServiceAddressLabel(address) : '場所を選び直してください'}
-                                        </span>
+                        <p className="mt-4 flex items-start gap-2 rounded-xl bg-[#eaf5ef] p-3 text-[13px] leading-5 text-[#19543f]">
+                            <BookingIcon name="shield" />
+                            <span>
+                                <strong>登録や検索だけで住所が相手に伝わることはありません。</strong>
+                                予約を申し込んでも、確定までは都道府県と市区町村だけが伝わります。
+                            </span>
+                        </p>
+                        <button className={action + ' w-full'} onClick={() => setEditor('notice')}>
+                            待ち合わせ場所を追加
+                        </button>
+                    </div>
+                ) : (
+                    <div className="grid min-w-0 gap-2.5 md:grid-cols-2">
+                        <div className="flex min-w-0 items-center rounded-xl bg-white text-[#17202b]">
+                            <label className="relative flex min-h-14 min-w-0 flex-1 items-center gap-2.5 px-3 focus-within:ring-2 focus-within:ring-amber-400">
+                                <BookingIcon name="pin" className="size-5 text-[#966524]" />
+                                <span className="min-w-0 flex-1">
+                                    <span className="block text-[11px] text-slate-600">待ち合わせ場所</span>
+                                    <span className="block truncate text-[15px] font-bold">
+                                        {address ? getServiceAddressLabel(address) : '場所を選び直してください'}
                                     </span>
-                                    <BookingIcon name="arrow" className="size-4 rotate-90" />
-                                    <select
-                                        aria-label="待ち合わせ場所"
-                                        className="absolute inset-0 size-full cursor-pointer text-base opacity-0"
-                                        value={address?.public_id ?? ''}
-                                        onChange={(event) => update({ service_address_id: event.target.value })}
-                                    >
-                                        {!address && (
-                                            <option value="" disabled>
-                                                待ち合わせ場所を選択
-                                            </option>
-                                        )}
-                                        {places.map((place) => (
-                                            <option key={place.public_id} value={place.public_id}>
-                                                {getServiceAddressLabel(place)}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </label>
-                                <button
-                                    type="button"
-                                    onClick={() => setEditor('notice')}
-                                    className="min-h-11 shrink-0 border-l border-slate-200 px-3 text-[13px] font-bold"
-                                    aria-label="待ち合わせ場所を追加"
+                                </span>
+                                <BookingIcon name="arrow" className="size-4 rotate-90" />
+                                <select
+                                    aria-label="待ち合わせ場所"
+                                    className="absolute inset-0 size-full cursor-pointer text-base opacity-0"
+                                    value={address?.public_id ?? ''}
+                                    onChange={(event) => update({ service_address_id: event.target.value })}
                                 >
-                                    ＋ 追加
-                                </button>
-                            </div>
-                            <div className="flex items-center gap-2.5">
-                                <div className="grid flex-1 grid-cols-2 rounded-xl bg-black/25 p-1">
-                                    {(['now', 'scheduled'] as const).map((type) => (
-                                        <button
-                                            key={type}
-                                            type="button"
-                                            aria-pressed={startType === type}
-                                            onClick={() => selectType(type)}
-                                            className="flex min-h-11 items-center justify-center gap-1 rounded-[9px] text-[13px] font-bold text-slate-200 aria-pressed:bg-[#f1d8a9] aria-pressed:text-[#17202b] sm:text-sm"
-                                        >
-                                            <BookingIcon
-                                                name={type === 'now' ? 'clock' : 'calendar'}
-                                                className="size-4"
-                                            />
-                                            {DISCOVERY_BOOKING_TYPE_OPTIONS[type]}
-                                        </button>
+                                    {!address && (
+                                        <option value="" disabled>
+                                            待ち合わせ場所を選択
+                                        </option>
+                                    )}
+                                    {places.map((place) => (
+                                        <option key={place.public_id} value={place.public_id}>
+                                            {getServiceAddressLabel(place)}
+                                        </option>
                                     ))}
-                                </div>
-                                <label className="relative flex min-h-12 items-center gap-1 rounded-xl border border-white/30 px-3 text-sm font-semibold focus-within:ring-2 focus-within:ring-amber-400">
-                                    {duration}分 <BookingIcon name="arrow" className="size-4 rotate-90" />
-                                    <select
-                                        aria-label="利用時間"
-                                        value={duration}
-                                        onChange={(event) => update({ menu_duration_minutes: event.target.value })}
-                                        className="absolute inset-0 size-full cursor-pointer text-base opacity-0"
-                                    >
-                                        {DISCOVERY_DURATION_OPTIONS.map((value) => (
-                                            <option key={value} value={value}>
-                                                {value}分
-                                            </option>
-                                        ))}
-                                    </select>
-                                </label>
-                            </div>
-                            {scheduled && (
-                                <label className="flex min-w-0 items-center gap-2 rounded-xl bg-white px-3 text-[#17202b] md:col-start-2">
-                                    <span className="shrink-0 text-xs font-semibold">開始日時</span>
-                                    <input
-                                        type="datetime-local"
-                                        min={minimum}
-                                        value={date}
-                                        onChange={(event) => update({ scheduled_start_at: event.target.value })}
-                                        className="min-h-12 w-0 min-w-0 flex-1 bg-transparent text-base"
-                                    />
-                                </label>
-                            )}
+                                </select>
+                            </label>
+                            <button
+                                type="button"
+                                onClick={() => setEditor('notice')}
+                                className="min-h-11 shrink-0 border-l border-slate-200 px-3 text-[13px] font-bold"
+                                aria-label="待ち合わせ場所を追加"
+                            >
+                                ＋ 追加
+                            </button>
                         </div>
-                    )}
-                    {home && (
-                        <Link
-                            to={searchPath}
-                            className={
-                                address && !dateError
-                                    ? 'mt-3 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#f1d8a9] text-[15px] font-bold text-[#17202b] hover:bg-[#f9e5bf]'
-                                    : 'mt-1 flex min-h-11 items-center justify-center gap-1 text-sm font-semibold text-[#f3deb5]'
-                            }
-                        >
-                            {address && !dateError ? 'タチキャストを検索' : 'タチキャスト検索画面へ'}
-                            <BookingIcon name="arrow" className="size-4" />
-                        </Link>
-                    )}
-                </div>
-            </header>
+                        <div className="flex items-center gap-2.5">
+                            <div className="grid flex-1 grid-cols-2 rounded-xl bg-black/25 p-1">
+                                {(['now', 'scheduled'] as const).map((type) => (
+                                    <button
+                                        key={type}
+                                        type="button"
+                                        aria-pressed={startType === type}
+                                        onClick={() => selectType(type)}
+                                        className="flex min-h-11 items-center justify-center gap-1 rounded-[9px] text-[13px] font-bold text-slate-200 aria-pressed:bg-[#f1d8a9] aria-pressed:text-[#17202b] sm:text-sm"
+                                    >
+                                        <BookingIcon name={type === 'now' ? 'clock' : 'calendar'} className="size-4" />
+                                        {DISCOVERY_BOOKING_TYPE_OPTIONS[type]}
+                                    </button>
+                                ))}
+                            </div>
+                            <label className="relative flex min-h-12 items-center gap-1 rounded-xl border border-white/30 px-3 text-sm font-semibold focus-within:ring-2 focus-within:ring-amber-400">
+                                {duration}分 <BookingIcon name="arrow" className="size-4 rotate-90" />
+                                <select
+                                    aria-label="利用時間"
+                                    value={duration}
+                                    onChange={(event) => update({ menu_duration_minutes: event.target.value })}
+                                    className="absolute inset-0 size-full cursor-pointer text-base opacity-0"
+                                >
+                                    {DISCOVERY_DURATION_OPTIONS.map((value) => (
+                                        <option key={value} value={value}>
+                                            {value}分
+                                        </option>
+                                    ))}
+                                </select>
+                            </label>
+                        </div>
+                        {scheduled && (
+                            <label className="flex min-w-0 items-center gap-2 rounded-xl bg-white px-3 text-[#17202b] md:col-start-2">
+                                <span className="shrink-0 text-xs font-semibold">開始日時</span>
+                                <input
+                                    type="datetime-local"
+                                    min={minimum}
+                                    value={date}
+                                    onChange={(event) => update({ scheduled_start_at: event.target.value })}
+                                    className="min-h-12 w-0 min-w-0 flex-1 bg-transparent text-base"
+                                />
+                            </label>
+                        )}
+                    </div>
+                )}
+                {home && (
+                    <Link
+                        to={searchPath}
+                        className={
+                            address && !dateError
+                                ? 'mt-3 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#f1d8a9] text-[15px] font-bold text-[#17202b] hover:bg-[#f9e5bf]'
+                                : 'mt-1 flex min-h-11 items-center justify-center gap-1 text-sm font-semibold text-[#f3deb5]'
+                        }
+                    >
+                        {address && !dateError ? 'タチキャストを検索' : 'タチキャスト検索画面へ'}
+                        <BookingIcon name="arrow" className="size-4" />
+                    </Link>
+                )}
+            </SearchHeader>
 
             <main className={container + ' pt-3'}>
-                {home && (
-                    <nav
-                        aria-label="ご利用ガイド"
-                        className="mb-2 grid grid-cols-2 divide-x divide-[#e9e4db] rounded-xl border border-[#e9e4db] bg-white text-[13px] font-bold"
-                    >
-                        <Link
-                            to="/first-time"
-                            className="flex min-h-11 items-center justify-center gap-1 hover:underline"
-                        >
-                            はじめての方へ <BookingIcon name="arrow" className="size-4 text-[#966524]" />
-                        </Link>
-                        <Link to="/help" className="flex min-h-11 items-center justify-center gap-1 hover:underline">
-                            よくある質問 <BookingIcon name="arrow" className="size-4 text-[#966524]" />
-                        </Link>
-                    </nav>
-                )}
+                {home && <GuideLinks />}
                 {address && dateError && (
                     <p role="status" className={notice}>
                         {dateError}
@@ -386,7 +284,14 @@ export function UserTherapistSearchPage({ home = false }: { home?: boolean }) {
                 )}
                 {results.data && (
                     <>
-                        <div className="mb-3 flex flex-wrap items-center justify-between gap-1">
+                        <SearchToolbar
+                            options={DISCOVERY_SORT_OPTIONS}
+                            sort={sort}
+                            changeSort={(sort) => update({ sort })}
+                            active={active}
+                            openFilters={() => setFilterOpen(true)}
+                            clear={() => update(filterParams(defaultFilters))}
+                        >
                             {home ? (
                                 <div className="sm:flex sm:items-center sm:gap-3">
                                     <h2 className="text-sm font-bold sm:text-xl">
@@ -403,43 +308,7 @@ export function UserTherapistSearchPage({ home = false }: { home?: boolean }) {
                                     <strong className="mr-1 text-xl tabular-nums">{items.length}</strong>名
                                 </p>
                             )}
-                            <div className="flex items-center gap-2">
-                                <label className="relative flex min-h-11 items-center gap-1 rounded-lg text-[13px] font-semibold focus-within:ring-2 focus-within:ring-amber-600">
-                                    {sort.label}
-                                    <BookingIcon name="arrow" className="size-3.5 rotate-90" />
-                                    <select
-                                        aria-label="並び順"
-                                        value={sort.value}
-                                        onChange={(event) => update({ sort: event.target.value })}
-                                        className="absolute inset-0 size-full cursor-pointer text-base opacity-0"
-                                    >
-                                        {DISCOVERY_SORT_OPTIONS.map((option) => (
-                                            <option key={option.value} value={option.value}>
-                                                {option.label}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </label>
-                                <button
-                                    className={`flex min-h-11 items-center gap-1 rounded-xl border px-2.5 text-[13px] font-semibold ${active.length ? 'border-[#17202b] bg-[#17202b] text-white' : 'border-slate-300 bg-white'}`}
-                                    onClick={() => setFilterOpen(true)}
-                                >
-                                    <BookingIcon name="filter" className="size-4" />
-                                    絞り込み{active.length > 0 && ` (${active.length})`}
-                                </button>
-                            </div>
-                        </div>
-                        {active.length > 0 && (
-                            <div className="mb-3 flex items-center justify-between gap-2 rounded-xl bg-[#ebe7de] px-3 text-xs">
-                                <span className="py-2 leading-5">{active.join(' ／ ')}</span>
-                                <button
-                                    className="min-h-11 min-w-11 shrink-0 font-bold underline"
-                                    onClick={() => update(filterParams(defaultFilters))}
-                                >
-                                    解除
-                                </button>
-                            </div>
-                        )}
+                        </SearchToolbar>
                         {!scheduled && items.length > 0 && !items.some((item) => item.is_online) && (
                             <div className="mb-3 flex flex-wrap items-center justify-between gap-x-2 rounded-xl bg-[#f5e9d2] px-3 py-1 text-[13px] text-[#674818]">
                                 <p className="py-2">現在、条件に合う人は全員オフラインです。</p>
