@@ -121,11 +121,7 @@ class AdminProfilePhotoController extends Controller
         $profilePhoto->loadMissing('therapistProfile');
         $before = $this->snapshot($profilePhoto);
 
-        rescue(function () use ($profilePhoto): void {
-            Storage::disk('local')->delete(Crypt::decryptString($profilePhoto->storage_key_encrypted));
-        }, report: false);
-
-        DB::transaction(function () use ($profilePhoto): void {
+        DB::transaction(function () use ($request, $profilePhoto, $before): void {
             $therapistProfile = $profilePhoto->therapistProfile;
             $profilePhoto->delete();
 
@@ -143,9 +139,15 @@ class AdminProfilePhotoController extends Controller
                     },
                 ])->save();
             }
-        });
 
-        $this->recordAdminAudit($request, 'profile_photo.delete', $profilePhoto, $before, null);
+            $this->recordAdminAudit($request, 'profile_photo.delete', $profilePhoto, $before, []);
+
+            DB::afterCommit(function () use ($profilePhoto): void {
+                rescue(function () use ($profilePhoto): void {
+                    Storage::disk('local')->delete(Crypt::decryptString($profilePhoto->storage_key_encrypted));
+                }, report: false);
+            });
+        });
 
         return response()->json(null, 204);
     }
