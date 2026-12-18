@@ -53,6 +53,7 @@ class BookingMessageResource extends JsonResource
             'attachment_mime_type' => $this->attachment_mime_type,
             'attachment_size_bytes' => $this->attachment_size_bytes,
             'is_deleted' => $isDeleted,
+            'reactions' => $isDeleted ? null : $this->reactions,
             'can_delete_image' => $canDeleteImage,
             'detected_contact_exchange' => $this->detected_contact_exchange,
             'moderation_status' => $this->moderation_status,

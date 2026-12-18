@@ -1399,6 +1399,7 @@ export interface BookingMessageSender {
 }
 
 export interface BookingMessageRecord {
+    reactions: import('./messageReactions').Reactions | null;
     id: number;
     booking_public_id: string | null;
     sender_profile_id: string | null;

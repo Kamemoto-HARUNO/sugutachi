@@ -14,7 +14,7 @@ class DirectMessageRetention
     {
         DB::table('dm_deletions')->insertOrIgnore(['subject_type' => 'message', 'subject_public_id' => $message->public_id, 'deleted_at' => now()]);
         app(MessageImages::class)->remove($message->attachment_key);
-        $message->update(['body_encrypted' => null, 'attachment_key' => null, 'attachment_mime' => null, 'attachment_size' => null, 'deleted_at' => now()]);
+        $message->update(['reactions' => null, 'body_encrypted' => null, 'attachment_key' => null, 'attachment_mime' => null, 'attachment_size' => null, 'deleted_at' => now()]);
         DB::table('direct_message_deliveries')->where('message_id', $message->id)->where('status', 'pending')->update(['status' => 'suppressed']);
     }
 

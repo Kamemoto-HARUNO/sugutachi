@@ -81,6 +81,7 @@ class BookingMessage extends Model
     protected function casts(): array
     {
         return [
+            'reactions' => 'array',
             'detected_contact_exchange' => 'boolean',
             'attachment_size_bytes' => 'integer',
             'sent_at' => 'datetime',
