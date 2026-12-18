@@ -181,6 +181,7 @@ Route::middleware('auth:sanctum')->group(function (): void {
     Route::get('/support/tickets/{ticket:public_id}', [SupportTicketController::class, 'show']);
     Route::post('/support/tickets/{ticket:public_id}/messages', [SupportTicketController::class, 'message']);
     Route::post('/push-subscriptions', [PushSubscriptionController::class, 'store']);
+    Route::post('/push-subscriptions/test', [PushSubscriptionController::class, 'test'])->middleware('throttle:3,1,push-test');
     Route::delete('/push-subscriptions/current', [PushSubscriptionController::class, 'destroyCurrent']);
     Route::delete('/push-subscriptions/{pushSubscription}', [PushSubscriptionController::class, 'destroy']);
     Route::get('/accounts/blocks', [AccountBlockController::class, 'index']);

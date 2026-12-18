@@ -106,7 +106,8 @@ export function NotificationProvider({ children }: PropsWithChildren) {
         if (!pushConfigPromiseRef.current) {
             pushConfigPromiseRef.current = apiRequest<ServiceMetaResponse>('/service-meta')
                 .then((payload) => {
-                    const publicKey = payload.data.push?.web_push_public_key ?? null;
+                    const push = payload.data.push;
+                    const publicKey = push?.web_push_enabled ? push.web_push_public_key : null;
                     setPushPublicKey(publicKey);
                     setIsPushConfigReady(true);
 
@@ -178,7 +179,7 @@ export function NotificationProvider({ children }: PropsWithChildren) {
         setIsPushLoading(true);
 
         try {
-            const publicKey = await loadPushConfig();
+            const publicKey = pushPublicKey ?? await loadPushConfig();
 
             if (!publicKey) {
                 throw new Error('プッシュ通知のサーバ設定がまだ完了していません。');
@@ -203,7 +204,7 @@ export function NotificationProvider({ children }: PropsWithChildren) {
         } finally {
             setIsPushLoading(false);
         }
-    }, [account?.public_id, isAuthenticated, loadPushConfig, token]);
+    }, [account?.public_id, isAuthenticated, loadPushConfig, pushPublicKey, token]);
 
     const disablePushNotifications = useCallback(async () => {
         const accountPublicId = account?.public_id ?? null;

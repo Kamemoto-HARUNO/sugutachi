@@ -1,4 +1,4 @@
-import { apiRequest } from './api';
+import { ApiError, apiRequest } from './api';
 
 export type BrowserPushPermission = NotificationPermission | 'unsupported';
 
@@ -79,6 +79,25 @@ export async function syncPushSubscriptionToServer(token: string, subscription: 
             permission_status: 'granted',
         },
     });
+}
+
+export async function sendTestPush(token: string): Promise<void> {
+    const subscription = await getBrowserPushSubscription();
+    if (!subscription || getPushPermission() !== 'granted') {
+        throw new ApiError(409, 'この端末の通知登録が見つかりません。通知をいったん停止してから再度有効にしてください。');
+    }
+
+    // Identify the existing registration without posting a delivery URL or key.
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(subscription.endpoint));
+    const endpointHash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    const result = await apiRequest<{ data: { accepted: boolean } }>('/push-subscriptions/test', {
+        method: 'POST',
+        token,
+        body: { endpoint_hash: endpointHash },
+    });
+    if (!result?.data?.accepted) {
+        throw new Error('配信サービスの受け付けを確認できませんでした。');
+    }
 }
 
 export async function revokePushSubscriptionOnServer(token: string, endpoint: string): Promise<void> {
