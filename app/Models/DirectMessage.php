@@ -19,7 +19,7 @@ class DirectMessage extends Model
 
     protected function casts(): array
     {
-        return ['body_encrypted' => 'encrypted', 'attachment_key' => 'encrypted', 'sent_at' => 'datetime', 'read_at' => 'datetime', 'expires_at' => 'datetime', 'deleted_at' => 'datetime'];
+        return ['reactions' => 'array', 'body_encrypted' => 'encrypted', 'attachment_key' => 'encrypted', 'sent_at' => 'datetime', 'read_at' => 'datetime', 'expires_at' => 'datetime', 'deleted_at' => 'datetime'];
     }
 
     public function scopeVisibleContent($query)

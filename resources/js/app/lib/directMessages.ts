@@ -26,6 +26,7 @@ export interface DmThread {
     first_reply_at: string | null;
 }
 export interface DmMessage {
+    reactions: import("./messageReactions").Reactions | null;
     public_id: string;
     cursor: number;
     sender_role: MessageRole;

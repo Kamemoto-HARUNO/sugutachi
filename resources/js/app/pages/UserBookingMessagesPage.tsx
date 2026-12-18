@@ -1,3 +1,4 @@
+import { MessageReactions } from '../components/messages/MessageReactions';
 import { ReadVisibleMessage } from '../components/messages/ReadVisibleMessage';
 import { BookingConversationDetails } from '../components/messages/BookingConversationDetails';
 import { ConversationHeader } from '../components/messages/ConversationHeader';
@@ -594,38 +595,48 @@ export function UserBookingMessagesPage() {
                                         message.is_own ? 'justify-end' : 'justify-start',
                                     ].join(' ')}
                                 >
-                                    <div className="max-w-[min(100%,38rem)] space-y-2">
-                                        <div
-                                            className={[
-                                                'rounded-[24px] px-4 py-4 shadow-[0_10px_24px_rgba(23,32,43,0.08)]',
-                                                message.is_own
-                                                    ? 'bg-[#17202b] text-white'
-                                                    : 'bg-[#f8f4ed] text-[#17202b]',
-                                            ].join(' ')}
+                                    <div className="min-w-0 max-w-[min(calc(100%-2.25rem),38rem)] space-y-2">
+                                        <MessageReactions
+                                            role="user"
+                                            token={token}
+                                            path={`/bookings/${publicId}/messages/${message.id}`}
+                                            reactions={message.reactions}
+                                            own={!!message.is_own}
+                                            enabled={canSendMessages && message.moderation_status !== 'blocked'}
+                                            deleted={message.is_deleted}
                                         >
-                                            {isDeletedImageMessage ? (
-                                                <p className="text-sm leading-[160%] opacity-80">（画像が削除されました）</p>
-                                            ) : isImageMessage ? (
-                                                <div className="space-y-3">
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => {
-                                                            setExpandedImage(message);
-                                                        }}
-                                                        className="block w-full cursor-zoom-in"
-                                                    >
-                                                        <img
-                                                            src={message.attachment_url ?? undefined}
-                                                            alt={message.attachment_original_name ?? '送信画像'}
-                                                            className="max-h-[26rem] w-full rounded-[18px] object-cover"
-                                                        />
-                                                    </button>
-                                                    {message.body ? <p className="text-sm leading-[160%]">{message.body}</p> : null}
-                                                </div>
-                                            ) : (
-                                                <p className="text-sm leading-[160%]">{message.body}</p>
-                                            )}
-                                        </div>
+                                            <div
+                                                className={[
+                                                    'rounded-[24px] px-4 py-4 [overflow-wrap:anywhere] shadow-[0_10px_24px_rgba(23,32,43,0.08)]',
+                                                    message.is_own
+                                                        ? 'bg-[#17202b] text-white'
+                                                        : 'bg-[#f8f4ed] text-[#17202b]',
+                                                ].join(' ')}
+                                            >
+                                                {isDeletedImageMessage ? (
+                                                    <p className="text-sm leading-[160%] opacity-80">（画像が削除されました）</p>
+                                                ) : isImageMessage ? (
+                                                    <div className="space-y-3">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setExpandedImage(message);
+                                                            }}
+                                                            className="block w-full cursor-zoom-in"
+                                                        >
+                                                            <img
+                                                                src={message.attachment_url ?? undefined}
+                                                                alt={message.attachment_original_name ?? '送信画像'}
+                                                                className="max-h-[26rem] w-full rounded-[18px] object-cover"
+                                                            />
+                                                        </button>
+                                                        {message.body ? <p className="text-sm leading-[160%]">{message.body}</p> : null}
+                                                    </div>
+                                                ) : (
+                                                    <p className="text-sm leading-[160%]">{message.body}</p>
+                                                )}
+                                            </div>
+                                        </MessageReactions>
 
                                         <div className={`flex flex-wrap items-center gap-3 px-1 text-xs ${message.is_own ? 'justify-end text-slate-400' : 'text-[#7a7066]'}`}>
                                             <span>

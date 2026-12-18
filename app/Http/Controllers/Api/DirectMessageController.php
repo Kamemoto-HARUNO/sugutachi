@@ -14,6 +14,8 @@ use App\Services\DirectMessages\ParticipantPresenter;
 use App\Services\DirectMessages\RelationshipPolicy;
 use App\Services\DirectMessages\SystemNotice;
 use App\Services\Notifications\NotificationInbox;
+use App\Support\MessageReaction;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
@@ -96,6 +98,21 @@ class DirectMessageController extends Controller
         $selected->each(fn ($m) => $m->setRelation('thread', $thread));
 
         return response()->json(['data' => $selected->map(fn ($m) => $this->messages->messageData($m, $role)), 'meta' => ['thread' => $this->messages->threadData($thread, $role), 'has_more' => $rows->count() > 50, 'oldest_cursor' => $selected->first()?->id, 'latest_cursor' => $selected->last()?->id]]);
+    }
+
+    public function reaction(Request $request, string $role, DirectMessageThread $thread, DirectMessage $message): JsonResponse
+    {
+        $this->messages->authorize($request->user(), $role, $thread);
+
+        return DB::transaction(function () use ($request, $role, $thread, $message) {
+            $this->policy->lock($thread->relationship->user_account_id, $thread->relationship->therapist_account_id);
+            abort_unless($this->messages->canSend($thread->refresh()), 409, 'このDMにはリアクションできません。');
+            $message = $thread->messages()->whereKey($message->id)->lockForUpdate()->firstOrFail();
+            $message->setRelation('thread', $thread);
+            abort_unless($message->isVisible(), 404);
+
+            return MessageReaction::update($request, $message, $role);
+        });
     }
 
     public function states(Request $request, string $role, DirectMessageThread $thread)
