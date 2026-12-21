@@ -12,6 +12,7 @@ import { primaryButton, secondaryButton } from '../components/booking/Availabili
 import { BookingIcon } from '../components/booking/BookingIcon';
 import { BookingFlowLayout } from '../layouts/BookingFlowLayout';
 import { LoadingScreen } from '../components/LoadingScreen';
+import { userVerificationPath, verificationState } from '../lib/userVerification';
 import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useToast } from '../hooks/useToast';
@@ -178,10 +179,7 @@ export function UserBookingQuotePage() {
     const pendingScheduledRequestPath = pendingScheduledRequest
         ? `/user/bookings/${pendingScheduledRequest.public_id}`
         : '/user/bookings';
-    const isUserVerificationReady = Boolean(
-        account?.latest_identity_verification?.status === 'approved' &&
-            account.latest_identity_verification.is_age_verified,
-    );
+    const { ready: isUserVerificationReady, action: verificationAction } = verificationState(account?.latest_identity_verification);
 
     useEffect(() => {
         let isMounted = true;
@@ -434,8 +432,8 @@ export function UserBookingQuotePage() {
                 <section className={requestPanel}>
                     <h2 className="text-lg font-bold">本人確認・年齢確認が必要です</h2>
                     <p>承認が完了すると、見積もりの確認と予約の依頼ができます。</p>
-                    <Link to="/user/identity-verification" className={primaryButton + ' w-full'}>
-                        本人確認・年齢確認へ進む
+                    <Link to={userVerificationPath(therapistId)} className={primaryButton + ' w-full'}>
+                        {verificationAction}
                     </Link>
                 </section>
             </BookingFlowLayout>

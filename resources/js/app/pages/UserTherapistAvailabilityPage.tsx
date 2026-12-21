@@ -12,6 +12,7 @@ import { AddressEditor } from '../components/location/AddressEditor';
 import { AddressPrivacyNotice } from '../components/location/AddressPrivacyNotice';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { LoadingScreen } from '../components/LoadingScreen';
+import { userVerificationPath, verificationState } from '../lib/userVerification';
 import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useToastOnMessage } from '../hooks/useToastOnMessage';
@@ -447,10 +448,7 @@ export function UserTherapistAvailabilityPage() {
         : null;
     const pendingScheduledRequest =
         availability?.pending_scheduled_request ?? therapistDetail?.pending_scheduled_request ?? null;
-    const isUserVerificationReady = Boolean(
-        account?.latest_identity_verification?.status === 'approved' &&
-            account.latest_identity_verification.is_age_verified,
-    );
+    const { ready: isUserVerificationReady, action: verificationAction } = verificationState(account?.latest_identity_verification);
     const pendingScheduledRequestPath = pendingScheduledRequest
         ? `/user/bookings/${pendingScheduledRequest.public_id}`
         : '/user/bookings';
@@ -905,8 +903,8 @@ export function UserTherapistAvailabilityPage() {
                                 )}
                             </div>
                             {!isUserVerificationReady ? (
-                                <Link to="/user/identity-verification" className={primaryButton + ' w-full'}>
-                                    本人確認へ進む
+                                <Link to={userVerificationPath(publicId)} className={primaryButton + ' w-full'}>
+                                    {verificationAction}
                                 </Link>
                             ) : requestPath ? (
                                 <Link to={requestPath} className={primaryButton + ' w-full'}>

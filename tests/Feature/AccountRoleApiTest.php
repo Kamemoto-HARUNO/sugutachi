@@ -88,6 +88,7 @@ class AccountRoleApiTest extends TestCase
         $this->assertDatabaseHas('user_profiles', [
             'account_id' => $account->id,
             'profile_status' => UserProfile::STATUS_INCOMPLETE,
+            'disclose_sensitive_profile_to_therapist' => true,
         ]);
         $this->assertSame(1, Account::query()->where('email', $account->email)->count());
     }
@@ -118,5 +119,6 @@ class AccountRoleApiTest extends TestCase
 
         $this->assertSame(1, $account->fresh()->roleAssignments()->where('role', 'user')->count());
         $this->assertSame(1, $account->fresh()->userProfile()->count());
+        $this->assertFalse($account->fresh()->userProfile->disclose_sensitive_profile_to_therapist);
     }
 }

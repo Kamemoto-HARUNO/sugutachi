@@ -22,6 +22,7 @@ import {
     ReviewCard,
 } from '../components/discovery/ProfileSections';
 import { LoadingScreen } from '../components/LoadingScreen';
+import { userVerificationPath, verificationState } from '../lib/userVerification';
 import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useToast } from '../hooks/useToast';
@@ -352,10 +353,7 @@ export function UserTherapistDetailPage() {
         }
     };
     const requestUserMode = (purpose: string, path = detailReturnPath) => setUserModeRequest({ path, purpose });
-    const isUserVerificationReady = Boolean(
-        account?.latest_identity_verification?.status === 'approved' &&
-            account.latest_identity_verification.is_age_verified,
-    );
+    const { ready: isUserVerificationReady, action: verificationAction } = verificationState(account?.latest_identity_verification);
     const pendingScheduledRequest = canUseUserFlows ? (therapistDetail?.pending_scheduled_request ?? null) : null;
     const pendingScheduledRequestPath = pendingScheduledRequest
         ? `/user/bookings/${pendingScheduledRequest.public_id}`
@@ -1123,8 +1121,8 @@ export function UserTherapistDetailPage() {
             );
         if (!isUserVerificationReady)
             return (
-                <Link to="/user/identity-verification" className={primaryStyle}>
-                    本人確認へ進む
+                <Link to={userVerificationPath(publicId)} className={primaryStyle}>
+                    {verificationAction}
                 </Link>
             );
         if (!selectedAddress)
@@ -1439,8 +1437,8 @@ export function UserTherapistDetailPage() {
                                 ログインして表示条件を確認
                             </Link>
                         ) : privatePhotoSummary.requires_identity_verification ? (
-                            <Link to="/identity-verification" className={secondaryButton + ' w-full'}>
-                                本人確認を完了する
+                            <Link to={canUseUserFlows ? userVerificationPath(publicId) : '/identity-verification'} className={secondaryButton + ' w-full'}>
+                                {canUseUserFlows ? verificationAction : '本人確認を完了する'}
                             </Link>
                         ) : privatePhotoSummary.next_available_at ? (
                             <div className="rounded-[20px] border border-[#eadfce] bg-white px-4 py-4 text-sm leading-7 text-[#5f564a]">
