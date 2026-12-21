@@ -252,6 +252,25 @@ class UserProfileApiTest extends TestCase
             ->assertJsonPath('data.gender_identity', 'cis_male');
     }
 
+    public function test_new_profile_allows_opt_out_and_keeps_it_when_other_fields_change(): void
+    {
+        $account = Account::factory()->create();
+        $token = $account->createToken('api')->plainTextToken;
+        $account->userProfile()->firstOrCreate(['account_id' => $account->id]);
+
+        $this->withToken($token)->getJson('/api/me/user-profile')
+            ->assertOk()
+            ->assertJsonPath('data.disclose_sensitive_profile_to_therapist', true);
+
+        $this->withToken($token)->putJson('/api/me/user-profile', [
+            'disclose_sensitive_profile_to_therapist' => false,
+        ])->assertOk()->assertJsonPath('data.disclose_sensitive_profile_to_therapist', false);
+
+        $this->withToken($token)->putJson('/api/me/user-profile', ['height_cm' => 170])
+            ->assertOk()
+            ->assertJsonPath('data.disclose_sensitive_profile_to_therapist', false);
+    }
+
     public function test_account_can_update_sensitive_disclosure_without_full_profile(): void
     {
         $account = Account::factory()->create(['public_id' => 'acc_sensitive_profile']);

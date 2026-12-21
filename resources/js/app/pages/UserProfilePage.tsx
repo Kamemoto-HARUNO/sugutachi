@@ -1,11 +1,15 @@
-import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { LoadingScreen } from '../components/LoadingScreen';
 import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { formatRoleLabel, getActiveRoles, roleBadgeClass } from '../lib/account';
 import { ApiError, apiRequest, unwrapData } from '../lib/api';
-import { formatJstDateTime } from '../lib/datetime';
+import { BookingFlowLayout } from '../layouts/BookingFlowLayout';
+import { BookingIcon } from '../components/booking/BookingIcon';
+import { AvailabilitySelect, primaryButton, secondaryButton } from '../components/booking/AvailabilityWeek';
+import { PhotoPicker } from '../components/account/PhotoPicker';
+import { userVerificationPath, verificationState } from '../lib/userVerification';
 import { toDisplayPhoneNumber, toDomesticDigits, toE164PhoneNumber } from '../lib/phone';
 import { formatRejectionReason } from '../lib/therapist';
 import type {
@@ -72,13 +76,23 @@ interface UserProfileFormState {
     disclose_sensitive_profile_to_therapist: boolean;
 }
 
-interface ProfileSetupItem {
-    key: string;
-    label: string;
-    description: string;
-    isComplete: boolean;
-    actionLabel: string;
-    actionTo: string;
+const panel = 'space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5';
+const field =
+    'mt-1.5 block min-h-12 min-w-0 w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-base font-normal text-slate-900 focus:border-emerald-700';
+const tabs = ['基本情報', '体格・希望', '写真'] as const;
+
+function Feedback({ error, success }: { error: string | null; success: string | null }) {
+    if (error)
+        return (
+            <p role="alert" className="rounded-xl bg-red-50 p-3 text-red-800">
+                {error}
+            </p>
+        );
+    return success ? (
+        <p role="status" className="rounded-xl bg-emerald-50 p-3 text-emerald-800">
+            {success}
+        </p>
+    ) : null;
 }
 
 function emptyUserProfileForm(): UserProfileFormState {
@@ -92,7 +106,7 @@ function emptyUserProfileForm(): UserProfileFormState {
         health_notes: '',
         sexual_orientation: '',
         gender_identity: '',
-        disclose_sensitive_profile_to_therapist: false,
+        disclose_sensitive_profile_to_therapist: true,
     };
 }
 
@@ -179,7 +193,7 @@ function profileStatusLabel(status: string | null): string {
         case 'incomplete':
             return '入力途中';
         default:
-            return '未作成';
+            return '未入力';
     }
 }
 
@@ -189,32 +203,6 @@ function profileStatusTone(status: string | null): string {
             return 'bg-[#e9f4ea] text-[#24553a]';
         case 'incomplete':
             return 'bg-[#fff2dd] text-[#8b5a16]';
-        default:
-            return 'bg-[#f1efe8] text-[#48505a]';
-    }
-}
-
-function verificationLabel(status: string | null | undefined): string {
-    switch (status) {
-        case 'approved':
-            return '承認済み';
-        case 'pending':
-            return '審査中';
-        case 'rejected':
-            return '差し戻し';
-        default:
-            return '未提出';
-    }
-}
-
-function verificationTone(status: string | null | undefined): string {
-    switch (status) {
-        case 'approved':
-            return 'bg-[#e9f4ea] text-[#24553a]';
-        case 'pending':
-            return 'bg-[#fff2dd] text-[#8b5a16]';
-        case 'rejected':
-            return 'bg-[#f7e7e3] text-[#8c4738]';
         default:
             return 'bg-[#f1efe8] text-[#48505a]';
     }
@@ -246,23 +234,6 @@ function photoStatusTone(status: string): string {
     }
 }
 
-function formatDateTime(value: string | null): string {
-    return formatJstDateTime(value, {
-        month: 'numeric',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-    }) ?? '未設定';
-}
-
-function formatFileSize(sizeBytes: number): string {
-    if (sizeBytes < 1024 * 1024) {
-        return `${Math.max(1, Math.round(sizeBytes / 1024))}KB`;
-    }
-
-    return `${(sizeBytes / (1024 * 1024)).toFixed(1)}MB`;
-}
-
 function formatPlaceType(placeType: ServiceAddress['place_type']): string {
     switch (placeType) {
         case 'home':
@@ -292,28 +263,27 @@ async function uploadProfilePhotoTempFile(token: string, file: File): Promise<Te
 
 function PhotoStrip({
     isDeletingPhotoId,
+    disabled,
     onDelete,
     photos,
 }: {
     isDeletingPhotoId: number | null;
+    disabled: boolean;
     onDelete: (photoId: number) => void;
     photos: SelfProfilePhotoSummary[];
 }) {
     if (photos.length === 0) {
         return (
             <div className="rounded-[20px] border border-dashed border-[#d8c9b2] bg-[#fffaf3] px-4 py-5 text-sm leading-7 text-[#68707a]">
-                まだプロフィール写真はありません。顔が分かる写真を追加しておくと、相手に安心感が伝わりやすくなります。
+                まだプロフィール写真はありません。
             </div>
         );
     }
 
     return (
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             {photos.map((photo) => (
-                <article
-                    key={photo.id}
-                    className="overflow-hidden rounded-[22px] border border-[#ebe2d3] bg-[#fffcf7]"
-                >
+                <article key={photo.id} className="overflow-hidden rounded-[22px] border border-[#ebe2d3] bg-[#fffcf7]">
                     <div className="aspect-[1.1] bg-[#efe7d9]">
                         {photo.url ? (
                             <img src={photo.url} alt="" className="h-full w-full object-cover" />
@@ -323,12 +293,11 @@ function PhotoStrip({
                             </div>
                         )}
                     </div>
-                    <div className="space-y-2 px-4 py-4 text-sm text-[#48505a]">
+                    <div className="space-y-2 p-2 text-sm text-[#48505a]">
                         <div className="flex flex-wrap items-center gap-2">
-                            <span className="rounded-full bg-[#f5efe4] px-3 py-1 text-xs font-semibold text-[#48505a]">
-                                {photo.usage_type === 'account_profile' ? '共通プロフィール' : 'タチキャスト用'}
-                            </span>
-                            <span className={`rounded-full px-3 py-1 text-xs font-semibold ${photoStatusTone(photo.status)}`}>
+                            <span
+                                className={`rounded-full px-3 py-1 text-xs font-semibold ${photoStatusTone(photo.status)}`}
+                            >
                                 {photoStatusLabel(photo.status)}
                             </span>
                         </div>
@@ -340,8 +309,8 @@ function PhotoStrip({
                         <button
                             type="button"
                             onClick={() => onDelete(photo.id)}
-                            disabled={isDeletingPhotoId === photo.id}
-                            className="inline-flex items-center rounded-full border border-[#d9c9ae] px-3 py-2 text-xs font-semibold text-[#17202b] transition hover:bg-[#fff8ee] disabled:cursor-not-allowed disabled:opacity-60"
+                            disabled={disabled}
+                            className="inline-flex items-center rounded-full border border-[#d9c9ae] min-h-11 w-full justify-center px-3 py-2 text-sm font-semibold text-red-800 transition hover:bg-[#fff8ee] disabled:cursor-not-allowed disabled:opacity-60"
                         >
                             {isDeletingPhotoId === photo.id ? '削除中...' : '削除'}
                         </button>
@@ -355,7 +324,7 @@ function PhotoStrip({
 export function UserProfilePage() {
     const { account, refreshAccount, token } = useAuth();
     const [meProfile, setMeProfile] = useState<MeProfileRecord | null>(null);
-    const [serviceAddresses, setServiceAddresses] = useState<ServiceAddress[]>([]);
+    const [serviceAddresses, setServiceAddresses] = useState<ServiceAddress[] | null>(null);
     const [userProfile, setUserProfile] = useState<UserProfileRecord | null>(null);
     const [displayName, setDisplayName] = useState('');
     const [phoneE164, setPhoneE164] = useState('');
@@ -368,7 +337,7 @@ export function UserProfilePage() {
     const [commonSuccess, setCommonSuccess] = useState<string | null>(null);
     const [userSuccess, setUserSuccess] = useState<string | null>(null);
     const [photoFile, setPhotoFile] = useState<File | null>(null);
-    const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
+    const [tab, setTab] = useState<(typeof tabs)[number]>('基本情報');
     const [isDeletingPhotoId, setIsDeletingPhotoId] = useState<number | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const [isSavingCommon, setIsSavingCommon] = useState(false);
@@ -389,12 +358,12 @@ export function UserProfilePage() {
             const [meProfilePayload, userProfilePayload, serviceAddressesPayload] = await Promise.all([
                 apiRequest<ApiEnvelope<MeProfileRecord>>('/me/profile', { token }),
                 apiRequest<ApiEnvelope<UserProfileRecord | null>>('/me/user-profile', { token }),
-                apiRequest<ApiEnvelope<ServiceAddress[]>>('/me/service-addresses', { token }),
+                apiRequest<ApiEnvelope<ServiceAddress[]>>('/me/service-addresses', { token }).catch(() => null),
             ]);
 
             const nextMeProfile = unwrapData(meProfilePayload);
             const nextUserProfile = unwrapData(userProfilePayload);
-            const nextServiceAddresses = unwrapData(serviceAddressesPayload);
+            const nextServiceAddresses = serviceAddressesPayload ? unwrapData(serviceAddressesPayload) : null;
 
             setMeProfile(nextMeProfile);
             setUserProfile(nextUserProfile);
@@ -405,9 +374,7 @@ export function UserProfilePage() {
             setPageError(null);
         } catch (requestError) {
             const message =
-                requestError instanceof ApiError
-                    ? requestError.message
-                    : 'プロフィール情報の取得に失敗しました。';
+                requestError instanceof ApiError ? requestError.message : 'プロフィール情報の取得に失敗しました。';
 
             setPageError(message);
         } finally {
@@ -425,118 +392,15 @@ export function UserProfilePage() {
         [meProfile],
     );
     const defaultServiceAddress = useMemo(
-        () => serviceAddresses.find((address) => address.is_default) ?? null,
+        () => serviceAddresses?.find((address) => address.is_default) ?? null,
         [serviceAddresses],
     );
-    const hasReadyPhoto = useMemo(
-        () => accountProfilePhotos.some((photo) => photo.status === 'approved' || photo.status === 'pending'),
-        [accountProfilePhotos],
-    );
-    const profileSetupItems = useMemo<ProfileSetupItem[]>(() => ([
-        {
-            key: 'identity',
-            label: '本人確認・年齢確認',
-            description: meProfile?.latest_identity_verification?.status === 'rejected'
-                ? '差し戻しがあるため、再提出して承認待ちへ戻します。'
-                : '未成年の利用防止とトラブル時の対応のため、予約前に必ず完了してください。',
-            isComplete: meProfile?.latest_identity_verification?.status === 'approved'
-                && meProfile?.latest_identity_verification?.is_age_verified === true,
-            actionLabel: meProfile?.latest_identity_verification?.status === 'approved' ? '状況を見る' : '提出する',
-            actionTo: '/user/identity-verification',
-        },
-        {
-            key: 'profile',
-            label: '利用者プロフィール',
-            description: '体格や希望条件を入れておくと、見積もりとマッチングが安定します。',
-            isComplete: userProfile?.profile_status === 'active',
-            actionLabel: 'プロフィールを整える',
-            actionTo: '/user/profile',
-        },
-        {
-            key: 'photo',
-            label: 'プロフィール写真',
-            description: hasReadyPhoto
-                ? '公開中または確認中の写真があります。'
-                : '共通プロフィール写真を追加して、相手に安心感を伝えます。',
-            isComplete: hasReadyPhoto,
-            actionLabel: '写真を確認する',
-            actionTo: '/user/profile',
-        },
-        {
-            key: 'address',
-            label: '待ち合わせ場所',
-            description: defaultServiceAddress
-                ? 'デフォルトの待ち合わせ場所が設定されています。'
-                : '来てほしい場所を先に登録しておくと予約が早く進みます。',
-            isComplete: defaultServiceAddress !== null,
-            actionLabel: defaultServiceAddress ? '住所を確認する' : '住所を追加する',
-            actionTo: '/user/service-addresses',
-        },
-    ]), [defaultServiceAddress, hasReadyPhoto, meProfile?.latest_identity_verification?.status, userProfile?.profile_status]);
-
-    useEffect(() => {
-        if (!photoFile) {
-            setPhotoPreviewUrl((currentUrl) => {
-                if (currentUrl) {
-                    URL.revokeObjectURL(currentUrl);
-                }
-
-                return null;
-            });
-
-            return;
-        }
-
-        const nextPreviewUrl = URL.createObjectURL(photoFile);
-
-        setPhotoPreviewUrl((currentUrl) => {
-            if (currentUrl) {
-                URL.revokeObjectURL(currentUrl);
-            }
-
-            return nextPreviewUrl;
-        });
-
-        return () => {
-            URL.revokeObjectURL(nextPreviewUrl);
-        };
-    }, [photoFile]);
 
     function updateUserForm<K extends keyof UserProfileFormState>(key: K, value: UserProfileFormState[K]) {
         setUserForm((current) => ({
             ...current,
             [key]: value,
         }));
-    }
-
-    function handlePhotoFileChange(event: ChangeEvent<HTMLInputElement>) {
-        const nextFile = event.target.files?.[0] ?? null;
-
-        if (!nextFile) {
-            setPhotoFile(null);
-            setPhotoError(null);
-            return;
-        }
-
-        const allowedMimeTypes = ['image/jpeg', 'image/png', 'image/webp'];
-
-        if (!allowedMimeTypes.includes(nextFile.type)) {
-            setPhotoFile(null);
-            setPhotoSuccess(null);
-            setPhotoError('jpg / png / webp の画像を選択してください。');
-            return;
-        }
-
-        if (nextFile.size > 10 * 1024 * 1024) {
-            setPhotoFile(null);
-            setPhotoSuccess(null);
-            setPhotoError('画像サイズは10MB以下にしてください。');
-            return;
-        }
-
-        setPhotoError(null);
-        setPhotoSuccess(null);
-        setPhotoFile(nextFile);
     }
 
     async function handleCommonSave(event: FormEvent<HTMLFormElement>) {
@@ -573,12 +437,12 @@ export function UserProfilePage() {
             setDisplayName(nextProfile.display_name ?? '');
             setPhoneE164(toDisplayPhoneNumber(nextProfile.phone_e164));
             setCommonSuccess('共通プロフィールを更新しました。');
-            await refreshAccount();
+            await refreshAccount().catch(() =>
+                setCommonSuccess('保存しました。ほかの画面に反映されない場合は再読み込みしてください。'),
+            );
         } catch (requestError) {
             const message =
-                requestError instanceof ApiError
-                    ? requestError.message
-                    : '共通プロフィールの更新に失敗しました。';
+                requestError instanceof ApiError ? requestError.message : '共通プロフィールの更新に失敗しました。';
 
             setCommonError(message);
         } finally {
@@ -620,12 +484,12 @@ export function UserProfilePage() {
             setUserProfile(nextUserProfile);
             setUserForm(buildUserProfileForm(nextUserProfile));
             setUserSuccess('利用者プロフィールを更新しました。');
-            await refreshAccount();
+            await refreshAccount().catch(() =>
+                setUserSuccess('保存しました。ほかの画面に反映されない場合は再読み込みしてください。'),
+            );
         } catch (requestError) {
             const message =
-                requestError instanceof ApiError
-                    ? requestError.message
-                    : '利用者プロフィールの更新に失敗しました。';
+                requestError instanceof ApiError ? requestError.message : '利用者プロフィールの更新に失敗しました。';
 
             setUserError(message);
         } finally {
@@ -648,7 +512,7 @@ export function UserProfilePage() {
         try {
             const tempFile = await uploadProfilePhotoTempFile(token, photoFile);
 
-            await apiRequest<ApiEnvelope<SelfProfilePhotoSummary>>('/me/profile/photos', {
+            const payload = await apiRequest<ApiEnvelope<SelfProfilePhotoSummary>>('/me/profile/photos', {
                 method: 'POST',
                 token,
                 body: {
@@ -657,14 +521,13 @@ export function UserProfilePage() {
                 },
             });
 
-            await loadData();
+            const photo = unwrapData(payload);
+            setMeProfile((current) => current && { ...current, photos: [...current.photos, photo] });
             setPhotoFile(null);
             setPhotoSuccess('プロフィール写真を追加しました。すぐにアカウントへ反映されます。');
         } catch (requestError) {
             const message =
-                requestError instanceof ApiError
-                    ? requestError.message
-                    : 'プロフィール写真の追加に失敗しました。';
+                requestError instanceof ApiError ? requestError.message : 'プロフィール写真の追加に失敗しました。';
 
             setPhotoError(message);
         } finally {
@@ -688,13 +551,13 @@ export function UserProfilePage() {
                 token,
             });
 
-            await loadData();
+            setMeProfile(
+                (current) => current && { ...current, photos: current.photos.filter((photo) => photo.id !== photoId) },
+            );
             setPhotoSuccess('プロフィール写真を削除しました。');
         } catch (requestError) {
             const message =
-                requestError instanceof ApiError
-                    ? requestError.message
-                    : 'プロフィール写真の削除に失敗しました。';
+                requestError instanceof ApiError ? requestError.message : 'プロフィール写真の削除に失敗しました。';
 
             setPhotoError(message);
         } finally {
@@ -703,477 +566,371 @@ export function UserProfilePage() {
     }
 
     if (isLoading) {
-        return <LoadingScreen title="プロフィールを読み込み中" message="共通情報と利用者プロフィールをまとめています。" />;
+        return (
+            <LoadingScreen title="プロフィールを読み込み中" message="共通情報と利用者プロフィールをまとめています。" />
+        );
+    }
+
+    if (pageError || !meProfile) {
+        return (
+            <BookingFlowLayout title="利用者プロフィール" back="/user/dashboard" backLabel="マイページへ">
+                <section className={panel}>
+                    <p role="alert">{pageError ?? 'プロフィールを表示できません。'}</p>
+                    <button className={secondaryButton + ' w-full'} onClick={() => void loadData()}>
+                        再読み込み
+                    </button>
+                </section>
+            </BookingFlowLayout>
+        );
+    }
+
+    const verification = meProfile.latest_identity_verification;
+    const summary = verificationState(verification);
+    const ready = summary.ready;
+    const avatar = accountProfilePhotos.find((photo) => photo.status === 'approved' && photo.url);
+    const photoBusy = isUploadingPhoto || isDeletingPhotoId !== null;
+
+    function selectField(
+        key: keyof Pick<
+            UserProfileFormState,
+            'age_range' | 'body_type' | 'weight_range' | 'sexual_orientation' | 'gender_identity'
+        >,
+        label: string,
+        options: typeof ageOptions,
+    ) {
+        return (
+            <label className="min-w-0 font-semibold">
+                {label}
+                <AvailabilitySelect value={userForm[key]} onChange={(e) => updateUserForm(key, e.target.value)}>
+                    <option value="">未選択</option>
+                    {options.map((option) => (
+                        <option key={option.value} value={option.value}>
+                            {option.label}
+                        </option>
+                    ))}
+                </AvailabilitySelect>
+            </label>
+        );
     }
 
     return (
-        <div className="space-y-6">
-            <section className="rounded-[32px] bg-[linear-gradient(117deg,#17202b_0%,#243447_52%,#2b4158_100%)] p-7 text-white shadow-[0_24px_60px_rgba(15,23,42,0.22)]">
-                <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-                    <div className="space-y-3">
-                        <div className="flex flex-wrap items-center gap-2">
-                            <span className={`whitespace-nowrap rounded-full px-3 py-1 text-xs font-semibold ${profileStatusTone(userProfile?.profile_status ?? null)}`}>
-                                {profileStatusLabel(userProfile?.profile_status ?? null)}
-                            </span>
-                            <span className={`whitespace-nowrap rounded-full px-3 py-1 text-xs font-semibold ${verificationTone(meProfile?.latest_identity_verification?.status)}`}>
-                                本人確認 {verificationLabel(meProfile?.latest_identity_verification?.status)}
-                            </span>
-                        </div>
-                        <div className="space-y-2">
-                            <h1 className="text-3xl font-semibold">利用者プロフィール</h1>
-                            <p className="max-w-3xl text-sm leading-7 text-slate-300">
-                                共通アカウント情報と、見積もりやマッチングで使う利用者プロフィールをまとめて管理します。
-                                センシティブ項目の開示設定もここで調整できます。
-                            </p>
-                            {!(meProfile?.latest_identity_verification?.status === 'approved' && meProfile.latest_identity_verification.is_age_verified) ? (
-                                <p className="max-w-3xl text-sm leading-7 text-[#f3dec0]">
-                                    予約リクエストを送るには、本人確認・年齢確認の承認が必要です。まずは本人確認を完了してください。
-                                </p>
-                            ) : null}
-                        </div>
-                    </div>
-
-                    <div className="flex flex-wrap gap-3">
-                        <Link
-                            to="/user/service-addresses"
-                            className="inline-flex items-center rounded-full border border-white/15 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/8"
+        <BookingFlowLayout
+            title="利用者プロフィール"
+            back="/user/dashboard"
+            backLabel="マイページへ"
+            extra={
+                <Link className="py-3 text-sm font-semibold text-[#21664e]" to="/role-select">
+                    モード管理
+                </Link>
+            }
+        >
+            <div className="flex items-center gap-3 px-1">
+                <button
+                    type="button"
+                    aria-label="プロフィール写真を編集"
+                    onClick={() => setTab('写真')}
+                    className="relative grid size-16 shrink-0 place-items-center rounded-full bg-[#e1ebe6] text-[#21664e]"
+                >
+                    {avatar?.url ? (
+                        <img src={avatar.url} className="size-full rounded-full object-cover" alt="" />
+                    ) : (
+                        <BookingIcon name="person" className="size-8" />
+                    )}
+                    <span className="absolute -right-1 bottom-0 rounded-full border-2 border-white bg-[#21664e] p-1 text-white">
+                        <svg
+                            className="size-3"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            aria-hidden="true"
                         >
-                            待ち合わせ場所を管理
-                        </Link>
-                        <Link
-                            to="/role-select"
-                            className="inline-flex items-center rounded-full bg-[linear-gradient(168deg,#d2b179_0%,#b5894d_100%)] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:brightness-105"
+                            <path d="m3 16 13-13 5 5L8 21H3zM13 6l5 5" />
+                        </svg>
+                    </span>
+                </button>
+                <div className="min-w-0">
+                    <p className="truncate text-lg font-bold">{meProfile.display_name || '表示名を設定しましょう'}</p>
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+                        <span
+                            className={
+                                'rounded-lg px-2 py-1 font-semibold ' +
+                                profileStatusTone(userProfile?.profile_status ?? null)
+                            }
                         >
-                            モード管理
-                        </Link>
+                            体格 {profileStatusLabel(userProfile?.profile_status ?? null)}
+                        </span>
+                        <span className="text-slate-600">写真 {accountProfilePhotos.length}枚</span>
                     </div>
                 </div>
+            </div>
+
+            <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                <div className="flex flex-wrap items-center gap-2">
+                    <BookingIcon
+                        name={verification?.status === 'pending' ? 'clock' : 'shield'}
+                        className="size-5 text-[#21664e]"
+                    />
+                    <h2 className="font-bold">本人確認・年齢確認</h2>
+                    <span
+                        className={
+                            'ml-auto rounded-md px-2 py-1 text-xs font-bold ' +
+                            (ready ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900')
+                        }
+                    >
+                        {summary.label}
+                    </span>
+                </div>
+                {!ready && <p className="mt-2 text-[13px] leading-5 text-slate-600">{summary.message}</p>}
+                <Link
+                    to={userVerificationPath()}
+                    className={
+                        (ready || verification?.status === 'pending' ? secondaryButton : primaryButton) + ' mt-3 w-full'
+                    }
+                >
+                    {summary.action}
+                    <BookingIcon name="arrow" className="size-4" />
+                </Link>
             </section>
 
-            {pageError ? (
-                <section className="rounded-[24px] border border-[#f1d4b5] bg-[#fff4e8] px-5 py-4 text-sm text-[#9a4b35]">
-                    {pageError}
-                </section>
-            ) : null}
-
-            <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
-                <section className="space-y-6">
-                    <form
-                        onSubmit={handleCommonSave}
-                        className="space-y-5 rounded-[28px] bg-white p-6 shadow-[0_18px_36px_rgba(23,32,43,0.12)]"
+            <div
+                role="group"
+                aria-label="編集する項目"
+                className="grid grid-cols-3 gap-1 rounded-2xl bg-slate-200/80 p-1"
+            >
+                {tabs.map((item) => (
+                    <button
+                        type="button"
+                        key={item}
+                        aria-pressed={tab === item}
+                        onClick={() => setTab(item)}
+                        className="min-h-11 rounded-xl text-[13px] font-bold text-slate-600 aria-pressed:bg-white aria-pressed:text-[#21664e] aria-pressed:shadow-sm sm:text-sm"
                     >
-                        <div className="space-y-2">
-                            <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">共通アカウント情報</p>
-                            <h2 className="text-2xl font-semibold text-[#17202b]">共通アカウント情報</h2>
-                        </div>
-
-                        <div className="grid gap-5 md:grid-cols-2">
-                            <label className="space-y-2">
-                                <span className="text-sm font-semibold text-[#17202b]">表示名</span>
-                                <input
-                                    value={displayName}
-                                    onChange={(event) => setDisplayName(event.target.value)}
-                                    className="w-full rounded-[18px] border border-[#e4d7c2] bg-[#fffaf3] px-4 py-3 text-sm text-[#17202b] outline-none transition focus:border-[#c6a16a]"
-                                    placeholder="アプリ内に表示する名前"
-                                />
-                            </label>
-
-                            <label className="space-y-2">
-                                <span className="text-sm font-semibold text-[#17202b]">電話番号</span>
-                                <input
-                                    value={phoneE164}
-                                    onChange={(event) => setPhoneE164(toDomesticDigits(event.target.value))}
-                                    inputMode="numeric"
-                                    pattern="[0-9]*"
-                                    maxLength={11}
-                                    className="w-full rounded-[18px] border border-[#e4d7c2] bg-[#fffaf3] px-4 py-3 text-sm text-[#17202b] outline-none transition focus:border-[#c6a16a]"
-                                    placeholder="08012345678"
-                                />
-                                <p className="text-xs text-[#7a7066]">ハイフンなしの数字だけで入力してください。変更すると電話認証状態は未確認に戻ります。</p>
-                            </label>
-                        </div>
-
-                        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-                            <div className="rounded-[20px] bg-[#f8f4ed] px-4 py-4">
-                                <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">メールアドレス</p>
-                                <p className="mt-2 text-sm font-semibold text-[#17202b] break-all">{meProfile?.email ?? '未設定'}</p>
-                            </div>
-                            <div className="rounded-[20px] bg-[#f8f4ed] px-4 py-4">
-                                <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">電話認証</p>
-                                <p className="mt-2 text-sm font-semibold text-[#17202b]">
-                                    {meProfile?.phone_verified_at ? '確認済み' : '未確認'}
-                                </p>
-                            </div>
-                            <div className="rounded-[20px] bg-[#f8f4ed] px-4 py-4">
-                                <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">有効ロール</p>
-                                <div className="mt-2 flex flex-wrap gap-2">
-                                    {activeRoles.map((role) => (
-                                        <span key={role} className={roleBadgeClass(role, false)}>
-                                            {formatRoleLabel(role)}
-                                        </span>
-                                    ))}
-                                </div>
-                            </div>
-                            <div className="rounded-[20px] bg-[#f8f4ed] px-4 py-4">
-                                <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">年齢確認</p>
-                                <p className="mt-2 text-sm font-semibold text-[#17202b]">
-                                    {meProfile?.latest_identity_verification?.is_age_verified ? '確認済み' : '未確認'}
-                                </p>
-                            </div>
-                        </div>
-
-                        {commonError ? (
-                            <div className="rounded-[20px] border border-[#f1d4b5] bg-[#fff4e8] px-4 py-3 text-sm text-[#9a4b35]">
-                                {commonError}
-                            </div>
-                        ) : null}
-
-                        {commonSuccess ? (
-                            <div className="rounded-[20px] border border-[#cfe5d5] bg-[#edf8f0] px-4 py-3 text-sm text-[#24553a]">
-                                {commonSuccess}
-                            </div>
-                        ) : null}
-
-                        <button
-                            type="submit"
-                            disabled={isSavingCommon}
-                            className="inline-flex items-center rounded-full bg-[linear-gradient(168deg,#d2b179_0%,#b5894d_100%)] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60"
-                        >
-                            {isSavingCommon ? '保存中...' : '共通情報を保存する'}
-                        </button>
-                    </form>
-
-                    <form
-                        onSubmit={handleUserProfileSave}
-                        className="space-y-5 rounded-[28px] bg-white p-6 shadow-[0_18px_36px_rgba(23,32,43,0.12)]"
-                    >
-                        <div className="space-y-2">
-                            <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">利用者プロフィール</p>
-                            <h2 className="text-2xl font-semibold text-[#17202b]">利用者プロフィール</h2>
-                            <p className="text-sm leading-7 text-[#68707a]">
-                                動的料金やタチキャストへの開示設定で使う項目です。必須項目がそろうとプロフィールは入力完了になります。
-                            </p>
-                        </div>
-
-                        <div className="grid gap-5 md:grid-cols-2">
-                            <label className="space-y-2">
-                                <span className="text-sm font-semibold text-[#17202b]">年齢帯</span>
-                                <select
-                                    value={userForm.age_range}
-                                    onChange={(event) => updateUserForm('age_range', event.target.value)}
-                                    className="w-full rounded-[18px] border border-[#e4d7c2] bg-[#fffaf3] px-4 py-3 text-sm text-[#17202b] outline-none transition focus:border-[#c6a16a]"
-                                >
-                                    <option value="">選択してください</option>
-                                    {ageOptions.map((option) => (
-                                        <option key={option.value} value={option.value}>{option.label}</option>
-                                    ))}
-                                </select>
-                            </label>
-
-                            <label className="space-y-2">
-                                <span className="text-sm font-semibold text-[#17202b]">体型</span>
-                                <select
-                                    value={userForm.body_type}
-                                    onChange={(event) => updateUserForm('body_type', event.target.value)}
-                                    className="w-full rounded-[18px] border border-[#e4d7c2] bg-[#fffaf3] px-4 py-3 text-sm text-[#17202b] outline-none transition focus:border-[#c6a16a]"
-                                >
-                                    <option value="">選択してください</option>
-                                    {bodyTypeOptions.map((option) => (
-                                        <option key={option.value} value={option.value}>{option.label}</option>
-                                    ))}
-                                </select>
-                            </label>
-
-                            <label className="space-y-2">
-                                <span className="text-sm font-semibold text-[#17202b]">身長</span>
-                                <input
-                                    value={userForm.height_cm}
-                                    onChange={(event) => updateUserForm('height_cm', event.target.value.replace(/[^\d]/g, ''))}
-                                    inputMode="numeric"
-                                    className="w-full rounded-[18px] border border-[#e4d7c2] bg-[#fffaf3] px-4 py-3 text-sm text-[#17202b] outline-none transition focus:border-[#c6a16a]"
-                                    placeholder="172"
-                                />
-                            </label>
-
-                            <label className="space-y-2">
-                                <span className="text-sm font-semibold text-[#17202b]">体重帯</span>
-                                <select
-                                    value={userForm.weight_range}
-                                    onChange={(event) => updateUserForm('weight_range', event.target.value)}
-                                    className="w-full rounded-[18px] border border-[#e4d7c2] bg-[#fffaf3] px-4 py-3 text-sm text-[#17202b] outline-none transition focus:border-[#c6a16a]"
-                                >
-                                    <option value="">選択してください</option>
-                                    {weightRangeOptions.map((option) => (
-                                        <option key={option.value} value={option.value}>{option.label}</option>
-                                    ))}
-                                </select>
-                            </label>
-
-                            <label className="space-y-2">
-                                <span className="text-sm font-semibold text-[#17202b]">性的指向</span>
-                                <select
-                                    value={userForm.sexual_orientation}
-                                    onChange={(event) => updateUserForm('sexual_orientation', event.target.value)}
-                                    className="w-full rounded-[18px] border border-[#e4d7c2] bg-[#fffaf3] px-4 py-3 text-sm text-[#17202b] outline-none transition focus:border-[#c6a16a]"
-                                >
-                                    <option value="">選択してください</option>
-                                    {orientationOptions.map((option) => (
-                                        <option key={option.value} value={option.value}>{option.label}</option>
-                                    ))}
-                                </select>
-                            </label>
-
-                            <label className="space-y-2">
-                                <span className="text-sm font-semibold text-[#17202b]">性自認</span>
-                                <select
-                                    value={userForm.gender_identity}
-                                    onChange={(event) => updateUserForm('gender_identity', event.target.value)}
-                                    className="w-full rounded-[18px] border border-[#e4d7c2] bg-[#fffaf3] px-4 py-3 text-sm text-[#17202b] outline-none transition focus:border-[#c6a16a]"
-                                >
-                                    <option value="">選択してください</option>
-                                    {genderIdentityOptions.map((option) => (
-                                        <option key={option.value} value={option.value}>{option.label}</option>
-                                    ))}
-                                </select>
-                            </label>
-                        </div>
-
-                        <div className="grid gap-5 md:grid-cols-2">
-                            <label className="space-y-2">
-                                <span className="text-sm font-semibold text-[#17202b]">希望条件</span>
-                                <textarea
-                                    value={userForm.preferencesText}
-                                    onChange={(event) => updateUserForm('preferencesText', event.target.value)}
-                                    rows={5}
-                                    className="w-full rounded-[20px] border border-[#e4d7c2] bg-[#fffaf3] px-4 py-3 text-sm leading-7 text-[#17202b] outline-none transition focus:border-[#c6a16a]"
-                                    placeholder={'力加減: ふつう\n雰囲気: 静かめ'}
-                                />
-                                <p className="text-xs text-[#7a7066]">1行ごとに `項目: 値` で入力します。単語だけの行も保存できます。</p>
-                            </label>
-
-                            <label className="space-y-2">
-                                <span className="text-sm font-semibold text-[#17202b]">NG部位・避けたいこと</span>
-                                <textarea
-                                    value={userForm.touchNgText}
-                                    onChange={(event) => updateUserForm('touchNgText', event.target.value)}
-                                    rows={5}
-                                    className="w-full rounded-[20px] border border-[#e4d7c2] bg-[#fffaf3] px-4 py-3 text-sm leading-7 text-[#17202b] outline-none transition focus:border-[#c6a16a]"
-                                    placeholder={'顔\n首まわり'}
-                                />
-                                <p className="text-xs text-[#7a7066]">改行かカンマ区切りで入力できます。</p>
-                            </label>
-                        </div>
-
-                        <label className="block space-y-2">
-                            <span className="text-sm font-semibold text-[#17202b]">体調メモ</span>
-                            <textarea
-                                value={userForm.health_notes}
-                                onChange={(event) => updateUserForm('health_notes', event.target.value)}
-                                rows={4}
-                                className="w-full rounded-[20px] border border-[#e4d7c2] bg-[#fffaf3] px-4 py-3 text-sm leading-7 text-[#17202b] outline-none transition focus:border-[#c6a16a]"
-                                placeholder="腰に不安あり、強い圧は避けたい、など"
-                            />
-                        </label>
-
-                        <label className="flex items-start gap-3 rounded-[20px] border border-[#ebe2d3] bg-[#fffcf7] px-4 py-4">
-                            <input
-                                type="checkbox"
-                                checked={userForm.disclose_sensitive_profile_to_therapist}
-                                onChange={(event: ChangeEvent<HTMLInputElement>) =>
-                                    updateUserForm('disclose_sensitive_profile_to_therapist', event.target.checked)
-                                }
-                                className="mt-1 h-4 w-4 rounded border-[#ccb387] text-[#b5894d] focus:ring-[#b5894d]"
-                            />
-                            <div className="space-y-1">
-                                <p className="text-sm font-semibold text-[#17202b]">センシティブ項目をタチキャストへ開示する</p>
-                                <p className="text-sm leading-7 text-[#68707a]">
-                                    性的指向・性自認・体調メモなど、予約前に共有したい内容をタチキャスト側に表示できるようにします。
-                                </p>
-                            </div>
-                        </label>
-
-                        {userError ? (
-                            <div className="rounded-[20px] border border-[#f1d4b5] bg-[#fff4e8] px-4 py-3 text-sm text-[#9a4b35]">
-                                {userError}
-                            </div>
-                        ) : null}
-
-                        {userSuccess ? (
-                            <div className="rounded-[20px] border border-[#cfe5d5] bg-[#edf8f0] px-4 py-3 text-sm text-[#24553a]">
-                                {userSuccess}
-                            </div>
-                        ) : null}
-
-                        <button
-                            type="submit"
-                            disabled={isSavingUser}
-                            className="inline-flex items-center rounded-full bg-[linear-gradient(168deg,#d2b179_0%,#b5894d_100%)] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60"
-                        >
-                            {isSavingUser ? '保存中...' : '利用者プロフィールを保存する'}
-                        </button>
-                    </form>
-
-                    <section className="space-y-5 rounded-[28px] bg-white p-6 shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                        <div className="space-y-2">
-                            <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">プロフィール写真</p>
-                            <h2 className="text-2xl font-semibold text-[#17202b]">プロフィール写真</h2>
-                        </div>
-                        <form onSubmit={handlePhotoUpload} className="space-y-4 rounded-[22px] border border-[#ebe2d3] bg-[#fffcf7] p-4">
-                            <label className="block space-y-2">
-                                <span className="text-sm font-semibold text-[#17202b]">写真を追加</span>
-                                <input
-                                    type="file"
-                                    accept=".jpg,.jpeg,.png,.webp"
-                                    onChange={handlePhotoFileChange}
-                                    className="block w-full rounded-[18px] border border-[#e4d7c2] bg-white px-4 py-3 text-sm text-[#17202b]"
-                                />
-                                <p className="text-xs text-[#7a7066]">
-                                    {photoFile ? photoFile.name : 'jpg / png / webp の画像を選択'}
-                                </p>
-                            </label>
-
-                            {photoFile && photoPreviewUrl ? (
-                                <div className="rounded-[20px] border border-[#ebe2d3] bg-white p-4">
-                                    <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
-                                        <div className="h-28 w-28 overflow-hidden rounded-[18px] bg-[#efe7d9]">
-                                            <img src={photoPreviewUrl} alt="" className="h-full w-full object-cover" />
-                                        </div>
-                                        <div className="space-y-2 text-sm text-[#48505a]">
-                                            <p className="font-semibold text-[#17202b]">{photoFile.name}</p>
-                                            <p>{formatFileSize(photoFile.size)}</p>
-                                            <p className="text-xs leading-6 text-[#7a7066]">
-                                                追加した写真はそのままプロフィールに反映されます。顔が見やすく、明るい写真だと印象が伝わりやすくなります。
-                                            </p>
-                                            <button
-                                                type="button"
-                                                onClick={() => setPhotoFile(null)}
-                                                className="inline-flex items-center rounded-full border border-[#d9c9ae] px-3 py-2 text-xs font-semibold text-[#17202b] transition hover:bg-[#fff8ee]"
-                                            >
-                                                選択を取り消す
-                                            </button>
-                                        </div>
-                                    </div>
-                                </div>
-                            ) : null}
-
-                            {photoError ? (
-                                <div className="rounded-[18px] border border-[#f1d4b5] bg-[#fff4e8] px-4 py-3 text-sm text-[#9a4b35]">
-                                    {photoError}
-                                </div>
-                            ) : null}
-
-                            {photoSuccess ? (
-                                <div className="rounded-[18px] border border-[#cfe5d5] bg-[#edf8f0] px-4 py-3 text-sm text-[#24553a]">
-                                    {photoSuccess}
-                                </div>
-                            ) : null}
-
-                            <button
-                                type="submit"
-                                disabled={isUploadingPhoto || !photoFile}
-                                className="inline-flex items-center rounded-full bg-[linear-gradient(168deg,#d2b179_0%,#b5894d_100%)] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60"
-                            >
-                                {isUploadingPhoto ? 'アップロード中...' : '写真を追加する'}
-                            </button>
-                        </form>
-
-                        <PhotoStrip
-                            isDeletingPhotoId={isDeletingPhotoId}
-                            onDelete={(photoId) => {
-                                void handlePhotoDelete(photoId);
-                            }}
-                            photos={accountProfilePhotos}
-                        />
-                    </section>
-                </section>
-
-                <aside className="space-y-5">
-                    <section className="rounded-[28px] bg-[#fffcf7] p-6 shadow-[0_18px_36px_rgba(23,32,43,0.1)]">
-                        <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">準備状況</p>
-                        <div className="mt-4 space-y-3">
-                            {profileSetupItems.map((item) => (
-                                <div key={item.key} className="rounded-[20px] border border-[#ebe2d3] bg-white px-4 py-4">
-                                    <div className="flex items-start justify-between gap-3">
-                                        <div className="space-y-1">
-                                            <p className="text-sm font-semibold text-[#17202b]">{item.label}</p>
-                                            <p className="text-xs leading-6 text-[#6f6459]">{item.description}</p>
-                                        </div>
-                                        <span
-                                            className={`whitespace-nowrap rounded-full px-3 py-1 text-xs font-semibold ${
-                                                item.isComplete
-                                                    ? 'bg-[#e9f4ea] text-[#24553a]'
-                                                    : 'bg-[#fff2dd] text-[#8b5a16]'
-                                            }`}
-                                        >
-                                            {item.isComplete ? '完了' : '未完了'}
-                                        </span>
-                                    </div>
-
-                                    <Link
-                                        to={item.actionTo}
-                                        className="mt-3 inline-flex items-center rounded-full border border-[#d9c9ae] px-3 py-2 text-xs font-semibold text-[#17202b] transition hover:bg-[#fff8ee]"
-                                    >
-                                        {item.actionLabel}
-                                    </Link>
-                                </div>
-                            ))}
-                        </div>
-                    </section>
-
-                    <section className="rounded-[28px] bg-[#fffcf7] p-6 shadow-[0_18px_36px_rgba(23,32,43,0.1)]">
-                        <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">登録状況</p>
-                        <div className="mt-4 space-y-4 text-sm text-[#48505a]">
-                            <div>
-                                <p className="text-xs font-semibold text-[#7d6852]">利用者プロフィール</p>
-                                <p className="mt-1 font-semibold text-[#17202b]">{profileStatusLabel(userProfile?.profile_status ?? null)}</p>
-                            </div>
-                            <div>
-                                <p className="text-xs font-semibold text-[#7d6852]">本人確認</p>
-                                <p className="mt-1 font-semibold text-[#17202b]">{verificationLabel(meProfile?.latest_identity_verification?.status)}</p>
-                            </div>
-                            <div>
-                                <p className="text-xs font-semibold text-[#7d6852]">年齢確認</p>
-                                <p className="mt-1 font-semibold text-[#17202b]">
-                                    {meProfile?.latest_identity_verification?.is_age_verified ? '確認済み' : '未確認'}
-                                </p>
-                            </div>
-                            <div>
-                                <p className="text-xs font-semibold text-[#7d6852]">最終提出</p>
-                                <p className="mt-1 font-semibold text-[#17202b]">
-                                    {formatDateTime(meProfile?.latest_identity_verification?.submitted_at ?? null)}
-                                </p>
-                            </div>
-                            <div>
-                                <p className="text-xs font-semibold text-[#7d6852]">待ち合わせ場所</p>
-                                <p className="mt-1 font-semibold text-[#17202b]">
-                                    {defaultServiceAddress
-                                        ? `${defaultServiceAddress.prefecture ?? ''}${defaultServiceAddress.city ?? ''} / ${formatPlaceType(defaultServiceAddress.place_type)}`
-                                        : '未設定'}
-                                </p>
-                            </div>
-                            <div>
-                                <p className="text-xs font-semibold text-[#7d6852]">登録済み住所数</p>
-                                <p className="mt-1 font-semibold text-[#17202b]">{serviceAddresses.length}件</p>
-                            </div>
-                        </div>
-
-                        <div className="mt-6 space-y-3">
-                            <Link
-                                to="/user/identity-verification"
-                                className="inline-flex w-full items-center justify-center rounded-full border border-[#d9c9ae] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee]"
-                            >
-                                本人確認へ
-                            </Link>
-                            <Link
-                                to="/user/bookings"
-                                className="inline-flex w-full items-center justify-center rounded-full border border-[#d9c9ae] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee]"
-                            >
-                                予約一覧を見る
-                            </Link>
-                        </div>
-                    </section>
-                </aside>
+                        {item}
+                    </button>
+                ))}
             </div>
-        </div>
+
+            <form
+                hidden={tab !== '基本情報'}
+                onSubmit={handleCommonSave}
+                className={panel}
+                onChange={() => {
+                    setCommonError(null);
+                    setCommonSuccess(null);
+                }}
+            >
+                <h2 className="text-base font-bold">アカウント共通の情報</h2>
+                <label className="block font-semibold">
+                    表示名
+                    <input
+                        value={displayName}
+                        onChange={(e) => setDisplayName(e.target.value)}
+                        className={field}
+                        maxLength={80}
+                        autoComplete="nickname"
+                        placeholder="アプリ内に表示する名前"
+                    />
+                </label>
+                <label className="block font-semibold">
+                    電話番号
+                    <span className="ml-2 text-xs font-normal text-slate-500">
+                        {meProfile.phone_verified_at ? '確認済み' : '未確認'}
+                    </span>
+                    <input
+                        value={phoneE164}
+                        onChange={(e) => setPhoneE164(toDomesticDigits(e.target.value))}
+                        type="tel"
+                        inputMode="numeric"
+                        autoComplete="tel-national"
+                        pattern="[0-9]*"
+                        maxLength={11}
+                        className={field}
+                        placeholder="08012345678"
+                    />
+                    <span className="mt-1.5 block text-xs leading-5 font-normal text-slate-600">
+                        ハイフンなしで入力してください。変更すると電話番号は未確認に戻ります。
+                    </span>
+                </label>
+                <Feedback error={commonError} success={commonSuccess} />
+                <button type="submit" disabled={isSavingCommon || photoBusy} className={primaryButton + ' w-full'}>
+                    {isSavingCommon ? '保存中…' : '基本情報を保存'}
+                </button>
+                <div className="space-y-3 border-t border-slate-100 pt-4">
+                    <p className="break-all">
+                        <span className="mr-3 text-xs text-slate-600">メールアドレス</span>
+                        {meProfile.email}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs text-slate-600">利用中のモード</span>
+                        {activeRoles.map((role) => (
+                            <span key={role} className={roleBadgeClass(role, false)}>
+                                {formatRoleLabel(role)}
+                            </span>
+                        ))}
+                    </div>
+                </div>
+            </form>
+
+            <form
+                hidden={tab !== '体格・希望'}
+                onSubmit={handleUserProfileSave}
+                className={panel}
+                onChange={() => {
+                    setUserError(null);
+                    setUserSuccess(null);
+                }}
+            >
+                <div>
+                    <h2 className="text-base font-bold">体格</h2>
+                    <p className="mt-1 text-[13px] leading-5 text-slate-600">
+                        この4項目は見積もりに使い、予約時にタチキャストに共有されます。途中でも保存できます。
+                    </p>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                    {selectField('age_range', '年齢帯', ageOptions)}
+                    {selectField('body_type', '体型', bodyTypeOptions)}
+                    <label className="min-w-0 font-semibold">
+                        身長（cm）
+                        <input
+                            value={userForm.height_cm}
+                            onChange={(e) => updateUserForm('height_cm', e.target.value)}
+                            inputMode="numeric"
+                            type="number"
+                            min={100}
+                            max={250}
+                            className={field}
+                            placeholder="172"
+                        />
+                    </label>
+                    {selectField('weight_range', '体重帯', weightRangeOptions)}
+                </div>
+                <details className="border-t border-slate-200 pt-3">
+                    <summary className="cursor-pointer py-2 font-bold">希望条件・避けたいこと</summary>
+                    <label className="mt-2 block font-semibold">
+                        希望条件
+                        <textarea
+                            value={userForm.preferencesText}
+                            onChange={(e) => updateUserForm('preferencesText', e.target.value)}
+                            rows={3}
+                            className={field}
+                            placeholder={'力加減: ふつう\n雰囲気: 静かめ'}
+                        />
+                        <span className="text-xs font-normal text-slate-600">1行に1つずつ入力できます。</span>
+                    </label>
+                    <label className="mt-3 block font-semibold">
+                        NG部位・避けたいこと
+                        <textarea
+                            value={userForm.touchNgText}
+                            onChange={(e) => updateUserForm('touchNgText', e.target.value)}
+                            rows={3}
+                            className={field}
+                            placeholder={'顔\n首まわり'}
+                        />
+                        <span className="text-xs font-normal text-slate-600">改行かカンマで区切ってください。</span>
+                    </label>
+                </details>
+                <details className="border-t border-slate-200 pt-3">
+                    <summary className="cursor-pointer py-2 font-bold">体調メモ・性的指向・性自認</summary>
+                    <label className="my-3 block font-semibold">
+                        体調メモ
+                        <textarea
+                            value={userForm.health_notes}
+                            onChange={(e) => updateUserForm('health_notes', e.target.value)}
+                            rows={3}
+                            maxLength={1000}
+                            className={field}
+                            placeholder="腰に不安があるため、強い圧は避けたい"
+                        />
+                    </label>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                        {selectField('sexual_orientation', '性的指向', orientationOptions)}
+                        {selectField('gender_identity', '性自認', genderIdentityOptions)}
+                    </div>
+                </details>
+                <label className="flex items-start gap-3 rounded-xl bg-slate-50 p-3">
+                    <input
+                        type="checkbox"
+                        checked={userForm.disclose_sensitive_profile_to_therapist}
+                        onChange={(e) => updateUserForm('disclose_sensitive_profile_to_therapist', e.target.checked)}
+                        className="mt-0.5 size-5 shrink-0 accent-[#21664e]"
+                    />
+                    <span className="font-bold">
+                        タチキャストに開示する
+                        <span className="mt-1 block text-[13px] leading-5 font-normal text-slate-600">
+                            {userForm.disclose_sensitive_profile_to_therapist
+                                ? 'このまま保存すると、希望条件・避けたいこと・体調メモ・性的指向・性自認をまとめて共有します。'
+                                : 'オフで保存すると、希望条件・避けたいこと・体調メモ・性的指向・性自認は共有されません。'}
+                        </span>
+                    </span>
+                </label>
+                <Feedback error={userError} success={userSuccess} />
+                <button type="submit" disabled={isSavingUser} className={primaryButton + ' w-full'}>
+                    {isSavingUser ? '保存中…' : '体格・希望を保存'}
+                </button>
+            </form>
+
+            <section hidden={tab !== '写真'} className={panel}>
+                <form onSubmit={handlePhotoUpload} className="space-y-3">
+                    <PhotoPicker
+                        title="プロフィール写真"
+                        hint="追加すると、アカウント共通の公開写真としてすぐに反映されます。"
+                        file={photoFile}
+                        onChange={(file) => {
+                            setPhotoFile(file);
+                            setPhotoError(null);
+                            setPhotoSuccess(null);
+                        }}
+                        kind="profile"
+                        disabled={photoBusy || isSavingCommon}
+                    />
+                    <Feedback error={photoError} success={photoSuccess} />
+                    <button
+                        type="submit"
+                        disabled={photoBusy || isSavingCommon || !photoFile}
+                        className={primaryButton + ' w-full'}
+                    >
+                        {isUploadingPhoto ? 'アップロード中…' : '写真を追加する'}
+                    </button>
+                </form>
+                <PhotoStrip
+                    isDeletingPhotoId={isDeletingPhotoId}
+                    disabled={photoBusy || isSavingCommon}
+                    onDelete={(photoId) => {
+                        if (window.confirm('このプロフィール写真を削除しますか？')) void handlePhotoDelete(photoId);
+                    }}
+                    photos={accountProfilePhotos}
+                />
+            </section>
+
+            <nav
+                aria-label="予約の準備"
+                className="divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white px-4 font-semibold"
+            >
+                <Link to="/user/service-addresses" className="flex min-h-14 items-center gap-3 py-3">
+                    <BookingIcon name="pin" />
+                    <span className="flex-1">
+                        待ち合わせ場所{serviceAddresses && '（' + serviceAddresses.length + '件）'}
+                        <span className="mt-1 block text-xs font-normal text-slate-600">
+                            {!serviceAddresses
+                                ? '一覧で登録状況を確認してください'
+                                : defaultServiceAddress
+                                  ? '既定　' +
+                                    (defaultServiceAddress.prefecture ?? '') +
+                                    (defaultServiceAddress.city ?? '') +
+                                    ' / ' +
+                                    formatPlaceType(defaultServiceAddress.place_type)
+                                  : '既定の場所は未設定です'}
+                        </span>
+                    </span>
+                    <BookingIcon name="arrow" className="size-4" />
+                </Link>
+                <Link to="/user/bookings" className="flex min-h-14 items-center gap-3">
+                    <BookingIcon name="calendar" />
+                    <span className="flex-1">予約一覧</span>
+                    <BookingIcon name="arrow" className="size-4" />
+                </Link>
+            </nav>
+        </BookingFlowLayout>
     );
 }
