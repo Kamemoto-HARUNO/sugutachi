@@ -8,11 +8,40 @@ use App\Models\TherapistProfile;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class AuthApiTest extends TestCase
 {
     use RefreshDatabase;
+
+    public static function guestApiRequests(): array
+    {
+        return [
+            'no Accept header' => ['GET', '/api/me/user-profile', []],
+            'any type' => ['GET', '/api/me/identity-verification', ['Accept' => '*/*']],
+            'browser' => ['GET', '/api/me', ['Accept' => 'text/html,application/xhtml+xml']],
+            'app' => ['GET', '/api/me', ['Accept' => 'application/json']],
+            'write without Accept' => ['PUT', '/api/me/user-profile', []],
+        ];
+    }
+
+    #[DataProvider('guestApiRequests')]
+    public function test_guest_api_requests_return_json_without_redirecting(string $method, string $uri, array $headers): void
+    {
+        $this->call($method, $uri, server: $this->transformHeadersToServerVars($headers))
+            ->assertUnauthorized()
+            ->assertHeaderMissing('Location')
+            ->assertHeader('Content-Type', 'application/json')
+            ->assertExactJson(['message' => 'Unauthenticated.']);
+    }
+
+    public function test_login_page_remains_available_as_html(): void
+    {
+        $this->withoutVite()->get('/login', ['Accept' => 'text/html'])
+            ->assertOk()
+            ->assertViewIs('app');
+    }
 
     public function test_account_can_register_read_self_and_logout(): void
     {
