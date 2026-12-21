@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
-import { BookingFlowSteps } from '../components/booking/BookingFlowSteps';
+import { BookingFlowLayout } from '../layouts/BookingFlowLayout';
 import { LoadingScreen } from '../components/LoadingScreen';
 import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
@@ -8,73 +8,23 @@ import { useToastOnMessage } from '../hooks/useToastOnMessage';
 import { ApiError, apiRequest, unwrapData } from '../lib/api';
 import { formatJstDateTime } from '../lib/datetime';
 import { formatCurrency, getBookingPlaceLabel } from '../lib/discovery';
-import type {
-    ApiEnvelope,
-    BookingDetailRecord,
-    PaymentIntentRecord,
-} from '../lib/types';
+import type { ApiEnvelope, BookingDetailRecord, PaymentIntentRecord } from '../lib/types';
+
+import {
+    danger,
+    ProposalComparison,
+    requestPanel,
+    RequestRow,
+    requestTime,
+    note,
+    warning,
+    useDeadline,
+} from '../components/booking/RequestSummary';
+import { primaryButton, secondaryButton } from '../components/booking/AvailabilityWeek';
+import { BookingIcon } from '../components/booking/BookingIcon';
+import { bookingStatusLabel } from '../lib/bookingStatus';
 
 const pollingStatuses = new Set(['payment_authorizing', 'requested']);
-
-function bookingStatusLabel(status: string): string {
-    switch (status) {
-        case 'payment_authorizing':
-            return '与信確認中';
-        case 'requested':
-            return '承諾待ち';
-        case 'accepted':
-            return '予約確定';
-        case 'moving':
-            return '移動中';
-        case 'arrived':
-            return '到着';
-        case 'in_progress':
-            return '対応中';
-        case 'therapist_completed':
-            return 'あなたの完了確認待ち';
-        case 'completed':
-            return '完了';
-        case 'rejected':
-            return '辞退';
-        case 'expired':
-            return '期限切れ';
-        case 'payment_canceled':
-            return '与信取消';
-        case 'canceled':
-            return 'キャンセル';
-        case 'interrupted':
-            return '中断';
-        default:
-            return status;
-    }
-}
-
-function bookingStatusTone(status: string): string {
-    switch (status) {
-        case 'accepted':
-        case 'moving':
-        case 'arrived':
-        case 'in_progress':
-            return 'bg-[#eaf2ff] text-[#30527a]';
-        case 'completed':
-            return 'bg-[#e9f4ea] text-[#24553a]';
-        case 'payment_authorizing':
-        case 'requested':
-        case 'therapist_completed':
-            return 'bg-[#fff2dd] text-[#8b5a16]';
-        default:
-            return 'bg-[#f7e7e3] text-[#8c4738]';
-    }
-}
-
-function requestStatusLabel(booking: BookingDetailRecord): string {
-    if (booking.status === 'requested' && booking.pending_adjustment_proposal) {
-        return '時間変更の確認待ち';
-    }
-
-    return bookingStatusLabel(booking.status);
-}
-
 function paymentStatusLabel(value: string | null | undefined, isFreeBooking = false): string {
     if (isFreeBooking) {
         return '決済不要';
@@ -82,210 +32,120 @@ function paymentStatusLabel(value: string | null | undefined, isFreeBooking = fa
 
     switch (value) {
         case 'requires_capture':
-            return '与信確保済み';
+            return '仮押さえ済み';
         case 'succeeded':
             return '決済完了';
         case 'canceled':
-            return '与信取消';
+            return '仮押さえ取消済み';
         default:
             return '確認中';
     }
 }
 
 function formatDateTime(value: string | null): string {
-    return formatJstDateTime(value, {
-        month: 'numeric',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-    }) ?? '未設定';
-}
-
-function waitingHeadline(booking: BookingDetailRecord): string {
-    if (booking.is_free_booking && booking.status === 'requested') {
-        return '予約リクエストを送信しました';
-    }
-
-    switch (booking.status) {
-        case 'payment_authorizing':
-            return booking.current_payment_intent?.status === 'requires_capture'
-                ? 'カード与信は確保済みです'
-                : 'カード与信を確認しています';
-        case 'requested':
-            return booking.pending_adjustment_proposal
-                ? 'タチキャストから時間変更の提案が届いています'
-                : 'タチキャストの承諾を待っています';
-        case 'accepted':
-            return '予約が確定しました';
-        case 'rejected':
-            return '今回は辞退されました';
-        case 'expired':
-            return 'リクエスト期限が過ぎました';
-        case 'payment_canceled':
-            return '与信は取り消されました';
-        case 'canceled':
-            return '予約はキャンセルされました';
-        default:
-            return '予約状態を確認しています';
-    }
-}
-
-function waitingDescription(booking: BookingDetailRecord): string {
-    if (booking.is_free_booking && booking.status === 'requested') {
-        return booking.pending_adjustment_proposal
-            ? '開始時間、終了時間、金額の変更案が届いています。内容を確認して、この条件で進めるか見送るかを選んでください。'
-            : '無料メニューのためカード確認はありません。このままタチキャストの承諾をお待ちください。';
-    }
-
-    switch (booking.status) {
-        case 'payment_authorizing':
-            return booking.current_payment_intent?.status === 'requires_capture'
-                ? 'カード与信は確保済みです。承諾待ちへ切り替わるまで、この画面でそのままお待ちください。'
-                : 'カード与信の確認が終わると、承諾待ちへ進みます。';
-        case 'requested':
-            return booking.pending_adjustment_proposal
-                ? '開始時間、終了時間、金額の変更案が届いています。内容を確認して、この条件で進めるか見送るかを選んでください。'
-                : '承諾されるまで仮押さえ状態です。期限切れや辞退になった場合は与信取消の対象です。';
-        case 'accepted':
-            return 'メッセージや予約詳細から、当日の連絡と進行確認を続けられます。';
-        case 'rejected':
-        case 'expired':
-        case 'payment_canceled':
-        case 'canceled':
-            return '別の日時や別のタチキャストで検索を続けられます。';
-        default:
-            return '予約詳細と支払い状態をこの画面で追えます。';
-    }
+    return (
+        formatJstDateTime(value, {
+            month: 'numeric',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+        }) ?? '未設定'
+    );
 }
 
 export function UserBookingWaitingPage() {
+    const [params] = useSearchParams();
+    const id = params.get('booking_id');
+    return id ? <WaitingStatus key={id} bookingId={id} /> : <Navigate to="/user/bookings" replace />;
+}
+
+function WaitingStatus({ bookingId }: { bookingId: string }) {
     const { token } = useAuth();
-    const [searchParams] = useSearchParams();
     const [booking, setBooking] = useState<BookingDetailRecord | null>(null);
     const [error, setError] = useState<string | null>(null);
-    const [successMessage, setSuccessMessage] = useState<string | null>(null);
-    const [isLoading, setIsLoading] = useState(true);
-    const [isRefreshing, setIsRefreshing] = useState(false);
-    const [isResolvingAdjustment, setIsResolvingAdjustment] = useState(false);
-
-    const bookingId = searchParams.get('booking_id');
-
-    usePageTitle('予約待機');
+    const [busy, setBusy] = useState<'refresh' | 'accept' | 'reject' | null>(null);
+    const inFlight = useRef(false);
+    const remaining = useDeadline(booking?.request_expires_at);
+    const expired = remaining !== null && remaining <= 0;
+    usePageTitle('予約状況');
     useToastOnMessage(error, 'error');
-    useToastOnMessage(successMessage, 'success');
-
-    const loadBooking = useCallback(async (refreshOnly = false) => {
-        if (!token || !bookingId) {
-            return;
-        }
-
-        if (refreshOnly) {
-            setIsRefreshing(true);
-        } else {
-            setIsLoading(true);
-        }
-
-        try {
-            const payload = await apiRequest<ApiEnvelope<{ booking: BookingDetailRecord; payment_intent: PaymentIntentRecord | null }>>(
-                `/bookings/${bookingId}/payment-sync`,
-                {
-                    method: 'POST',
-                    token,
-                },
-            );
-            const synced = unwrapData(payload);
-            setBooking(synced.booking);
-            setError(null);
-        } catch (requestError) {
-            const nextMessage = requestError instanceof ApiError
-                ? requestError.message
-                : '予約状態の取得に失敗しました。';
-
-            setError(nextMessage);
-        } finally {
-            setIsLoading(false);
-            setIsRefreshing(false);
-        }
+    const sync = useCallback(async () => {
+        const payload = await apiRequest<
+            ApiEnvelope<{ booking: BookingDetailRecord; payment_intent: PaymentIntentRecord | null }>
+        >('/bookings/' + bookingId + '/payment-sync', { method: 'POST', token });
+        const current = unwrapData(payload).booking;
+        setBooking(current);
+        return current;
     }, [bookingId, token]);
-
-    useEffect(() => {
-        void loadBooking();
-    }, [loadBooking]);
-
-    useEffect(() => {
-        if (!booking || !pollingStatuses.has(booking.status)) {
-            return;
-        }
-
-        const intervalId = window.setInterval(() => {
-            void loadBooking(true);
-        }, 15000);
-
-        return () => {
-            window.clearInterval(intervalId);
-        };
-    }, [booking, loadBooking]);
-
-    async function handleAcceptAdjustment() {
-        if (!token || !booking?.pending_adjustment_proposal || isResolvingAdjustment) {
-            return;
-        }
-
-        setIsResolvingAdjustment(true);
-        setError(null);
-        setSuccessMessage(null);
-
+    const refresh = useCallback(async () => {
+        if (inFlight.current || !token) return;
+        inFlight.current = true;
+        setBusy('refresh');
         try {
-            await apiRequest<ApiEnvelope<BookingDetailRecord>>(`/bookings/${booking.public_id}/adjustment-accept`, {
-                method: 'POST',
-                token,
-            });
-            await loadBooking(true);
-            setSuccessMessage('時間変更の内容を確認しました。この条件で予約が確定しています。');
-        } catch (requestError) {
-            const nextMessage = requestError instanceof ApiError
-                ? requestError.message
-                : '時間変更の確認に失敗しました。';
-
-            setError(nextMessage);
+            await sync();
+            setError(null);
+        } catch (e) {
+            setError(e instanceof ApiError ? e.message : '予約状況を取得できませんでした。再度お試しください。');
         } finally {
-            setIsResolvingAdjustment(false);
+            inFlight.current = false;
+            setBusy(null);
+        }
+    }, [sync, token]);
+    useEffect(() => {
+        void refresh();
+    }, [refresh]);
+    const polling = !!booking && pollingStatuses.has(booking.status);
+    useEffect(() => {
+        if (!polling) return;
+        const timer = window.setInterval(refresh, 15000);
+        return () => window.clearInterval(timer);
+    }, [polling, refresh]);
+    const proposal = booking?.status === 'requested' ? booking.pending_adjustment_proposal : null;
+    async function respond(action: 'accept' | 'reject') {
+        if (!token || !proposal || inFlight.current || expired) return;
+        const accept = action === 'accept';
+        if (
+            !window.confirm(
+                accept
+                    ? requestTime(proposal.scheduled_start_at, proposal.scheduled_end_at) +
+                          '、' +
+                          formatCurrency(proposal.total_amount) +
+                          'の変更案で予約を確定しますか？'
+                    : '変更案を見送ると、この予約依頼も取り下げられます。取り下げますか？',
+            )
+        )
+            return;
+        inFlight.current = true;
+        setBusy(action);
+        setError(null);
+        try {
+            const latest = await sync();
+            const next = latest.pending_adjustment_proposal;
+            if (
+                (latest.request_expires_at && Date.parse(latest.request_expires_at) <= Date.now()) ||
+                latest.status !== 'requested' ||
+                !next ||
+                next.proposed_at !== proposal.proposed_at ||
+                next.scheduled_start_at !== proposal.scheduled_start_at ||
+                next.scheduled_end_at !== proposal.scheduled_end_at ||
+                next.total_amount !== proposal.total_amount
+            ) {
+                setError('依頼の内容が変わりました。最新の内容を確認してください。');
+                return;
+            }
+            const result = await apiRequest<ApiEnvelope<BookingDetailRecord>>(
+                '/bookings/' + bookingId + '/adjustment-' + action,
+                { method: 'POST', token },
+            );
+            setBooking(unwrapData(result));
+            await sync();
+        } catch (e) {
+            setError(e instanceof ApiError ? e.message : '通信に失敗しました。更新して予約状況をご確認ください。');
+        } finally {
+            inFlight.current = false;
+            setBusy(null);
         }
     }
-
-    async function handleRejectAdjustment() {
-        if (!token || !booking?.pending_adjustment_proposal || isResolvingAdjustment) {
-            return;
-        }
-
-        const confirmed = window.confirm('この時間変更案を見送ると、この予約リクエストは取り下げになります。よろしいですか？');
-
-        if (!confirmed) {
-            return;
-        }
-
-        setIsResolvingAdjustment(true);
-        setError(null);
-        setSuccessMessage(null);
-
-        try {
-            await apiRequest<ApiEnvelope<BookingDetailRecord>>(`/bookings/${booking.public_id}/adjustment-reject`, {
-                method: 'POST',
-                token,
-            });
-            await loadBooking(true);
-            setSuccessMessage('時間変更案を見送りました。予約リクエストは取り下げになります。');
-        } catch (requestError) {
-            const nextMessage = requestError instanceof ApiError
-                ? requestError.message
-                : '時間変更案の見送りに失敗しました。';
-
-            setError(nextMessage);
-        } finally {
-            setIsResolvingAdjustment(false);
-        }
-    }
-
     const timelineRows = useMemo(() => {
         if (!booking) {
             return [];
@@ -293,223 +153,213 @@ export function UserBookingWaitingPage() {
 
         return [
             { label: '予約作成', value: formatDateTime(booking.created_at) },
-            { label: '承諾期限', value: formatDateTime(booking.request_expires_at) },
+            { label: '返答期限', value: formatDateTime(booking.request_expires_at) },
             { label: '承諾時刻', value: formatDateTime(booking.accepted_at) },
             { label: 'キャンセル時刻', value: formatDateTime(booking.canceled_at) },
         ].filter((row) => row.value !== '未設定');
     }, [booking]);
-
-    if (!bookingId) {
-        return <Navigate to="/user/bookings" replace />;
-    }
-
-    if (isLoading) {
-        return <LoadingScreen title="予約待機画面を準備中" message="最新の予約状態を読み込んでいます。" />;
-    }
-
-    if (!booking) {
+    if (!booking && !error) return <LoadingScreen title="予約状況を確認中" message="最新の情報を読み込んでいます。" />;
+    if (!booking)
         return (
-            <div className="space-y-6 rounded-[28px] bg-white p-6 text-[#17202b] shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                <p className="text-sm font-semibold text-[#9a7a49]">BOOKING WAITING</p>
-                <h1 className="text-3xl font-semibold">待機中の予約を開けませんでした</h1>
-                <p className="text-sm leading-7 text-[#68707a]">
-                    {error ?? '予約状態を確認できませんでした。予約一覧に戻って対象の予約を開き直してください。'}
-                </p>
-                <div className="flex flex-wrap gap-3">
-                    <Link
-                        to="/user/bookings"
-                        className="inline-flex min-h-11 items-center rounded-full bg-[#17202b] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#243140]"
-                    >
+            <BookingFlowLayout title="予約状況" back="/user/bookings" backLabel="予約一覧">
+                <section className={requestPanel}>
+                    <p role="alert">{error}</p>
+                    <button className={secondaryButton + ' w-full'} onClick={refresh} disabled={!!busy}>
+                        再読み込み
+                    </button>
+                    <Link className={primaryButton + ' w-full'} to="/user/bookings">
                         予約一覧へ
                     </Link>
-                </div>
-            </div>
-        );
-    }
-
-    const bookingDetailPath = `/user/bookings/${booking.public_id}`;
-    return (
-        <div className="space-y-8">
-            <section className="rounded-[32px] bg-[linear-gradient(140deg,#17202b_0%,#223245_100%)] p-6 text-white shadow-[0_24px_60px_rgba(15,23,42,0.28)] sm:p-8">
-                <p className="text-xs font-semibold tracking-wide text-[#f3dec0]">STEP 2</p>
-                <div className="mt-4 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-                    <div className="space-y-3">
-                        <h1 className="text-3xl font-semibold">{waitingHeadline(booking)}</h1>
-                        <p className="max-w-3xl text-sm leading-7 text-slate-300">
-                            {waitingDescription(booking)}
-                        </p>
-                    </div>
-                    <div className="flex flex-col gap-3 lg:items-end">
-                        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap lg:justify-end">
-                            <button
-                                type="button"
-                                onClick={() => void loadBooking(true)}
-                                disabled={isRefreshing}
-                                className="inline-flex min-h-11 items-center justify-center rounded-full border border-white/15 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/8 disabled:cursor-not-allowed disabled:opacity-60"
-                            >
-                                {isRefreshing ? '更新しています...' : '最新状態を更新'}
-                            </button>
-                            <Link
-                                to={bookingDetailPath}
-                                className="inline-flex min-h-11 items-center justify-center rounded-full bg-[#f1dfbd] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#f6e8cb]"
-                            >
-                                予約詳細を見る
-                            </Link>
-                            {booking.message_thread.can_view ? (
-                                <Link
-                                    to={`${bookingDetailPath}/messages`}
-                                    className="inline-flex min-h-11 items-center justify-center rounded-full border border-white/15 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/8"
-                                >
-                                    メッセージを開く
-                                </Link>
-                            ) : null}
-                        </div>
-                        {!booking.message_thread.can_view ? (
-                            <p className="text-sm leading-7 text-slate-300 lg:max-w-[22rem] lg:text-right">
-                                タチキャスト側でチャットがクローズされたため、履歴は表示できません。
-                            </p>
-                        ) : null}
-                    </div>
-                </div>
-            </section>
-
-            <BookingFlowSteps current="waiting" isPaymentRequired={!booking.is_free_booking} />
-
-
-            <div className="grid gap-6 xl:grid-cols-[minmax(0,1.05fr)_360px]">
-                <section className="space-y-6">
-                    <article className="rounded-[28px] bg-white p-6 shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                        <div className="flex flex-wrap items-start justify-between gap-4">
-                            <div>
-                                <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">BOOKING</p>
-                                <h2 className="mt-2 text-2xl font-semibold text-[#17202b]">
-                                    {booking.therapist_profile?.public_name ?? booking.counterparty?.display_name ?? '予約相手を確認中'}
-                                </h2>
-                                <p className="mt-3 text-sm leading-7 text-[#68707a]">
-                                    {booking.therapist_menu
-                                        ? `${booking.therapist_menu.name} / ${booking.therapist_menu.duration_minutes}分`
-                                        : 'メニュー情報を確認中'}
-                                </p>
-                            </div>
-                            <span className={`rounded-full px-3 py-1 text-xs font-semibold ${bookingStatusTone(booking.status)}`}>
-                                {requestStatusLabel(booking)}
-                            </span>
-                        </div>
-
-                        <div className="mt-5 grid gap-4 md:grid-cols-2">
-                            <div className="rounded-[20px] bg-[#f8f4ed] px-4 py-4">
-                                <p className="text-xs font-semibold tracking-wide text-[#7d6852]">開始予定</p>
-                                <p className="mt-2 text-sm font-semibold text-[#17202b]">
-                                    {formatDateTime(booking.scheduled_start_at ?? booking.requested_start_at)}
-                                </p>
-                            </div>
-                            <div className="rounded-[20px] bg-[#f8f4ed] px-4 py-4">
-                                <p className="text-xs font-semibold tracking-wide text-[#7d6852]">待ち合わせ場所</p>
-                                <p className="mt-2 text-sm font-semibold text-[#17202b]">
-                                    {getBookingPlaceLabel(booking, 'user')}
-                                </p>
-                            </div>
-                            <div className="rounded-[20px] bg-[#f8f4ed] px-4 py-4">
-                                <p className="text-xs font-semibold tracking-wide text-[#7d6852]">支払い予定額</p>
-                                <p className="mt-2 text-sm font-semibold text-[#17202b]">
-                                    {formatCurrency(booking.total_amount)}
-                                </p>
-                            </div>
-                            <div className="rounded-[20px] bg-[#f8f4ed] px-4 py-4">
-                                <p className="text-xs font-semibold tracking-wide text-[#7d6852]">
-                                    {booking.is_free_booking ? '決済状態' : 'カード与信状態'}
-                                </p>
-                                <p className="mt-2 text-sm font-semibold text-[#17202b]">
-                                    {paymentStatusLabel(booking.current_payment_intent?.status, booking.is_free_booking)}
-                                </p>
-                            </div>
-                        </div>
-                    </article>
-
-                    {booking.status === 'requested' && booking.pending_adjustment_proposal ? (
-                        <article className="rounded-[28px] border border-[#d7e5ff] bg-[#f6f9ff] p-6 shadow-[0_18px_36px_rgba(23,32,43,0.08)]">
-                            <p className="text-xs font-semibold tracking-wide text-[#5472a0]">時間変更の提案</p>
-                            <h2 className="mt-2 text-2xl font-semibold text-[#17202b]">この条件で進めるか確認してください</h2>
-                            <p className="mt-2 text-sm leading-7 text-[#68707a]">
-                                タチキャストから時間調整の提案が届いています。問題なければこの条件で予約を確定できます。
-                            </p>
-                            <div className="mt-5 grid gap-4 md:grid-cols-2">
-                                <div className="rounded-[20px] bg-white px-4 py-4">
-                                    <p className="text-xs font-semibold tracking-wide text-[#7d6852]">あなたの希望時間</p>
-                                    <p className="mt-2 text-sm font-semibold text-[#17202b]">
-                                        {formatDateTime(booking.scheduled_start_at ?? booking.requested_start_at)} - {formatDateTime(booking.scheduled_end_at)}
-                                    </p>
-                                </div>
-                                <div className="rounded-[20px] bg-white px-4 py-4">
-                                    <p className="text-xs font-semibold tracking-wide text-[#7d6852]">タチキャストの提案時間</p>
-                                    <p className="mt-2 text-sm font-semibold text-[#17202b]">
-                                        {formatDateTime(booking.pending_adjustment_proposal.scheduled_start_at)} - {formatDateTime(booking.pending_adjustment_proposal.scheduled_end_at)}
-                                    </p>
-                                </div>
-                                <div className="rounded-[20px] bg-white px-4 py-4">
-                                    <p className="text-xs font-semibold tracking-wide text-[#7d6852]">もとの金額</p>
-                                    <p className="mt-2 text-sm font-semibold text-[#17202b]">
-                                        {formatCurrency(booking.total_amount)}
-                                    </p>
-                                </div>
-                                <div className="rounded-[20px] bg-white px-4 py-4">
-                                    <p className="text-xs font-semibold tracking-wide text-[#7d6852]">提案後の金額</p>
-                                    <p className="mt-2 text-sm font-semibold text-[#17202b]">
-                                        {formatCurrency(booking.pending_adjustment_proposal.total_amount)}
-                                    </p>
-                                </div>
-                            </div>
-                            <div className="mt-5 flex flex-col gap-3 sm:flex-row">
-                                <button
-                                    type="button"
-                                    onClick={() => void handleAcceptAdjustment()}
-                                    disabled={isResolvingAdjustment}
-                                    className="inline-flex items-center justify-center rounded-full bg-[#17202b] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#243140] disabled:cursor-not-allowed disabled:opacity-60"
-                                >
-                                    {isResolvingAdjustment ? '確認中...' : 'この条件で進める'}
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => void handleRejectAdjustment()}
-                                    disabled={isResolvingAdjustment}
-                                    className="inline-flex items-center justify-center rounded-full border border-[#d9c9ae] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee] disabled:cursor-not-allowed disabled:opacity-60"
-                                >
-                                    今回は見送る
-                                </button>
-                            </div>
-                        </article>
-                    ) : null}
-
-                    <article className="rounded-[28px] bg-white p-6 shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                        <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">TIMELINE</p>
-                        <div className="mt-5 space-y-3">
-                            {timelineRows.length > 0 ? (
-                                timelineRows.map((row) => (
-                                    <div key={row.label} className="flex items-center justify-between gap-4 rounded-[18px] bg-[#f8f4ed] px-4 py-3 text-sm">
-                                        <span className="text-[#68707a]">{row.label}</span>
-                                        <span className="font-semibold text-[#17202b]">{row.value}</span>
-                                    </div>
-                                ))
-                            ) : (
-                                <div className="rounded-[20px] bg-[#f8f4ed] px-4 py-4 text-sm leading-7 text-[#68707a]">
-                                    まだ表示できる履歴がありません。最新状態の到着を待っています。
-                                </div>
-                            )}
-                        </div>
-                    </article>
                 </section>
-
-                <aside className="space-y-5">
-                    <section className="rounded-[28px] bg-[#17202b] p-6 text-white shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                        <p className="text-xs font-semibold tracking-wide text-[#d2b179]">STATUS NOTE</p>
-                        <p className="mt-3 text-sm leading-7 text-[#d8d3ca]">
-                            {booking.is_free_booking
-                                ? '無料メニューではカード確認を行いません。状態が変わらないときは、この画面の更新ボタンでもう一度確認できます。'
-                                : 'カード確認の直後は、承諾待ちへ切り替わるまで数秒かかることがあります。自動で切り替わらないときは、この画面の更新ボタンでもう一度確認できます。'}
-                        </p>
-                    </section>
-                </aside>
-            </div>
+            </BookingFlowLayout>
+        );
+    const detail = '/user/bookings/' + booking.public_id;
+    const status = booking.status;
+    const closed = ['expired', 'rejected', 'payment_canceled', 'canceled', 'interrupted'].includes(status);
+    const waiting = status === 'requested';
+    const paying = status === 'payment_authorizing';
+    const retrySearch = ['expired', 'rejected', 'payment_canceled', 'canceled'].includes(status);
+    const headings: Record<string, string> = {
+        requested: proposal ? '時間変更の提案が届きました' : 'タチキャストの承諾待ちです',
+        payment_authorizing: 'カードを確認しています',
+        accepted: '予約が確定しました',
+        expired: '返答期限が過ぎました',
+        rejected: 'タチキャストが辞退しました',
+        payment_canceled: '仮押さえが取り消されました',
+        canceled: '予約はキャンセルされました',
+    };
+    const canReply = proposal && !expired;
+    const links = (
+        <div className="flex gap-2">
+            {booking.message_thread?.can_view && (
+                <Link to={detail + '/messages'} className={secondaryButton + ' flex-1'}>
+                    <BookingIcon name="message" className="size-4" />
+                    予約の連絡
+                </Link>
+            )}
+            <Link to={detail} className={(retrySearch || canReply ? secondaryButton : primaryButton) + ' flex-1'}>
+                予約詳細を見る
+            </Link>
         </div>
+    );
+    return (
+        <BookingFlowLayout
+            title="予約状況"
+            back="/user/bookings"
+            backLabel="予約一覧へ"
+            step={closed || paying ? undefined : waiting ? 2 : 3}
+            extra={
+                <button
+                    className="flex min-h-11 items-center gap-1 font-semibold text-[#21664e]"
+                    disabled={!!busy}
+                    onClick={refresh}
+                >
+                    <BookingIcon name="refresh" className="size-4" />
+                    {busy === 'refresh' ? '更新中' : '更新'}
+                </button>
+            }
+            actions={
+                canReply ? (
+                    <>
+                        <p className="text-center text-xs text-red-800">見送ると、この予約依頼も取り下げられます。</p>
+                        <div className="flex gap-2">
+                            <button className={danger} disabled={!!busy} onClick={() => respond('reject')}>
+                                見送る
+                            </button>
+                            <button
+                                className={primaryButton + ' flex-1'}
+                                disabled={!!busy}
+                                onClick={() => respond('accept')}
+                            >
+                                変更案で予約を確定
+                            </button>
+                        </div>
+                    </>
+                ) : (
+                    <>
+                        {links}
+                        {retrySearch && (
+                            <Link to="/user/therapists" className={primaryButton + ' w-full'}>
+                                タチキャストを探す
+                            </Link>
+                        )}
+                    </>
+                )
+            }
+        >
+            {error && (
+                <p role="alert" className={warning}>
+                    {error}
+                </p>
+            )}
+            <section className={requestPanel}>
+                <div aria-live="polite" className="flex items-center gap-2.5">
+                    <span
+                        className={
+                            'grid size-9 shrink-0 place-items-center rounded-full ' +
+                            (closed
+                                ? 'bg-slate-100 text-slate-600'
+                                : polling
+                                  ? 'bg-amber-100 text-amber-900'
+                                  : 'bg-emerald-100 text-emerald-800')
+                        }
+                    >
+                        <BookingIcon name={closed ? 'cancel' : polling ? 'clock' : 'check'} className="size-5" />
+                    </span>
+                    <h2 className="text-lg leading-6 font-bold">
+                        {waiting && expired
+                            ? '返答期限が過ぎました'
+                            : (headings[status] ?? bookingStatusLabel(booking, 'user'))}
+                    </h2>
+                </div>
+                {waiting && booking.request_expires_at && (
+                    <div className={warning}>
+                        <strong>
+                            {expired
+                                ? '最新の状態を確認しています。'
+                                : '返答期限　' + requestTime(booking.request_expires_at)}
+                        </strong>
+                    </div>
+                )}
+                {proposal ? (
+                    <ProposalComparison booking={booking} />
+                ) : (
+                    <p className={note}>
+                        {paying
+                            ? 'カードの確認が終わると依頼が送信されます。再送せずにお待ちください。'
+                            : waiting && expired
+                              ? '予約一覧からも状況を確認できます。'
+                              : waiting
+                                ? '承諾されると予約が確定します。この画面を閉じても、予約一覧から状況を確認できます。'
+                                : retrySearch
+                                  ? '別の日時やタチキャストを選んで、改めて依頼できます。'
+                                  : '予約詳細で当日の流れや最新の状況をご確認ください。'}
+                    </p>
+                )}
+                {polling && <p className="text-xs text-slate-500">15秒ごとに自動更新します</p>}
+            </section>
+            {canReply && links}
+            <section className={requestPanel}>
+                <div>
+                    <h2 className="text-lg font-bold">
+                        {booking.therapist_profile?.public_name ?? booking.counterparty?.display_name ?? 'タチキャスト'}
+                    </h2>
+                    <p className={note}>
+                        {booking.therapist_menu?.name} ·{' '}
+                        {booking.request_type === 'on_demand' ? '今すぐ依頼' : '日時指定'}
+                        {!proposal && ' · ' + booking.duration_minutes + '分'}
+                    </p>
+                </div>
+                {!proposal && (
+                    <p className="flex items-center gap-2 text-base font-bold">
+                        <BookingIcon name="calendar" className="size-4 shrink-0 text-[#21664e]" />
+                        {booking.request_type === 'on_demand' && !booking.scheduled_start_at
+                            ? '今すぐ'
+                            : requestTime(
+                                  booking.scheduled_start_at ?? booking.requested_start_at,
+                                  booking.scheduled_end_at,
+                              )}
+                    </p>
+                )}
+                <p className="flex gap-2">
+                    <BookingIcon name="pin" className="mt-0.5 size-4 shrink-0 text-[#21664e]" />
+                    {getBookingPlaceLabel(booking, 'user')}
+                </p>
+                <div className="space-y-2 border-t border-slate-100 pt-3">
+                    {!proposal && (
+                        <RequestRow
+                            label={
+                                closed
+                                    ? '依頼時の金額'
+                                    : booking.settlement_total_amount != null
+                                      ? '精算額'
+                                      : 'お支払い予定額'
+                            }
+                        >
+                            {formatCurrency(
+                                closed
+                                    ? booking.total_amount
+                                    : (booking.settlement_total_amount ?? booking.total_amount),
+                            )}
+                        </RequestRow>
+                    )}
+                    <RequestRow label="お支払い状況">
+                        {paymentStatusLabel(booking.current_payment_intent?.status, booking.is_free_booking)}
+                    </RequestRow>
+                    {waiting && !booking.is_free_booking && (
+                        <p className={note}>辞退または期限切れの場合、カードの仮押さえは取り消されます。</p>
+                    )}
+                </div>
+                {!booking.message_thread?.can_view && <p className={note}>現在、予約の連絡は利用できません。</p>}
+            </section>
+            <details className={requestPanel}>
+                <summary className="cursor-pointer font-semibold">予約の履歴</summary>
+                {timelineRows.map((row) => (
+                    <RequestRow key={row.label} label={row.label}>
+                        {row.value}
+                    </RequestRow>
+                ))}
+            </details>
+        </BookingFlowLayout>
     );
 }

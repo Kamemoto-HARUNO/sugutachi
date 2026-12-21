@@ -69,6 +69,7 @@ class BookingPaymentFlowTest extends TestCase
             ->assertJsonPath('data.amounts.platform_fee_amount', 1200)
             ->assertJsonPath('data.amounts.therapist_net_amount', 10800)
             ->assertJsonPath('data.amounts.total_amount', 12300)
+            ->assertJsonPath('meta.authorization_amount', 24300)
             ->assertJsonPath('data.walking_time_range', 'within_15_min')
             ->json('data.quote_id');
 
@@ -236,6 +237,7 @@ class BookingPaymentFlowTest extends TestCase
             ->assertJsonPath('data.amounts.matching_fee_amount', 0)
             ->assertJsonPath('data.amounts.platform_fee_amount', 0)
             ->assertJsonPath('data.amounts.total_amount', 0)
+            ->assertJsonPath('meta.authorization_amount', 0)
             ->json('data.quote_id');
 
         $bookingId = $this->withToken($userToken)

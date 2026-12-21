@@ -1,6 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import { BookingFlowSteps } from '../components/booking/BookingFlowSteps';
+import {
+    requestPanel,
+    RequestRow,
+    requestTime,
+    note,
+    warning,
+    useDeadline,
+} from '../components/booking/RequestSummary';
+import { primaryButton, secondaryButton } from '../components/booking/AvailabilityWeek';
+import { BookingIcon } from '../components/booking/BookingIcon';
+import { BookingFlowLayout } from '../layouts/BookingFlowLayout';
 import { LoadingScreen } from '../components/LoadingScreen';
 import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
@@ -18,12 +28,7 @@ import {
     getServiceAddressLabel,
 } from '../lib/discovery';
 import { ApiError, apiRequest, unwrapData } from '../lib/api';
-import {
-    createStripeInstance,
-    type StripeCardElement,
-    type StripeElements,
-    type StripeInstance,
-} from '../lib/stripe';
+import { createStripeInstance, type StripeCardElement, type StripeElements, type StripeInstance } from '../lib/stripe';
 import { formatJstDateTime } from '../lib/datetime';
 import { trackBookingRequestComplete } from '../lib/analytics';
 import type {
@@ -44,21 +49,25 @@ function normalizeDuration(value: string | null): number {
 }
 
 function formatDateTime(value: string | null): string {
-    return formatJstDateTime(value, {
-        month: 'numeric',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-    }) ?? '未設定';
+    return (
+        formatJstDateTime(value, {
+            month: 'numeric',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+        }) ?? '未設定'
+    );
 }
 
 function formatExpiresAt(value: string | null): string {
-    return formatJstDateTime(value, {
-        month: 'numeric',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-    }) ?? '有効期限を確認中';
+    return (
+        formatJstDateTime(value, {
+            month: 'numeric',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+        }) ?? '有効期限を確認中'
+    );
 }
 
 function formatPendingRequestDateTime(value: string | null): string | null {
@@ -94,6 +103,8 @@ export function UserBookingQuotePage() {
     const [therapistDetail, setTherapistDetail] = useState<TherapistDetail | null>(null);
     const [serviceAddresses, setServiceAddresses] = useState<ServiceAddress[]>([]);
     const [serviceMeta, setServiceMeta] = useState<ServiceMeta | null>(null);
+    const [holdAmount, setHoldAmount] = useState<number | null>(null);
+    const [revision, setRevision] = useState(0);
     const [quote, setQuote] = useState<BookingQuoteRecord | null>(null);
     const [booking, setBooking] = useState<BookingDetailRecord | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -129,37 +140,47 @@ export function UserBookingQuotePage() {
             return null;
         }
 
-        return therapistDetail.menus.find((menu) => menu.public_id === therapistMenuId)
-            ?? therapistDetail.menus.find((menu) => getMenuMinimumDurationMinutes(menu) <= durationMinutes)
-            ?? therapistDetail.menus[0]
-            ?? null;
+        return (
+            therapistDetail.menus.find((menu) => menu.public_id === therapistMenuId) ??
+            therapistDetail.menus.find((menu) => getMenuMinimumDurationMinutes(menu) <= durationMinutes) ??
+            therapistDetail.menus[0] ??
+            null
+        );
     }, [durationMinutes, therapistDetail, therapistMenuId]);
 
     const isFreeFlow = booking?.is_free_booking ?? quote?.is_free ?? isFreeMenu(selectedMenu);
     const isLocalPaymentSimulation = serviceMeta?.payment?.local_simulation_enabled === true && !isFreeFlow;
     const requiresCardAuthorization = !isFreeFlow && !isLocalPaymentSimulation;
 
+    const secondsLeft = useDeadline(bookingId ? null : quote?.expires_at);
+    const expired = secondsLeft !== null && secondsLeft <= 0;
     usePageTitle(requiresCardAuthorization ? '見積もり確認とカード入力' : '見積もり確認');
     useToastOnMessage(error, 'error');
 
-    const waitingPath = booking ? `/user/booking-request/waiting?booking_id=${encodeURIComponent(booking.public_id)}` : null;
-    const availabilityPath = therapistId && !isOnDemandRequest
-        ? `/user/therapists/${therapistId}/availability?${searchParams.toString()}`
-        : therapistId
-            ? `/therapists/${therapistId}?${searchParams.toString()}`
-            : '/user/therapists';
+    const waitingPath = booking
+        ? `/user/booking-request/waiting?booking_id=${encodeURIComponent(booking.public_id)}`
+        : null;
+    const availabilityPath =
+        therapistId && !isOnDemandRequest
+            ? `/user/therapists/${therapistId}/availability?${searchParams.toString()}`
+            : therapistId
+              ? `/therapists/${therapistId}?${searchParams.toString()}`
+              : '/user/therapists';
     const detailPath = therapistId ? `/therapists/${therapistId}` : '/user/therapists';
     const stripePublishableKey = serviceMeta?.payment?.stripe_publishable_key ?? null;
-    const hasAuthorizedRequest = booking != null
-        && (booking.status === 'requested' || booking.current_payment_intent?.status === 'requires_capture');
+    const hasAuthorizedRequest =
+        booking != null &&
+        (booking.status === 'requested' || booking.current_payment_intent?.status === 'requires_capture');
     const pendingScheduledRequest = therapistDetail?.pending_scheduled_request ?? null;
     const pendingScheduledRequestLabel = formatPendingRequestDateTime(
         pendingScheduledRequest?.scheduled_start_at ?? pendingScheduledRequest?.requested_start_at ?? null,
     );
-    const pendingScheduledRequestPath = pendingScheduledRequest ? `/user/bookings/${pendingScheduledRequest.public_id}` : '/user/bookings';
+    const pendingScheduledRequestPath = pendingScheduledRequest
+        ? `/user/bookings/${pendingScheduledRequest.public_id}`
+        : '/user/bookings';
     const isUserVerificationReady = Boolean(
-        account?.latest_identity_verification?.status === 'approved'
-        && account.latest_identity_verification.is_age_verified,
+        account?.latest_identity_verification?.status === 'approved' &&
+            account.latest_identity_verification.is_age_verified,
     );
 
     useEffect(() => {
@@ -167,17 +188,22 @@ export function UserBookingQuotePage() {
 
         async function bootstrap() {
             if (
-                !token
-                || !therapistId
-                || !therapistMenuId
-                || !serviceAddressId
-                || (!isOnDemandRequest && (!availabilitySlotId || !requestedStartAt))
+                !token ||
+                !therapistId ||
+                !therapistMenuId ||
+                !serviceAddressId ||
+                (!isOnDemandRequest && (!availabilitySlotId || !requestedStartAt))
             ) {
                 setIsLoading(false);
                 return;
             }
 
             try {
+                setIsLoading(true);
+                setQuote(null);
+                setBooking(null);
+                setHoldAmount(null);
+                setError(null);
                 const detailRequest = apiRequest<ApiEnvelope<TherapistDetail>>(`/therapists/${therapistId}`, { token });
                 const addressesRequest = apiRequest<ApiEnvelope<ServiceAddress[]>>('/me/service-addresses', { token });
                 const metaRequest = apiRequest<ApiEnvelope<ServiceMeta>>('/service-meta');
@@ -197,7 +223,10 @@ export function UserBookingQuotePage() {
                 setServiceMeta(unwrapData(metaPayload));
 
                 if (bookingId) {
-                    const bookingPayload = await apiRequest<ApiEnvelope<BookingDetailRecord>>(`/bookings/${bookingId}`, { token });
+                    const bookingPayload = await apiRequest<ApiEnvelope<BookingDetailRecord>>(
+                        `/bookings/${bookingId}`,
+                        { token },
+                    );
 
                     if (!isMounted) {
                         return;
@@ -227,9 +256,9 @@ export function UserBookingQuotePage() {
                         ...(isOnDemandRequest
                             ? {}
                             : {
-                                availability_slot_id: availabilitySlotId,
-                                requested_start_at: requestedStartAt,
-                            }),
+                                  availability_slot_id: availabilitySlotId,
+                                  requested_start_at: requestedStartAt,
+                              }),
                     },
                 });
 
@@ -239,15 +268,15 @@ export function UserBookingQuotePage() {
 
                 setBooking(null);
                 setQuote(unwrapData(quotePayload));
+                const amount = quotePayload.meta?.authorization_amount;
+                setHoldAmount(typeof amount === 'number' ? amount : null);
             } catch (requestError) {
                 if (!isMounted) {
                     return;
                 }
 
                 const message =
-                    requestError instanceof ApiError
-                        ? requestError.message
-                        : '見積もりの取得に失敗しました。';
+                    requestError instanceof ApiError ? requestError.message : '見積もりの取得に失敗しました。';
 
                 setError(message);
             } finally {
@@ -262,7 +291,19 @@ export function UserBookingQuotePage() {
         return () => {
             isMounted = false;
         };
-    }, [availabilitySlotId, bookingId, durationMinutes, isOnDemandRequest, isUserVerificationReady, requestedStartAt, serviceAddressId, therapistId, therapistMenuId, token]);
+    }, [
+        revision,
+        availabilitySlotId,
+        bookingId,
+        durationMinutes,
+        isOnDemandRequest,
+        isUserVerificationReady,
+        requestedStartAt,
+        serviceAddressId,
+        therapistId,
+        therapistMenuId,
+        token,
+    ]);
 
     useEffect(() => {
         if (!requiresCardAuthorization || !stripePublishableKey || !cardMountNode || isLoading) {
@@ -334,7 +375,9 @@ export function UserBookingQuotePage() {
 
                 window.clearTimeout(stallTimer);
                 setCardError(stripeError instanceof Error ? stripeError.message : 'カード入力を準備できませんでした。');
-                setCardSetupMessage('カード入力欄を表示できませんでした。もう一度準備するか、画面を再読み込みしてください。');
+                setCardSetupMessage(
+                    'カード入力欄を表示できませんでした。もう一度準備するか、画面を再読み込みしてください。',
+                );
                 setIsPreparingCard(false);
             });
 
@@ -356,10 +399,10 @@ export function UserBookingQuotePage() {
     }
 
     if (
-        !therapistId
-        || !therapistMenuId
-        || !serviceAddressId
-        || (!isOnDemandRequest && (!availabilitySlotId || !requestedStartAt))
+        !therapistId ||
+        !therapistMenuId ||
+        !serviceAddressId ||
+        (!isOnDemandRequest && (!availabilitySlotId || !requestedStartAt))
     ) {
         return <Navigate to="/user/therapists" replace />;
     }
@@ -368,82 +411,60 @@ export function UserBookingQuotePage() {
         return <LoadingScreen title="見積もりを作成中" message="料金内訳と予約内容を準備しています。" />;
     }
 
-    if (!bookingId && pendingScheduledRequest) {
+    const backLabel = isOnDemandRequest ? 'プロフィールへ戻る' : '空き時間へ戻る';
+    const retry = () => setRevision((current) => current + 1);
+    if (!bookingId && pendingScheduledRequest)
         return (
-            <div className="space-y-6">
-                <section className="rounded-[32px] bg-[linear-gradient(117deg,#17202b_0%,#243447_52%,#2b4158_100%)] p-7 text-white shadow-[0_24px_60px_rgba(15,23,42,0.22)]">
-                    <div className="space-y-3">
-                        <p className="text-xs font-semibold tracking-wide text-[#d2b179]">STEP 1</p>
-                        <h1 className="text-3xl font-semibold">現在の予約リクエストをご確認ください</h1>
-                        <p className="max-w-3xl text-sm leading-7 text-slate-300">
-                            {getPendingScheduledRequestNotice(pendingScheduledRequest)}
-                        </p>
-                        {pendingScheduledRequestLabel ? (
-                            <p className="text-sm font-semibold text-white">
-                                現在の予約候補: {pendingScheduledRequestLabel}
-                            </p>
-                        ) : null}
-                    </div>
+            <BookingFlowLayout title="送信済みの依頼" back={detailPath} backLabel="プロフィールへ戻る">
+                <section className={requestPanel}>
+                    <h2 className="text-lg font-bold">予約リクエストを確認してください</h2>
+                    <p>{getPendingScheduledRequestNotice(pendingScheduledRequest)}</p>
+                    {pendingScheduledRequestLabel && (
+                        <RequestRow label="希望日時">{pendingScheduledRequestLabel}</RequestRow>
+                    )}
+                    <Link to={pendingScheduledRequestPath} className={primaryButton + ' w-full'}>
+                        {getPendingScheduledRequestActionLabel(pendingScheduledRequest)}
+                    </Link>
                 </section>
-
-                <div className="rounded-[28px] bg-white p-6 shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                    <div className="flex flex-col gap-3 sm:flex-row">
-                        <Link
-                            to={pendingScheduledRequestPath}
-                            className="inline-flex min-h-11 items-center justify-center rounded-full bg-[#17202b] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#243140]"
-                        >
-                            {getPendingScheduledRequestActionLabel(pendingScheduledRequest)}
-                        </Link>
-                        <Link
-                            to={detailPath}
-                            className="inline-flex min-h-11 items-center justify-center rounded-full border border-[#ddcfb4] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee]"
-                        >
-                            プロフィールへ戻る
-                        </Link>
-                    </div>
-                </div>
-            </div>
+            </BookingFlowLayout>
         );
-    }
-
-    if (!bookingId && !isUserVerificationReady) {
+    if (!bookingId && !isUserVerificationReady)
         return (
-            <div className="space-y-6">
-                <section className="rounded-[32px] bg-[linear-gradient(117deg,#17202b_0%,#243447_52%,#2b4158_100%)] p-7 text-white shadow-[0_24px_60px_rgba(15,23,42,0.22)]">
-                    <div className="space-y-3">
-                        <p className="text-xs font-semibold tracking-wide text-[#d2b179]">STEP 1</p>
-                        <h1 className="text-3xl font-semibold">予約前に本人確認・年齢確認を完了してください</h1>
-                        <p className="max-w-3xl text-sm leading-7 text-slate-300">
-                            未成年の利用防止とトラブル時の対応のため、見積もり確認や予約リクエスト送信へ進む前に、利用者側の本人確認・年齢確認の承認が必要です。
-                        </p>
-                    </div>
+            <BookingFlowLayout title="予約前の確認" back={availabilityPath} backLabel={backLabel}>
+                <section className={requestPanel}>
+                    <h2 className="text-lg font-bold">本人確認・年齢確認が必要です</h2>
+                    <p>承認が完了すると、見積もりの確認と予約の依頼ができます。</p>
+                    <Link to="/user/identity-verification" className={primaryButton + ' w-full'}>
+                        本人確認・年齢確認へ進む
+                    </Link>
                 </section>
-
-                <div className="rounded-[28px] bg-white p-6 shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                    <div className="flex flex-col gap-3 sm:flex-row">
-                        <Link
-                            to="/user/identity-verification"
-                            className="inline-flex min-h-11 items-center justify-center rounded-full bg-[#17202b] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#243140]"
-                        >
-                            本人確認・年齢確認へ進む
-                        </Link>
-                        <Link
-                            to={availabilityPath}
-                            className="inline-flex min-h-11 items-center justify-center rounded-full border border-[#ddcfb4] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee]"
-                        >
-                            {isOnDemandRequest ? 'プロフィールへ戻る' : '空き時間へ戻る'}
-                        </Link>
-                    </div>
-                </div>
-            </div>
+            </BookingFlowLayout>
         );
-    }
-
+    if (waitingPath && (hasAuthorizedRequest || booking?.status !== 'payment_authorizing'))
+        return <Navigate to={waitingPath} replace />;
+    if (!quote)
+        return (
+            <BookingFlowLayout title="見積もりの確認" back={availabilityPath} backLabel={backLabel}>
+                <section className={requestPanel}>
+                    <p role="alert">{error ?? '見積もりが見つかりませんでした。'}</p>
+                    <Link className={primaryButton + ' w-full'} to={availabilityPath}>
+                        {backLabel}
+                    </Link>
+                    <button className={secondaryButton + ' w-full'} onClick={retry}>
+                        再読み込み
+                    </button>
+                </section>
+            </BookingFlowLayout>
+        );
     async function handleSubmitRequest() {
-        if (!token || !quote) {
+        if (!token || !quote || isSubmitting || expired || hasAuthorizedRequest) {
             return;
         }
 
+        if (!bookingId && quote.expires_at && Date.parse(quote.expires_at) <= Date.now()) {
+            showError('有効期限が切れました。見積もりを更新してください。');
+            return;
+        }
         if (!isUserVerificationReady) {
             showError('予約リクエストを送るには、本人確認・年齢確認の承認を完了してください。');
             return;
@@ -485,14 +506,9 @@ export function UserBookingQuotePage() {
                     start_type: startType,
                     is_free_booking: true,
                 });
-                setBooking(activeBooking);
-                setSearchParams((current) => {
-                    const next = new URLSearchParams(current);
-                    next.set('booking_id', activeBooking?.public_id ?? '');
-
-                    return next;
-                }, { replace: true });
-                navigate(`/user/booking-request/waiting?booking_id=${encodeURIComponent(activeBooking.public_id)}`);
+                navigate(`/user/booking-request/waiting?booking_id=${encodeURIComponent(activeBooking.public_id)}`, {
+                    replace: true,
+                });
                 return;
             }
 
@@ -522,13 +538,12 @@ export function UserBookingQuotePage() {
 
             authorizationConfirmed = true;
 
-            const syncPayload = await apiRequest<ApiEnvelope<{ booking: BookingDetailRecord; payment_intent: PaymentIntentRecord | null }>>(
-                `/bookings/${activeBooking.public_id}/payment-sync`,
-                {
-                    method: 'POST',
-                    token,
-                },
-            );
+            const syncPayload = await apiRequest<
+                ApiEnvelope<{ booking: BookingDetailRecord; payment_intent: PaymentIntentRecord | null }>
+            >(`/bookings/${activeBooking.public_id}/payment-sync`, {
+                method: 'POST',
+                token,
+            });
             const synced = unwrapData(syncPayload);
             trackBookingRequestComplete({
                 booking_id: synced.booking.public_id,
@@ -537,14 +552,9 @@ export function UserBookingQuotePage() {
                 start_type: startType,
                 is_free_booking: synced.booking.is_free_booking,
             });
-            setBooking(synced.booking);
-            setSearchParams((current) => {
-                const next = new URLSearchParams(current);
-                next.set('booking_id', synced.booking.public_id);
-
-                return next;
-            }, { replace: true });
-            navigate(`/user/booking-request/waiting?booking_id=${encodeURIComponent(synced.booking.public_id)}`);
+            navigate(`/user/booking-request/waiting?booking_id=${encodeURIComponent(synced.booking.public_id)}`, {
+                replace: true,
+            });
         } catch (submitRequestError) {
             const message = friendlyCardError(submitRequestError);
 
@@ -558,24 +568,22 @@ export function UserBookingQuotePage() {
                         },
                     );
                     setBooking(null);
-                    setSearchParams((current) => {
-                        const next = new URLSearchParams(current);
-                        next.delete('booking_id');
+                    setSearchParams(
+                        (current) => {
+                            const next = new URLSearchParams(current);
+                            next.delete('booking_id');
 
-                        return next;
-                    }, { replace: true });
+                            return next;
+                        },
+                        { replace: true },
+                    );
                 } catch {
                     // Keep the original card error as the user-facing message.
                 }
             } else if (activeBooking?.public_id && authorizationConfirmed) {
-                setBooking(activeBooking);
-                setSearchParams((current) => {
-                    const next = new URLSearchParams(current);
-                    next.set('booking_id', activeBooking?.public_id ?? '');
-
-                    return next;
-                }, { replace: true });
-                navigate(`/user/booking-request/waiting?booking_id=${encodeURIComponent(activeBooking.public_id)}`);
+                navigate(`/user/booking-request/waiting?booking_id=${encodeURIComponent(activeBooking.public_id)}`, {
+                    replace: true,
+                });
                 return;
             }
 
@@ -586,283 +594,240 @@ export function UserBookingQuotePage() {
         }
     }
 
+    const amounts = quote.amounts;
+    const total = formatCurrency(amounts.total_amount);
+    const needsCard =
+        requiresCardAuthorization &&
+        (!stripePublishableKey || isPreparingCard || !isCardComplete || !!cardSetupMessage);
+    const start = quote.requested_start_at ?? requestedStartAt;
+    const end =
+        start && Number.isFinite(Date.parse(start))
+            ? new Date(new Date(start).getTime() + durationMinutes * 60000).toISOString()
+            : null;
+    const photo = therapistDetail?.photos[0]?.url;
+    const fees: [string, number][] = [
+        ['基本料金', amounts.base_amount],
+        ['移動費', amounts.travel_fee_amount],
+        ['深夜料金', amounts.night_fee_amount],
+        ['需要加算', amounts.demand_fee_amount],
+        ['プロフィール調整', amounts.profile_adjustment_amount],
+        ['マッチング手数料', amounts.matching_fee_amount],
+        ['キャンペーン割引', -amounts.discount_amount],
+    ];
     return (
-        <div className="space-y-6">
-            <section className="rounded-[32px] bg-[linear-gradient(117deg,#17202b_0%,#243447_52%,#2b4158_100%)] p-7 text-white shadow-[0_24px_60px_rgba(15,23,42,0.22)]">
-                <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-                    <div className="space-y-3">
-                        <p className="text-xs font-semibold tracking-wide text-[#d2b179]">STEP 1</p>
-                        <div className="space-y-2">
-                            <h1 className="text-3xl font-semibold">{requiresCardAuthorization ? '見積もり確認とカード入力' : '見積もり確認'}</h1>
-                            <p className="max-w-3xl text-sm leading-7 text-slate-300">
-                                {isLocalPaymentSimulation
-                                    ? '内容を確認したあと、模擬決済で依頼を送れます。実際の請求は発生しません。'
-                                    : requiresCardAuthorization
-                                    ? '金額を確認したあと、この画面のままカード情報を入力して依頼を送れます。'
-                                    : '内容を確認したあと、この画面のまま無料で依頼を送れます。'}
-                                {isOnDemandRequest
-                                    ? ' 条件を変えたいときはプロフィールへ戻って待ち合わせ場所を選び直してください。'
-                                    : ' 内容を変えたいときは空き時間画面へ戻って選び直してください。'}
-                            </p>
+        <BookingFlowLayout
+            title="予約内容の確認"
+            step={1}
+            back={availabilityPath}
+            backLabel={backLabel}
+            extra={
+                <Link className="py-3 text-[13px] font-semibold text-[#21664e]" to="/user/bookings">
+                    予約一覧
+                </Link>
+            }
+            actions={
+                expired && !isSubmitting ? (
+                    <>
+                        <p className="text-center text-[13px] text-amber-900">
+                            有効期限が切れました。更新後の金額をご確認ください。
+                        </p>
+                        <button className={primaryButton + ' w-full'} onClick={retry}>
+                            見積もりを更新
+                        </button>
+                    </>
+                ) : (
+                    <>
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="text-[12px] font-medium text-slate-600">
+                                {isSubmitting
+                                    ? 'このままお待ちください'
+                                    : needsCard
+                                      ? !stripePublishableKey || cardSetupMessage
+                                          ? 'カードを確認できません'
+                                          : 'カード情報を入力してください'
+                                      : 'タチキャストの承諾で予約確定'}
+                            </span>
+                            <strong className="text-lg tabular-nums">{total}</strong>
                         </div>
-                    </div>
-
-                    <div className="flex flex-wrap gap-3">
-                        <Link
-                            to={availabilityPath}
-                            className="inline-flex items-center rounded-full border border-white/15 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/8"
+                        <button
+                            className={primaryButton + ' w-full'}
+                            disabled={isSubmitting || needsCard}
+                            onClick={handleSubmitRequest}
                         >
-                            {isOnDemandRequest ? 'プロフィールへ戻る' : '空き時間へ戻る'}
-                        </Link>
+                            {isSubmitting
+                                ? '送信中…'
+                                : isFreeFlow
+                                  ? '無料で依頼を送る'
+                                  : isLocalPaymentSimulation
+                                    ? '模擬決済で依頼を送る'
+                                    : 'カードを確認して依頼を送る'}
+                        </button>
+                    </>
+                )
+            }
+        >
+            <section className={requestPanel}>
+                <div className="flex items-center gap-3">
+                    {photo && <img src={photo} alt="" className="size-12 shrink-0 rounded-full object-cover" />}
+                    <div className="min-w-0 flex-1">
+                        <h2 className="text-lg font-bold">{therapistDetail?.public_name}</h2>
+                        <p className={note}>
+                            {selectedMenu?.name} · {durationMinutes}分
+                        </p>
                     </div>
+                    {!bookingId && (
+                        <Link className={secondaryButton + ' shrink-0'} to={availabilityPath}>
+                            変更
+                        </Link>
+                    )}
                 </div>
+                <div className="space-y-2 border-t border-slate-100 pt-3">
+                    <p className="flex items-center gap-2 text-[16px] font-bold tabular-nums">
+                        <BookingIcon name="calendar" className="size-4 shrink-0 text-[#21664e]" />
+                        {isOnDemandRequest ? '今すぐ依頼' : requestTime(start, end)}
+                    </p>
+                    <div className="flex items-start gap-2 font-semibold">
+                        <BookingIcon name="pin" className="mt-0.5 size-4 shrink-0 text-[#21664e]" />
+                        <div>
+                            {selectedAddress ? getServiceAddressLabel(selectedAddress) : '待ち合わせ場所未設定'}
+                            {selectedAddress?.label && (
+                                <p className={note}>
+                                    {[
+                                        selectedAddress.prefecture,
+                                        selectedAddress.city,
+                                        selectedAddress.address_line,
+                                        selectedAddress.building,
+                                    ]
+                                        .filter(Boolean)
+                                        .join('')}
+                                </p>
+                            )}
+                        </div>
+                    </div>
+                    <p className={note + ' pl-6'}>
+                        移動の目安
+                        <span className="ml-2">
+                            {formatTravelTimeEstimate(
+                                quote.travel_mode ?? therapistDetail?.travel_mode,
+                                quote.walking_time_range,
+                            )}
+                        </span>
+                    </p>
+                </div>
+                <p className="rounded-xl bg-[#eef7f2] px-3 py-2.5 text-[13px] leading-5 text-[#1b533f]">
+                    <strong>予約確定までは都道府県と市区町村だけ</strong>
+                    が相手に表示されます。確定すると、その時点の詳しい住所とピンの位置が共有されます。
+                </p>
             </section>
-
-            <BookingFlowSteps current="quote" isPaymentRequired={requiresCardAuthorization} />
-
-            <div className="grid gap-6 xl:grid-cols-[minmax(0,0.95fr)_minmax(360px,0.78fr)]">
-                <section className="space-y-5">
-                    <article className="rounded-[28px] bg-white p-6 shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                        <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
-                            <div>
-                                <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">予約内容</p>
-                                <h2 className="mt-3 text-2xl font-semibold text-[#17202b]">
-                                    {therapistDetail?.public_name ?? 'タチキャストを確認中'}
-                                </h2>
-                                <p className="mt-3 text-sm leading-7 text-[#68707a]">
-                                    {selectedMenu ? `${selectedMenu.name} / ${durationMinutes}分` : '対応内容を確認中'}
-                                </p>
-                                <p className="mt-2 text-xs text-[#68707a]">
-                                    {selectedMenu ? `${formatMenuMinimumDurationLabel(selectedMenu)} / ${formatMenuHourlyRateLabel(selectedMenu)}` : '料金条件を確認中'}
-                                </p>
-                            </div>
-                            <div className="rounded-[22px] bg-[#f8f4ed] px-5 py-4">
-                                <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">
-                                    {isOnDemandRequest ? '依頼方法' : '予約開始'}
-                                </p>
-                                <p className="mt-2 text-lg font-semibold text-[#17202b]">
-                                    {isOnDemandRequest ? '今すぐ依頼' : formatDateTime(requestedStartAt)}
-                                </p>
-                            </div>
-                        </div>
-                    </article>
-
-                    <article className="rounded-[28px] bg-white p-6 shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                        <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">料金内訳</p>
-                        {quote ? (
-                            <div className="mt-5 space-y-4">
-                                {quote.discount ? (
-                                    <div className="campaign-offer-float campaign-offer-banner-light rounded-[22px] px-5 py-4" style={{ animationDelay: '0.5s' }}>
-                                        <p className="text-xs font-semibold tracking-wide text-[#9a661c]">期間限定キャンペーン適用中</p>
-                                        <p className="mt-2 text-sm font-semibold text-[#17202b]">{quote.discount.offer_text}</p>
-                                        <p className="mt-2 text-xs leading-6 text-[#5d4724]">
-                                            {quote.discount.trigger_label}として {quote.discount.benefit_summary} が反映されています。
-                                        </p>
-                                        {quote.discount.offer_expires_at ? (
-                                            <p className="mt-2 text-xs leading-6 text-[#5d4724]">
-                                                オファー有効期限: {formatDateTime(quote.discount.offer_expires_at)}
-                                            </p>
-                                        ) : null}
-                                    </div>
-                                ) : null}
-
-                                {quote.is_free ? (
-                                    <div className="rounded-[22px] border border-[#dbe7d6] bg-[#f3faf2] px-5 py-4 text-sm leading-7 text-[#35533f]">
-                                        このメニューは完全無料です。料金、手数料、カード決済は発生しません。
-                                    </div>
-                                ) : null}
-
-                                {[
-                                    ['基本料金', quote.amounts.base_amount],
-                                    ['移動費', quote.amounts.travel_fee_amount],
-                                    ['深夜料金', quote.amounts.night_fee_amount],
-                                    ['需要加算', quote.amounts.demand_fee_amount],
-                                    ['プロフィール加算', quote.amounts.profile_adjustment_amount],
-                                    ['マッチング手数料', quote.amounts.matching_fee_amount],
-                                ].map(([label, amount]) => (
-                                    <div key={label} className="flex items-center justify-between gap-4 text-sm text-[#48505a]">
-                                        <span>{label}</span>
-                                        <span className="font-semibold text-[#17202b]">{formatCurrency(Number(amount))}</span>
-                                    </div>
-                                ))}
-
-                                {quote.amounts.discount_amount > 0 ? (
-                                    <div className="flex items-center justify-between gap-4 text-sm text-[#7f4d14]">
-                                        <span>キャンペーン割引</span>
-                                        <span className="font-semibold">-{formatCurrency(quote.amounts.discount_amount)}</span>
-                                    </div>
-                                ) : null}
-
-                                <div className="border-t border-[#efe5d7] pt-4">
-                                    <div className="flex items-center justify-between gap-4">
-                                        <span className="text-base font-semibold text-[#17202b]">お支払い予定額</span>
-                                        <span className="text-2xl font-semibold text-[#17202b]">
-                                            {formatCurrency(quote.amounts.total_amount)}
-                                        </span>
-                                    </div>
-                                    <p className="mt-2 text-sm leading-7 text-[#68707a]">
-                                        移動時間目安: {formatTravelTimeEstimate(
-                                            quote.travel_mode ?? therapistDetail?.travel_mode,
-                                            quote.walking_time_range,
-                                        )}
-                                    </p>
-                                </div>
-                            </div>
-                        ) : (
-                            <p className="mt-4 text-sm leading-7 text-[#68707a]">
-                                見積もりを取得できませんでした。
-                            </p>
+            <section className={requestPanel}>
+                <RequestRow label="お支払い予定額">
+                    <strong className="text-2xl tabular-nums">{total}</strong>
+                </RequestRow>
+                {quote.discount && (
+                    <div className={warning}>
+                        <strong>{quote.discount.offer_text}</strong>
+                        <p>
+                            {quote.discount.trigger_label} · {quote.discount.benefit_summary}
+                        </p>
+                        {quote.discount.offer_expires_at && (
+                            <p>特典期限　{formatDateTime(quote.discount.offer_expires_at)}</p>
                         )}
-                    </article>
-
-                    <article className="rounded-[28px] bg-white p-6 shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                        <div className="space-y-3">
-                            <div>
-                                <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">{isLocalPaymentSimulation ? 'ローカル確認用' : requiresCardAuthorization ? 'カード情報' : '無料メニュー'}</p>
-                                <h2 className="mt-2 text-2xl font-semibold text-[#17202b]">
-                                    {isLocalPaymentSimulation ? '模擬決済で依頼できます' : requiresCardAuthorization ? 'カード情報を入力' : 'カード決済なしで依頼できます'}
-                                </h2>
-                                <p className="mt-2 text-sm leading-7 text-[#68707a]">
-                                    {isLocalPaymentSimulation
-                                        ? 'ローカル環境専用です。カード入力や実際の請求なしで、依頼送信後の流れを確認できます。'
-                                        : requiresCardAuthorization
-                                        ? '依頼を送るときに、このカードへ与信を確保します。承諾前は仮押さえ扱いで、辞退や期限切れなら取消対象です。'
-                                        : '無料メニューのため、カード情報の入力や与信確認はありません。そのまま予約リクエストを送信できます。'}
+                    </div>
+                )}
+                {!isFreeFlow && (
+                    <details className="border-y border-slate-100">
+                        <summary className="cursor-pointer py-3 font-semibold text-[#21664e]">料金の内訳</summary>
+                        <div className="space-y-2 pb-3">
+                            {selectedMenu && (
+                                <p className={note}>
+                                    {formatMenuMinimumDurationLabel(selectedMenu)} ·{' '}
+                                    {formatMenuHourlyRateLabel(selectedMenu)}
                                 </p>
-                            </div>
+                            )}
+                            {fees
+                                .filter(([, amount], i) => i === 0 || amount !== 0)
+                                .map(([label, amount]) => (
+                                    <RequestRow key={label} label={label}>
+                                        {formatCurrency(amount)}
+                                    </RequestRow>
+                                ))}
                         </div>
-
-                        {isLocalPaymentSimulation ? (
-                            <p className="mt-5 rounded-[22px] border border-[#d9c9ae] bg-[#fffaf2] px-5 py-5 text-sm leading-7 text-[#68707a]">
-                                表示金額で決済が成功した状態を再現します。承諾・予約の連絡・キャンセル・完了を確認できます。
+                    </details>
+                )}
+                {!bookingId && (
+                    <p className={expired ? warning : note}>
+                        見積もりの有効期限　{formatExpiresAt(quote.expires_at)}
+                        {expired ? '（期限切れ）' : ''}
+                    </p>
+                )}
+                {isFreeFlow ? (
+                    <p className={note}>手数料はかかりません。カードの入力も不要です。</p>
+                ) : isLocalPaymentSimulation ? (
+                    <p className={warning}>テスト用の模擬決済です。実際の請求はありません。</p>
+                ) : (
+                    <>
+                        <div className={warning}>
+                            <p className="flex flex-wrap items-baseline justify-between gap-1 font-bold">
+                                <span>送信時のカード仮押さえ</span>
+                                {holdAmount !== null && <span className="text-base">{formatCurrency(holdAmount)}</span>}
                             </p>
-                        ) : !requiresCardAuthorization ? (
-                            <div className="mt-5 rounded-[22px] border border-[#d9c9ae] bg-[#fffaf2] px-5 py-5 text-sm leading-7 text-[#68707a]">
-                                この予約では決済処理を行いません。タチキャストに承諾されると、そのまま予約が進みます。
-                            </div>
-                        ) : !stripePublishableKey ? (
-                            <div className="mt-5 rounded-[22px] border border-dashed border-[#d9c9ae] bg-[#fffaf2] px-5 py-5 text-sm leading-7 text-[#68707a]">
-                                カード入力に必要な Stripe 公開鍵が未設定です。`STRIPE_PUBLISHABLE_KEY` を設定すると、この画面でカード確認を進められます。
-                            </div>
-                        ) : (
-                            <div className="mt-5 space-y-4">
-                                <div className="rounded-[22px] border border-[#e8dfd2] bg-[#fffdf8] px-4 py-4">
-                                    <div className="relative min-h-[44px]">
-                                        <div
-                                            ref={setCardMountNode}
-                                            className={isPreparingCard ? 'pointer-events-none opacity-0' : undefined}
-                                        />
-                                        {isPreparingCard ? (
-                                            <div className="absolute inset-0 flex items-center">
-                                                <p className="text-sm text-[#68707a]">カード入力欄を準備しています...</p>
-                                            </div>
-                                        ) : null}
-                                    </div>
-                                </div>
-
-                                {cardSetupMessage ? (
-                                    <div className="space-y-3">
-                                        <p className="text-sm text-[#b45309]">{cardSetupMessage}</p>
-                                        <div className="flex flex-wrap gap-3">
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    setCardInitializationNonce((current) => current + 1);
-                                                }}
-                                                className="inline-flex items-center rounded-full border border-[#d9c9ae] px-4 py-2 text-sm font-semibold text-[#6f4b1f] transition hover:bg-[#fff7eb]"
-                                            >
-                                                もう一度準備する
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    window.location.reload();
-                                                }}
-                                                className="inline-flex items-center rounded-full border border-[#d9c9ae] px-4 py-2 text-sm font-semibold text-[#6f4b1f] transition hover:bg-[#fff7eb]"
-                                            >
-                                                画面を再読み込み
-                                            </button>
-                                        </div>
-                                    </div>
-                                ) : cardError ? (
-                                    <p className="text-sm text-[#b45309]">{cardError}</p>
-                                ) : (
-                                    <p className="text-xs leading-6 text-[#7d6852]">
-                                        カード番号、有効期限、CVC を入力してください。保存済みカードではなく、その場で毎回入力する前提です。仮押さえは予約時間に加えて最大60分の延長ぶんまで確保し、最終請求は実際の開始時刻と終了時刻から15分単位で切り捨てて確定します。
+                            <p className="mt-1">
+                                延長60分ぶんを含めて利用枠を確保します。最終料金は実際の利用時間を15分単位で切り捨てて計算します（最低15分）。
+                            </p>
+                        </div>
+                        {(!expired || isSubmitting) && (
+                            <div className="space-y-2">
+                                <h2 className="flex items-center gap-2 pt-1 text-base font-bold">
+                                    <BookingIcon name="shield" className="size-5 text-[#21664e]" />
+                                    カード情報
+                                </h2>
+                                {!stripePublishableKey ? (
+                                    <p className={warning}>
+                                        カード入力を開始できません。時間をおいて再度お試しください。
                                     </p>
+                                ) : (
+                                    <>
+                                        <p className={note}>
+                                            カード番号・有効期限・セキュリティコードを入力してください。
+                                        </p>
+                                        <div className="relative min-h-14 rounded-xl border border-slate-300 px-2.5 py-4 focus-within:border-emerald-700">
+                                            <div
+                                                ref={setCardMountNode}
+                                                className={
+                                                    isPreparingCard ? 'pointer-events-none opacity-0' : undefined
+                                                }
+                                            />
+                                            {isPreparingCard && (
+                                                <span className="absolute inset-0 grid place-items-center text-slate-500">
+                                                    入力欄を準備中…
+                                                </span>
+                                            )}
+                                        </div>
+                                        {cardSetupMessage && (
+                                            <>
+                                                <p role="alert" className={warning}>
+                                                    {cardSetupMessage}
+                                                </p>
+                                                <button
+                                                    onClick={() => setCardInitializationNonce((n) => n + 1)}
+                                                    className={secondaryButton}
+                                                >
+                                                    入力欄を再読み込み
+                                                </button>
+                                            </>
+                                        )}
+                                    </>
                                 )}
                             </div>
                         )}
-                    </article>
-                </section>
-
-                <aside className="space-y-5">
-                    <section className="rounded-[28px] bg-[#fffcf7] p-6 shadow-[0_18px_36px_rgba(23,32,43,0.1)]">
-                        <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">確認内容</p>
-                        <div className="mt-4 space-y-4 text-sm text-[#48505a]">
-                            <div>
-                                <p className="text-xs font-semibold text-[#7d6852]">待ち合わせ場所</p>
-                                <p className="mt-1 font-semibold text-[#17202b]">
-                                    {selectedAddress ? getServiceAddressLabel(selectedAddress) : '未選択'}
-                                </p>
-                                <p className="mt-1 text-xs leading-5 text-slate-600">
-                                    予約が確定するまでは、相手には都道府県と市区町村だけが表示されます。確定すると、その時点の詳しい住所とピンの位置が共有されます。
-                                </p>
-                            </div>
-                            <div>
-                                <p className="text-xs font-semibold text-[#7d6852]">予約方法</p>
-                                <p className="mt-1 font-semibold text-[#17202b]">
-                                    {isOnDemandRequest ? '今すぐ依頼' : '予約リクエスト'}
-                                </p>
-                            </div>
-                            <div>
-                                <p className="text-xs font-semibold text-[#7d6852]">移動時間目安</p>
-                                <p className="mt-1 font-semibold text-[#17202b]">
-                                    {formatTravelTimeEstimate(
-                                        quote?.travel_mode ?? therapistDetail?.travel_mode,
-                                        quote?.walking_time_range,
-                                    )}
-                                </p>
-                            </div>
-                            <div>
-                                <p className="text-xs font-semibold text-[#7d6852]">見積もり有効期限</p>
-                                <p className="mt-1 font-semibold text-[#17202b]">
-                                    {formatExpiresAt(quote?.expires_at ?? null)}
-                                </p>
-                            </div>
-                        </div>
-
-                        <div className="mt-6 space-y-3">
-                            {hasAuthorizedRequest && waitingPath ? (
-                                <Link
-                                    to={waitingPath}
-                                    className="inline-flex min-h-11 w-full items-center justify-center rounded-full bg-[#17202b] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#243140]"
-                                >
-                                    承諾待ちを確認する
-                                </Link>
-                            ) : (
-                                <button
-                                    type="button"
-                                    onClick={() => void handleSubmitRequest()}
-                                    disabled={requiresCardAuthorization
-                                        ? (isSubmitting || isPreparingCard || !stripePublishableKey || !isCardComplete)
-                                        : isSubmitting}
-                                    className="inline-flex min-h-11 w-full items-center justify-center rounded-full bg-[linear-gradient(168deg,#d2b179_0%,#b5894d_100%)] px-5 py-3 text-sm font-bold text-[#1a2430] transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60"
-                                >
-                                    {isSubmitting
-                                        ? (isLocalPaymentSimulation ? '依頼を送信しています...' : requiresCardAuthorization ? 'カード確認と依頼送信を進めています...' : '無料の依頼を送信しています...')
-                                        : (isLocalPaymentSimulation ? '模擬決済で依頼を送る' : requiresCardAuthorization ? 'カードを確認して依頼を送る' : '無料で依頼を送る')}
-                                </button>
-                            )}
-                            <p className="text-xs leading-6 text-[#7d6852]">
-                                {requiresCardAuthorization
-                                    ? 'このボタンで予約作成、与信確保、依頼送信まで進みます。完了後は承諾待ちの画面へ切り替わります。'
-                                    : 'このボタンで予約作成と依頼送信まで進みます。完了後は承諾待ちの画面へ切り替わります。'}
-                            </p>
-                        </div>
-                    </section>
-                </aside>
-            </div>
-        </div>
+                    </>
+                )}
+                {cardError && !cardSetupMessage && (
+                    <p role="alert" className={warning}>
+                        {cardError}
+                    </p>
+                )}
+            </section>
+        </BookingFlowLayout>
     );
 }

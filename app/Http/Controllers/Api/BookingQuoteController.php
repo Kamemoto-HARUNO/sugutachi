@@ -10,6 +10,7 @@ use App\Models\TherapistAvailabilitySlot;
 use App\Models\TherapistMenu;
 use App\Models\TherapistProfile;
 use App\Services\Campaigns\CampaignService;
+use App\Services\Bookings\BookingSettlementCalculator;
 use App\Services\Bookings\ScheduledBookingPolicy;
 use App\Services\Pricing\BookingQuoteCalculator;
 use App\Services\Scheduling\PublicAvailabilityWindowCalculator;
@@ -29,6 +30,7 @@ class BookingQuoteController extends Controller
         CampaignService $campaignService,
         PublicAvailabilityWindowCalculator $availabilityCalculator,
         ScheduledBookingPolicy $scheduledBookingPolicy,
+        BookingSettlementCalculator $settlementCalculator,
     ): JsonResponse {
         $validated = $request->validate([
             'therapist_profile_id' => ['required', 'string', 'max:36'],
@@ -181,7 +183,12 @@ class BookingQuoteController extends Controller
             'expires_at' => now()->addMinutes(10),
         ]);
 
+        $authorizationAmount = data_get($amounts, 'input_snapshot_json.is_free_menu')
+            ? 0
+            : $settlementCalculator->calculateAuthorizationAmounts($quote)['total_amount'];
+
         return (new BookingQuoteResource($quote))
+            ->additional(['meta' => ['authorization_amount' => $authorizationAmount]])
             ->response()
             ->setStatusCode(201);
     }
