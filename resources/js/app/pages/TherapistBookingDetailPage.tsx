@@ -16,6 +16,7 @@ import {
     getDemandFeeAppliedRules,
 } from '../lib/bookingPricing';
 import {
+    buildCurrentJstDateTimeLocalValue,
     formatJstDateTime,
     formatJstDateTimeLocalValue,
     parseJstDateTimeLocalInput,
@@ -384,24 +385,33 @@ function canManageCompletionWindow(status: string): boolean {
     return ['arrived', 'in_progress', 'therapist_completed'].includes(status);
 }
 
-function completionActionLabel(status: string): string {
-    return status === 'therapist_completed' ? '対応時間を更新する' : '対応終了を記録';
-}
+function useCurrentJstMinute(active: boolean) {
+    const [minute, setMinute] = useState(() => buildCurrentJstDateTimeLocalValue());
 
-function formatDateTimeLocalValue(value: string | null): string {
-    return formatJstDateTimeLocalValue(value);
-}
+    useEffect(() => {
+        if (!active) return;
 
-function parseDateTimeInputValue(value: string): Date | null {
-    if (value.trim().length === 0) {
-        return null;
-    }
+        let timer: number;
+        function refresh() {
+            window.clearTimeout(timer);
+            const now = new Date();
+            setMinute(buildCurrentJstDateTimeLocalValue(now));
+            timer = window.setTimeout(refresh, 60_000 - now.getTime() % 60_000);
+        }
 
-    return parseJstDateTimeLocalInput(value);
-}
+        refresh();
+        document.addEventListener('visibilitychange', refresh);
+        window.addEventListener('focus', refresh);
+        window.addEventListener('pageshow', refresh);
+        return () => {
+            window.clearTimeout(timer);
+            document.removeEventListener('visibilitychange', refresh);
+            window.removeEventListener('focus', refresh);
+            window.removeEventListener('pageshow', refresh);
+        };
+    }, [active]);
 
-function floorDateToMinute(date: Date): Date {
-    return new Date(Math.floor(date.getTime() / 60_000) * 60_000);
+    return minute;
 }
 
 function openDateTimePicker(input: HTMLInputElement | null) {
@@ -423,47 +433,37 @@ function openDateTimePicker(input: HTMLInputElement | null) {
     input.click();
 }
 
-function validateCompletionWindowInputs(
-    booking: BookingDetailRecord,
-    startedAtInput: string,
-    endedAtInput: string,
-): string | null {
-    const startedAt = parseDateTimeInputValue(startedAtInput);
-    const endedAt = parseDateTimeInputValue(endedAtInput);
+function CompletionTimeInput({ label, value, min, max, onChange }: {
+    label: string;
+    value: string;
+    min?: string;
+    max: string;
+    onChange: (value: string) => void;
+}) {
+    const input = useRef<HTMLInputElement>(null);
 
-    if (!startedAt || !endedAt) {
-        return '開始時刻と終了時刻を正しく入力してください。';
-    }
-
-    if (booking.arrived_at) {
-        const arrivedAt = floorDateToMinute(new Date(booking.arrived_at));
-
-        if (floorDateToMinute(startedAt) < arrivedAt) {
-            return '開始時刻は到着時刻より前にできません。';
-        }
-    }
-
-    const completionUpperBound = new Date(
-        booking.status === 'therapist_completed'
-            ? booking.service_completion_reported_at ?? booking.ended_at ?? new Date().toISOString()
-            : new Date().toISOString(),
+    return (
+        <div className="relative">
+            <input
+                ref={input}
+                aria-label={label}
+                type="datetime-local"
+                value={value}
+                min={min}
+                max={max}
+                onChange={(event) => onChange(event.target.value)}
+                className="min-h-12 w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 pr-12 text-base text-[#17202b] focus:border-[#19543f] [&::-webkit-calendar-picker-indicator]:hidden"
+            />
+            <button
+                type="button"
+                onClick={() => openDateTimePicker(input.current)}
+                className="absolute inset-y-0 right-0 inline-flex w-12 items-center justify-center text-slate-600"
+                aria-label={label + 'の日時ピッカーを開く'}
+            >
+                <BookingIcon name="calendar" />
+            </button>
+        </div>
     );
-
-    if (startedAt > completionUpperBound) {
-        return '開始時刻は対応終了を記録した時刻より後にできません。';
-    }
-
-    if (endedAt > completionUpperBound) {
-        return booking.status === 'therapist_completed'
-            ? '終了時刻は、最初に対応終了を記録した時刻より後にできません。'
-            : '終了時刻は現在時刻より後にできません。';
-    }
-
-    if (endedAt <= startedAt) {
-        return '終了時刻は開始時刻より後にしてください。';
-    }
-
-    return null;
 }
 
 function canTherapistCancel(status: string): boolean {
@@ -497,11 +497,9 @@ export function TherapistBookingDetailPage() {
     const [isSubmittingCompletionWindow, setIsSubmittingCompletionWindow] = useState(false);
     const [arrivalConfirmationCode, setArrivalConfirmationCode] = useState('');
     const [completionStartedAtInput, setCompletionStartedAtInput] = useState('');
-    const [completionEndedAtInput, setCompletionEndedAtInput] = useState('');
+    const [manualEnd, setManualEnd] = useState<string | null>(null);
     const [isLoadingCancelPreview, setIsLoadingCancelPreview] = useState(false);
     const [isCanceling, setIsCanceling] = useState(false);
-    const completionStartedAtRef = useRef<HTMLInputElement | null>(null);
-    const completionEndedAtRef = useRef<HTMLInputElement | null>(null);
 
     usePageTitle(booking ? `${booking.counterparty?.display_name ?? '予約'}の詳細` : 'タチキャスト予約詳細');
     const stageFeedback = booking && ['moving', 'arrived', 'in_progress'].includes(booking.status);
@@ -608,48 +606,26 @@ export function TherapistBookingDetailPage() {
     const demandFeeAmount = currentQuote?.amounts.demand_fee_amount ?? 0;
     const demandFeeContextItems = buildDemandFeeContextItems(currentQuote);
     const demandFeeRules = getDemandFeeAppliedRules(currentQuote);
-    const completionWindowBounds = useMemo(() => {
-        if (!booking || !canManageCompletionWindow(booking.status)) {
-            return null;
-        }
-
-        const lowerBound = booking.arrived_at ? formatDateTimeLocalValue(booking.arrived_at) : '';
-        const upperBound = formatDateTimeLocalValue(
-            booking.status === 'therapist_completed'
-                ? booking.service_completion_reported_at ?? booking.ended_at ?? new Date().toISOString()
-                : new Date().toISOString(),
-        );
-
-        return {
-            startedAtMin: lowerBound || undefined,
-            startedAtMax: completionEndedAtInput.trim() || upperBound || undefined,
-            endedAtMin: completionStartedAtInput.trim() || lowerBound || undefined,
-            endedAtMax: upperBound || undefined,
-        };
-    }, [
-        booking,
-        completionEndedAtInput,
-        completionStartedAtInput,
-    ]);
+    const isCorrection = booking?.status === 'therapist_completed';
+    const currentMinute = useCurrentJstMinute(canEditCompletionWindow && !isCorrection);
+    const arrivalMinute = formatJstDateTimeLocalValue(booking?.arrived_at);
+    const reportedMinute = formatJstDateTimeLocalValue(booking?.service_completion_reported_at ?? booking?.ended_at);
+    const upperBound = isCorrection && reportedMinute ? reportedMinute : currentMinute;
+    const isAutomaticEnd = !isCorrection && manualEnd === null;
+    const displayedEnd = manualEnd ?? upperBound;
+    const start = parseJstDateTimeLocalInput(completionStartedAtInput);
+    const end = parseJstDateTimeLocalInput(displayedEnd);
+    const elapsedMinutes = start && end ? (end.getTime() - start.getTime()) / 60_000 : null;
 
     useEffect(() => {
-        if (!booking || !canManageCompletionWindow(booking.status)) {
-            return;
-        }
+        if (!booking || !canManageCompletionWindow(booking.status)) return;
 
-        const upperBound = booking.service_completion_reported_at
-            ?? booking.ended_at
-            ?? new Date().toISOString();
-
-        setCompletionStartedAtInput(formatDateTimeLocalValue(
-            booking.started_at
-            ?? booking.arrived_at
-            ?? booking.scheduled_start_at
-            ?? upperBound,
+        setCompletionStartedAtInput(formatJstDateTimeLocalValue(
+            booking.started_at ?? booking.arrived_at ?? booking.scheduled_start_at ?? new Date().toISOString(),
         ));
-        setCompletionEndedAtInput(formatDateTimeLocalValue(
-            booking.ended_at ?? upperBound,
-        ));
+        setManualEnd(booking.status === 'therapist_completed'
+            ? formatJstDateTimeLocalValue(booking.ended_at ?? booking.service_completion_reported_at)
+            : null);
     }, [
         booking?.public_id,
         booking?.status,
@@ -703,19 +679,33 @@ export function TherapistBookingDetailPage() {
             return;
         }
 
-        if (completionStartedAtInput.trim().length === 0 || completionEndedAtInput.trim().length === 0) {
-            setError('開始時刻と終了時刻を入力してください。');
+        // スリープ復帰直後など、表示の更新が遅れていてもボタンを押した時刻を使う。
+        const now = buildCurrentJstDateTimeLocalValue();
+        const endedAt = isAutomaticEnd ? now : displayedEnd;
+        if (!start || !parseJstDateTimeLocalInput(endedAt)) {
+            setError('開始時刻と終了時刻を正しく入力してください。');
             return;
         }
 
-        const validationMessage = validateCompletionWindowInputs(
-            booking,
-            completionStartedAtInput,
-            completionEndedAtInput,
-        );
-
-        if (validationMessage) {
-            setError(validationMessage);
+        // すべて日本時間の YYYY-MM-DDTHH:mm で比較する。
+        if (arrivalMinute && completionStartedAtInput < arrivalMinute) {
+            setError('開始時刻は到着時刻より前にできません。');
+            return;
+        }
+        if (completionStartedAtInput > now) {
+            setError('開始時刻は現在時刻より後にできません。');
+            return;
+        }
+        if (endedAt > now) {
+            setError('終了時刻は現在時刻より後にできません。');
+            return;
+        }
+        if (isCorrection && reportedMinute && endedAt > reportedMinute) {
+            setError('終了時刻は、最初に対応終了を記録した時刻より後にできません。');
+            return;
+        }
+        if (endedAt <= completionStartedAtInput) {
+            setError('終了時刻は開始時刻より後にしてください。');
             return;
         }
 
@@ -724,29 +714,16 @@ export function TherapistBookingDetailPage() {
         setSuccessMessage(null);
 
         try {
-            if (booking.status === 'therapist_completed') {
-                await apiRequest<ApiEnvelope<BookingDetailRecord>>(`/bookings/${booking.public_id}/completion-window`, {
-                    method: 'PATCH',
-                    token,
-                    body: {
-                        started_at: completionStartedAtInput,
-                        ended_at: completionEndedAtInput,
-                    },
-                });
+            const path = isCorrection ? 'completion-window' : 'complete';
+            await apiRequest<ApiEnvelope<BookingDetailRecord>>(`/bookings/${booking.public_id}/${path}`, {
+                method: isCorrection ? 'PATCH' : 'POST',
+                token,
+                body: { started_at: completionStartedAtInput, ended_at: endedAt },
+            });
 
-                await reloadAfterMutation('対応時間を更新しました。利用者へ最新の金額を通知しています。');
-            } else {
-                await apiRequest<ApiEnvelope<BookingDetailRecord>>(`/bookings/${booking.public_id}/complete`, {
-                    method: 'POST',
-                    token,
-                    body: {
-                        started_at: completionStartedAtInput,
-                        ended_at: completionEndedAtInput,
-                    },
-                });
-
-                await reloadAfterMutation('対応終了を記録しました。利用者の確認待ちになります。');
-            }
+            await reloadAfterMutation(isCorrection
+                ? '対応時間を更新しました。利用者へ最新の金額を通知しています。'
+                : '対応終了を記録しました。利用者の確認待ちになります。');
         } catch (requestError) {
             const message =
                 requestError instanceof ApiError
@@ -1156,103 +1133,65 @@ export function TherapistBookingDetailPage() {
             )}
             {canEditCompletionWindow && (
                 <div className="rounded-2xl border border-slate-200 bg-white">
-                    <BookingPanel key={booking.status} icon="clock" title={booking.status === 'therapist_completed' ? '対応時間を修正する' : '対応終了を報告する'}>
-                        <p className="mt-2 text-sm leading-7 text-[#68707a]">
-                            開始時刻と終了時刻から15分単位で切り捨てて最終金額を計算します。延長は予約時間に対して最大60分までです。
-                        </p>
-
-                        <div className="mt-4 grid gap-3">
-                            <label className="space-y-2">
-                                <span className="text-xs font-semibold tracking-wide text-[#7d6852]">開始時刻</span>
-                                <div className="relative">
-                                    <input
-                                        ref={completionStartedAtRef}
-                                        type="datetime-local"
-                                        value={completionStartedAtInput}
-                                        min={completionWindowBounds?.startedAtMin}
-                                        max={completionWindowBounds?.startedAtMax}
-                                        onChange={(event) => setCompletionStartedAtInput(event.target.value)}
-                                        className="w-full rounded-[16px] border border-[#e4d7c2] bg-white px-4 py-3 pr-12 text-sm text-[#17202b] outline-none transition focus:border-[#c6a16a]"
-                                    />
-                                    <button
-                                        type="button"
-                                        onClick={() => openDateTimePicker(completionStartedAtRef.current)}
-                                        className="absolute inset-y-0 right-3 inline-flex items-center justify-center text-[#7d6852] transition hover:text-[#17202b]"
-                                        aria-label="開始時刻の日時ピッカーを開く"
-                                    >
-                                        <svg
-                                            aria-hidden="true"
-                                            viewBox="0 0 24 24"
-                                            className="h-5 w-5"
-                                            fill="none"
-                                            stroke="currentColor"
-                                            strokeWidth="1.8"
-                                            strokeLinecap="round"
-                                            strokeLinejoin="round"
-                                        >
-                                            <path d="M8 2v4" />
-                                            <path d="M16 2v4" />
-                                            <rect x="3" y="5" width="18" height="16" rx="3" />
-                                            <path d="M3 10h18" />
-                                        </svg>
-                                    </button>
-                                </div>
-                            </label>
-                            <label className="space-y-2">
-                                <span className="text-xs font-semibold tracking-wide text-[#7d6852]">終了時刻</span>
-                                <div className="relative">
-                                    <input
-                                        ref={completionEndedAtRef}
-                                        type="datetime-local"
-                                        value={completionEndedAtInput}
-                                        min={completionWindowBounds?.endedAtMin}
-                                        max={completionWindowBounds?.endedAtMax}
-                                        onChange={(event) => setCompletionEndedAtInput(event.target.value)}
-                                        className="w-full rounded-[16px] border border-[#e4d7c2] bg-white px-4 py-3 pr-12 text-sm text-[#17202b] outline-none transition focus:border-[#c6a16a]"
-                                    />
-                                    <button
-                                        type="button"
-                                        onClick={() => openDateTimePicker(completionEndedAtRef.current)}
-                                        className="absolute inset-y-0 right-3 inline-flex items-center justify-center text-[#7d6852] transition hover:text-[#17202b]"
-                                        aria-label="終了時刻の日時ピッカーを開く"
-                                    >
-                                        <svg
-                                            aria-hidden="true"
-                                            viewBox="0 0 24 24"
-                                            className="h-5 w-5"
-                                            fill="none"
-                                            stroke="currentColor"
-                                            strokeWidth="1.8"
-                                            strokeLinecap="round"
-                                            strokeLinejoin="round"
-                                        >
-                                            <path d="M8 2v4" />
-                                            <path d="M16 2v4" />
-                                            <rect x="3" y="5" width="18" height="16" rx="3" />
-                                            <path d="M3 10h18" />
-                                        </svg>
-                                    </button>
-                                </div>
-                            </label>
+                    <BookingPanel key={booking.status} icon="clock" title={isCorrection ? '対応時間を修正する' : '対応終了を報告する'}>
+                        <div className="space-y-1">
+                            <div className="flex items-center justify-between">
+                                <p className="font-semibold text-[#17202b]">開始時刻</p>
+                                {booking.arrived_at && <span className="text-xs">到着 {formatDateTime(booking.arrived_at)}</span>}
+                            </div>
+                            <CompletionTimeInput
+                                label="開始時刻"
+                                value={completionStartedAtInput}
+                                min={arrivalMinute || undefined}
+                                max={displayedEnd && displayedEnd < upperBound ? displayedEnd : upperBound}
+                                onChange={setCompletionStartedAtInput}
+                            />
                         </div>
-
-                        <p className="mt-3 text-xs leading-6 text-[#7d6852]">
-                            入力欄右のカレンダーから日時を選べます。開始時刻は到着時刻より前にできません。終了時刻は、最初に対応終了を記録した時刻より後にはできません。
+                        <div className="space-y-1">
+                            <div className="flex items-center justify-between">
+                                <p className="font-semibold text-[#17202b]">終了時刻</p>
+                                {!isCorrection && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setManualEnd(isAutomaticEnd ? buildCurrentJstDateTimeLocalValue() : null)}
+                                        className="min-h-11 font-semibold text-[#19543f] underline underline-offset-4"
+                                    >
+                                        {isAutomaticEnd ? '時刻を指定する' : '現在時刻に戻す'}
+                                    </button>
+                                )}
+                            </div>
+                            {isAutomaticEnd ? (
+                                <div className="rounded-xl bg-[#edf7f1] px-3 py-2 text-[#19543f]">
+                                    <p className="text-lg font-bold tabular-nums">現在 {displayedEnd.slice(11)}</p>
+                                    <p className="text-sm">終了ボタンを押した時刻を記録します。</p>
+                                </div>
+                            ) : (
+                                <CompletionTimeInput
+                                    label="終了時刻"
+                                    value={displayedEnd}
+                                    min={(completionStartedAtInput > arrivalMinute ? completionStartedAtInput : arrivalMinute) || undefined}
+                                    max={upperBound}
+                                    onChange={setManualEnd}
+                                />
+                            )}
+                        </div>
+                        {elapsedMinutes !== null && elapsedMinutes > 0 && (
+                            <p className="flex items-center justify-between font-semibold text-[#17202b]">
+                                対応時間<span className="text-lg tabular-nums">{elapsedMinutes}分</span>
+                            </p>
+                        )}
+                        <p className="text-xs leading-5">
+                            料金は対応時間を15分単位で切り捨てて計算します（最低15分）。延長は最大60分です。
+                            {isCorrection && '終了時刻は最初に終了を報告した時刻まで変更できます。'}
                         </p>
-
                         <button
                             type="button"
-                            onClick={() => {
-                                void handleCompletionWindowSubmit();
-                            }}
-                            disabled={
-                                isSubmittingCompletionWindow
-                                || completionStartedAtInput.trim().length === 0
-                                || completionEndedAtInput.trim().length === 0
-                            }
-                            className="mt-4 inline-flex w-full items-center justify-center rounded-full bg-[#17202b] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#243447] disabled:cursor-not-allowed disabled:opacity-60"
+                            onClick={() => void handleCompletionWindowSubmit()}
+                            disabled={isSubmittingCompletionWindow || !completionStartedAtInput || !displayedEnd}
+                            className="inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-[#19543f] px-4 text-sm font-bold text-white disabled:opacity-60"
                         >
-                            {isSubmittingCompletionWindow ? '更新中...' : completionActionLabel(booking.status)}
+                            {isSubmittingCompletionWindow ? '更新中...' : isCorrection ? '対応時間を更新する'
+                                : isAutomaticEnd ? '現在時刻で対応を終了する' : '指定した時刻で対応を終了する'}
                         </button>
                     </BookingPanel>
                 </div>
