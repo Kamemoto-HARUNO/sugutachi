@@ -538,6 +538,34 @@ class BookingStatusFlowTest extends TestCase
             ->assertJsonValidationErrors(['ended_at']);
     }
 
+    public function test_completion_must_start_at_or_after_arrival_and_end_after_start_by_now(): void
+    {
+        $this->travelTo($this->jstUtc('2030-01-06 19:24:30'));
+
+        [, $therapist, $booking] = $this->createRequestedBooking();
+        $booking->forceFill([
+            'status' => Booking::STATUS_IN_PROGRESS,
+            'arrived_at' => $this->jstUtc('2030-01-06 18:24:42'),
+            'started_at' => $this->jstUtc('2030-01-06 18:26:00'),
+        ])->save();
+
+        $this->withToken($therapist->createToken('api')->plainTextToken);
+        foreach ([
+            ['18:23', '19:24', 'started_at'],
+            ['18:26', '18:23', 'ended_at'],
+            ['18:26', '18:26', 'ended_at'],
+            ['18:26', '19:25', 'ended_at'],
+        ] as [$start, $end, $field]) {
+            $this->postJson("/api/bookings/{$booking->public_id}/complete", [
+                'started_at' => '2030-01-06T'.$start,
+                'ended_at' => '2030-01-06T'.$end,
+            ])->assertUnprocessable()->assertJsonValidationErrors([$field]);
+        }
+
+        $this->assertSame(Booking::STATUS_IN_PROGRESS, $booking->refresh()->status);
+        $this->assertNull($booking->ended_at);
+    }
+
     public function test_therapist_can_set_start_time_to_same_minute_as_arrival(): void
     {
         $this->travelTo(CarbonImmutable::parse('2030-01-06 03:00:00'));
