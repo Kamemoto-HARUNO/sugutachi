@@ -21,7 +21,7 @@ import {
     useSearchParams,
 } from "react-router-dom";
 import { useAuth } from "../hooks/useAuth";
-import { apiRequest } from "../lib/api";
+import { apiRequest, fetchWithSession } from "../lib/api";
 import {
     dmBase,
     dmChanged,
@@ -85,11 +85,7 @@ function PrivateImage({
         let objectUrl: string | undefined;
         setBlob(null);
         setError(false);
-        void fetch(url, {
-            headers: { Authorization: `Bearer ${token}` },
-            credentials: "same-origin",
-            signal: abort.signal,
-        })
+        void fetchWithSession(url, token, { signal: abort.signal })
             .then(async (r) => {
                 if (!r.ok) throw new Error("Image unavailable");
                 const data = await r.blob();

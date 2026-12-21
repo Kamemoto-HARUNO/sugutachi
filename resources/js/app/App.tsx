@@ -168,11 +168,12 @@ function AppRoutes() {
                         <Route path="/notifications" element={<NotificationsEntryRedirect account={account} activeRole={activeRole} />} />
                         <Route path="/messages" element={<MessagesEntryRedirect account={account} activeRole={activeRole} />} />
                     </Route>
-                    <Route element={<GuestOnlyRoute isAuthenticated={isAuthenticated} accountPath={getPostAuthPath(account, activeRole)} />}>
-                        <Route path="/login" element={<LoginPage />} />
-                        <Route path="/register" element={<RegisterPage />} />
-                        <Route path="/admin/login" element={<LoginPage targetRole="admin" />} />
-                    </Route>
+                    <Route path="/login" element={<LoginPage />} />
+                    <Route path="/admin/login" element={<LoginPage targetRole="admin" />} />
+                    <Route
+                        path="/register"
+                        element={isAuthenticated ? <Navigate to={getPostAuthPath(account, activeRole)} replace /> : <RegisterPage />}
+                    />
                 </Route>
 
                 <Route element={<ProtectedRoute isAuthenticated={isAuthenticated} />}>
@@ -451,25 +452,11 @@ function TherapistSearchRedirect() {
     return <Navigate to={`/therapists${location.search}`} replace />;
 }
 
-function GuestOnlyRoute({
-    accountPath,
-    isAuthenticated,
-}: {
-    accountPath: string;
-    isAuthenticated: boolean;
-}) {
-    if (isAuthenticated) {
-        return <Navigate to={accountPath} replace />;
-    }
-
-    return <Outlet />;
-}
-
 function ProtectedRoute({ isAuthenticated }: { isAuthenticated: boolean }) {
     const location = useLocation();
 
     if (!isAuthenticated) {
-        return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
+        return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}${location.hash}` }} />;
     }
 
     return <Outlet />;
@@ -490,11 +477,11 @@ function RoleRoute({
 }) {
     const location = useLocation();
     if (!isAuthenticated) {
-        return <Navigate to={role === 'admin' ? '/admin/login' : '/login'} replace state={{ from: `${location.pathname}${location.search}` }} />;
+        return <Navigate to={role === 'admin' ? '/admin/login' : '/login'} replace state={{ from: `${location.pathname}${location.search}${location.hash}` }} />;
     }
 
     if (!hasRole(role)) {
-        return <Navigate to="/role-select" replace state={{ from: `${location.pathname}${location.search}` }} />;
+        return <Navigate to="/role-select" replace state={{ from: `${location.pathname}${location.search}${location.hash}` }} />;
     }
     if (activeRole !== role) {
         return <RoleAccessPrompt role={role} onContinue={() => selectRole(role)} />;
@@ -627,15 +614,15 @@ export function App() {
     return (
         <BrowserRouter>
             <ScrollToTopOnPageChange />
-            <ToastProvider>
-                <AuthProvider>
+            <AuthProvider>
+                <ToastProvider>
                     <NotificationProvider>
                         <AnalyticsPageViewTracker />
                         <AppRoutes />
                         <PushOptInModal />
                     </NotificationProvider>
-                </AuthProvider>
-            </ToastProvider>
+                </ToastProvider>
+            </AuthProvider>
         </BrowserRouter>
     );
 }
