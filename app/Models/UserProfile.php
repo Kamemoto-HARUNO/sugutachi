@@ -10,6 +10,10 @@ use Illuminate\Support\Str;
 #[Guarded(['id'])]
 class UserProfile extends Model
 {
+    protected $attributes = [
+        'disclose_sensitive_profile_to_therapist' => true,
+    ];
+
     protected static function booted(): void
     {
         static::creating(function (self $profile): void {

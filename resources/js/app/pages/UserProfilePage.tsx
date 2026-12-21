@@ -7,7 +7,7 @@ import { formatRoleLabel, getActiveRoles, roleBadgeClass } from '../lib/account'
 import { ApiError, apiRequest, unwrapData } from '../lib/api';
 import { BookingFlowLayout } from '../layouts/BookingFlowLayout';
 import { BookingIcon } from '../components/booking/BookingIcon';
-import { primaryButton, secondaryButton } from '../components/booking/AvailabilityWeek';
+import { AvailabilitySelect, primaryButton, secondaryButton } from '../components/booking/AvailabilityWeek';
 import { PhotoPicker } from '../components/account/PhotoPicker';
 import { userVerificationPath, verificationState } from '../lib/userVerification';
 import { toDisplayPhoneNumber, toDomesticDigits, toE164PhoneNumber } from '../lib/phone';
@@ -106,7 +106,7 @@ function emptyUserProfileForm(): UserProfileFormState {
         health_notes: '',
         sexual_orientation: '',
         gender_identity: '',
-        disclose_sensitive_profile_to_therapist: false,
+        disclose_sensitive_profile_to_therapist: true,
     };
 }
 
@@ -601,14 +601,14 @@ export function UserProfilePage() {
         return (
             <label className="min-w-0 font-semibold">
                 {label}
-                <select className={field} value={userForm[key]} onChange={(e) => updateUserForm(key, e.target.value)}>
+                <AvailabilitySelect value={userForm[key]} onChange={(e) => updateUserForm(key, e.target.value)}>
                     <option value="">未選択</option>
                     {options.map((option) => (
                         <option key={option.value} value={option.value}>
                             {option.label}
                         </option>
                     ))}
-                </select>
+                </AvailabilitySelect>
             </label>
         );
     }
@@ -858,7 +858,9 @@ export function UserProfilePage() {
                     <span className="font-bold">
                         タチキャストに開示する
                         <span className="mt-1 block text-[13px] leading-5 font-normal text-slate-600">
-                            オンにすると、希望条件・避けたいこと・体調メモ・性的指向・性自認をまとめて共有します。
+                            {userForm.disclose_sensitive_profile_to_therapist
+                                ? 'このまま保存すると、希望条件・避けたいこと・体調メモ・性的指向・性自認をまとめて共有します。'
+                                : 'オフで保存すると、希望条件・避けたいこと・体調メモ・性的指向・性自認は共有されません。'}
                         </span>
                     </span>
                 </label>

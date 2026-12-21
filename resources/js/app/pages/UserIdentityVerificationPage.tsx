@@ -5,7 +5,7 @@ import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { BookingFlowLayout } from '../layouts/BookingFlowLayout';
 import { BookingIcon } from '../components/booking/BookingIcon';
-import { primaryButton, secondaryButton } from '../components/booking/AvailabilityWeek';
+import { AvailabilitySelect, primaryButton, secondaryButton } from '../components/booking/AvailabilityWeek';
 import { PhotoPicker } from '../components/account/PhotoPicker';
 import { verificationState, verificationTarget } from '../lib/userVerification';
 import { buildCurrentJstDateValue } from '../lib/datetime';
@@ -135,8 +135,7 @@ function VerificationForm({
                     </label>
                     <label className="min-w-0 font-semibold">
                         書類の種類
-                        <select
-                            className={field}
+                        <AvailabilitySelect
                             value={documentType}
                             onChange={(e) => {
                                 setDocumentType(e.target.value);
@@ -148,7 +147,7 @@ function VerificationForm({
                                     {option.label}
                                 </option>
                             ))}
-                        </select>
+                        </AvailabilitySelect>
                     </label>
                     {documentType !== 'my_number_card' && (
                         <label key={documentType} className="min-w-0 font-semibold">

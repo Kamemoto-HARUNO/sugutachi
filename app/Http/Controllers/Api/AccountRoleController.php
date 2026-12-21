@@ -36,10 +36,7 @@ class AccountRoleController extends Controller
             if ($role === 'user') {
                 $account->userProfile()->firstOrCreate(
                     ['account_id' => $account->id],
-                    [
-                        'profile_status' => UserProfile::STATUS_INCOMPLETE,
-                        'disclose_sensitive_profile_to_therapist' => false,
-                    ],
+                    ['profile_status' => UserProfile::STATUS_INCOMPLETE],
                 );
             }
 
