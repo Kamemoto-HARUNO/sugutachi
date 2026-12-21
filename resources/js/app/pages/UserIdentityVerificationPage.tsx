@@ -1,21 +1,17 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { LoadingScreen } from '../components/LoadingScreen';
 import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
-import { useToastOnMessage } from '../hooks/useToastOnMessage';
+import { BookingFlowLayout } from '../layouts/BookingFlowLayout';
+import { BookingIcon } from '../components/booking/BookingIcon';
+import { primaryButton, secondaryButton } from '../components/booking/AvailabilityWeek';
+import { PhotoPicker } from '../components/account/PhotoPicker';
+import { verificationState, verificationTarget } from '../lib/userVerification';
+import { buildCurrentJstDateValue } from '../lib/datetime';
 import { ApiError, apiRequest, unwrapData } from '../lib/api';
-import {
-    formatDate,
-    formatDateTime,
-    formatIdentityVerificationStatus,
-    formatRejectionReason,
-} from '../lib/therapist';
-import type {
-    ApiEnvelope,
-    IdentityVerificationRecord,
-    TempFileRecord,
-} from '../lib/types';
+import { formatDate, formatDateTime, formatRejectionReason } from '../lib/therapist';
+import type { ApiEnvelope, IdentityVerificationRecord, TempFileRecord } from '../lib/types';
 
 const documentTypeOptions = [
     { value: 'driver_license', label: '運転免許証' },
@@ -25,7 +21,11 @@ const documentTypeOptions = [
     { value: 'other', label: 'その他' },
 ];
 
-async function uploadTempFile(token: string, purpose: 'identity_document' | 'selfie', file: File): Promise<TempFileRecord> {
+async function uploadTempFile(
+    token: string,
+    purpose: 'identity_document' | 'selfie',
+    file: File,
+): Promise<TempFileRecord> {
     const formData = new FormData();
     formData.append('purpose', purpose);
     formData.append('file', file);
@@ -39,344 +39,332 @@ async function uploadTempFile(token: string, purpose: 'identity_document' | 'sel
     return unwrapData(payload);
 }
 
-export function UserIdentityVerificationPage() {
+const panel = 'rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5';
+const field =
+    'mt-1.5 block min-h-12 w-full min-w-0 max-w-full rounded-xl border border-slate-300 bg-white px-3 text-base font-normal focus:border-emerald-700';
+
+function VerificationForm({
+    rejected,
+    onSubmitted,
+}: {
+    rejected: boolean;
+    onSubmitted: (record: IdentityVerificationRecord) => void;
+}) {
     const { token } = useAuth();
-    const [latestVerification, setLatestVerification] = useState<IdentityVerificationRecord | null>(null);
-    const [fullName, setFullName] = useState('');
-    const [birthdate, setBirthdate] = useState('');
     const [documentType, setDocumentType] = useState('driver_license');
-    const [documentLast4, setDocumentLast4] = useState('');
     const [documentFile, setDocumentFile] = useState<File | null>(null);
     const [selfieFile, setSelfieFile] = useState<File | null>(null);
-    const [error, setError] = useState<string | null>(null);
-    const [successMessage, setSuccessMessage] = useState<string | null>(null);
-    const [isLoading, setIsLoading] = useState(true);
-    const [isSubmitting, setIsSubmitting] = useState(false);
-
-    usePageTitle('本人確認・年齢確認');
-    useToastOnMessage(successMessage, 'success');
-    useToastOnMessage(error, 'error');
-
-    const loadLatestVerification = useCallback(async () => {
-        if (!token) {
-            return;
-        }
-
-        try {
-            const payload = await apiRequest<ApiEnvelope<IdentityVerificationRecord>>('/me/identity-verification', {
-                token,
-            });
-
-            setLatestVerification(unwrapData(payload));
-        } catch (requestError) {
-            if (requestError instanceof ApiError && requestError.status === 404) {
-                setLatestVerification(null);
-                return;
-            }
-
-            throw requestError;
-        }
-    }, [token]);
-
-    useEffect(() => {
-        let isMounted = true;
-
-        void loadLatestVerification()
-            .catch((requestError: unknown) => {
-                if (!isMounted) {
-                    return;
-                }
-
-                const message =
-                    requestError instanceof ApiError
-                        ? requestError.message
-                        : '本人確認状態の取得に失敗しました。';
-
-                setError(message);
-            })
-            .finally(() => {
-                if (isMounted) {
-                    setIsLoading(false);
-                }
-            });
-
-        return () => {
-            isMounted = false;
-        };
-    }, [loadLatestVerification]);
-
-    const allowsSubmission = useMemo(() => {
-        return latestVerification == null || latestVerification.status === 'rejected';
-    }, [latestVerification]);
-
-    const submitEndpoint = latestVerification?.status === 'rejected'
-        ? '/me/identity-verification/resubmit'
-        : '/me/identity-verification';
+    const [error, setError] = useState('');
+    const [submitting, setSubmitting] = useState(false);
+    const today = buildCurrentJstDateValue();
+    const latestBirthdate =
+        String(Number(today.slice(0, 4)) - 18) + (today.endsWith('-02-29') ? '-02-28' : today.slice(4));
 
     async function handleSubmit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
-
-        if (!token) {
-            return;
-        }
-
+        if (!token || submitting) return;
+        const data = new FormData(event.currentTarget);
         if (!documentFile || !selfieFile) {
-            setError('本人確認書類とセルフィー画像の両方を選択してください。');
+            setError(!documentFile ? '本人確認書類を選択してください。' : '顔写真を選択してください。');
             return;
         }
-
-        setIsSubmitting(true);
-        setError(null);
-        setSuccessMessage(null);
-
+        setSubmitting(true);
+        setError('');
         try {
-            const [documentTempFile, selfieTempFile] = await Promise.all([
+            const [document, selfie] = await Promise.all([
                 uploadTempFile(token, 'identity_document', documentFile),
                 uploadTempFile(token, 'selfie', selfieFile),
             ]);
-
-            const payload = await apiRequest<ApiEnvelope<IdentityVerificationRecord>>(submitEndpoint, {
+            const endpoint = '/me/identity-verification' + (rejected ? '/resubmit' : '');
+            const payload = await apiRequest<ApiEnvelope<IdentityVerificationRecord>>(endpoint, {
                 method: 'POST',
                 token,
                 body: {
-                    full_name: fullName,
-                    birthdate,
-                    self_declared_male: true,
+                    full_name: String(data.get('full_name')).trim(),
+                    birthdate: data.get('birthdate'),
+                    self_declared_male: data.has('self_declared_male'),
                     document_type: documentType,
-                    document_last4: documentLast4 || undefined,
-                    document_file_id: documentTempFile.file_id,
-                    selfie_file_id: selfieTempFile.file_id,
+                    document_last4: data.get('document_last4') || undefined,
+                    document_file_id: document.file_id,
+                    selfie_file_id: selfie.file_id,
                 },
             });
-
-            const nextVerification = unwrapData(payload);
-
-            setLatestVerification(nextVerification);
-            setSuccessMessage(nextVerification.status === 'pending'
-                ? '提出を受け付けました。運営による確認が終わるまでお待ちください。'
-                : '本人確認情報を更新しました。');
-            setDocumentFile(null);
-            setSelfieFile(null);
-        } catch (requestError) {
-            const message =
-                requestError instanceof ApiError
-                    ? requestError.message
-                    : '本人確認の提出に失敗しました。';
-
-            setError(message);
+            onSubmitted(unwrapData(payload));
+            window.scrollTo(0, 0);
+        } catch (e) {
+            setError(
+                e instanceof ApiError ? e.message : '提出できませんでした。通信状況を確認して再度お試しください。',
+            );
         } finally {
-            setIsSubmitting(false);
+            setSubmitting(false);
         }
     }
 
-    if (isLoading) {
-        return <LoadingScreen title="本人確認を確認中" message="提出状況と必要な入力項目を読み込んでいます。" />;
-    }
-
     return (
-        <div className="space-y-8">
-            <section className="space-y-4 rounded-[28px] border border-white/10 bg-white/5 p-6 md:p-8">
-                <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                    <div className="space-y-3">
-                        <p className="text-xs font-semibold tracking-wide text-[#d2b179]">本人確認</p>
-                        <h1 className="text-3xl font-semibold text-white">本人確認・年齢確認</h1>
-                        <p className="max-w-3xl text-sm leading-7 text-slate-300">
-                            予約や安全運用の前提となる、18歳以上確認と本人確認をここで行います。
-                            書類画像とセルフィーは審査用途に限定して扱います。
-                        </p>
-                    </div>
-
-                    <div className="rounded-2xl border border-white/10 bg-[#111923] px-5 py-4 text-sm text-slate-200">
-                        <p className="text-xs font-semibold tracking-wide text-[#d2b179]">現在の状態</p>
-                        <p className="mt-2 text-2xl font-semibold text-white">
-                            {formatIdentityVerificationStatus(latestVerification?.status)}
-                        </p>
-                    </div>
+        <form onSubmit={handleSubmit} onChange={() => setError('')} className="space-y-3.5">
+            <fieldset disabled={submitting} className={panel + ' min-w-0 space-y-4'}>
+                <h2 className="flex items-center gap-2 text-base font-bold">
+                    <span className="grid size-6 place-items-center rounded-full bg-[#e3f2eb] text-sm text-[#21664e]">
+                        1
+                    </span>
+                    書類に記載された情報
+                </h2>
+                <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="min-w-0 font-semibold">
+                        氏名
+                        <input
+                            className={field}
+                            name="full_name"
+                            placeholder="山田 太郎"
+                            autoComplete="name"
+                            required
+                            maxLength={120}
+                            pattern=".*\S.*"
+                        />
+                    </label>
+                    <label className="min-w-0 font-semibold">
+                        生年月日
+                        <input
+                            className={field + ' appearance-none'}
+                            name="birthdate"
+                            type="date"
+                            autoComplete="bday"
+                            max={latestBirthdate}
+                            required
+                        />
+                    </label>
+                    <label className="min-w-0 font-semibold">
+                        書類の種類
+                        <select
+                            className={field}
+                            value={documentType}
+                            onChange={(e) => {
+                                setDocumentType(e.target.value);
+                                setDocumentFile(null);
+                            }}
+                        >
+                            {documentTypeOptions.map((option) => (
+                                <option key={option.value} value={option.value}>
+                                    {option.label}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
+                    {documentType !== 'my_number_card' && (
+                        <label key={documentType} className="min-w-0 font-semibold">
+                            書類番号の末尾4桁 <span className="text-xs font-normal text-slate-500">任意</span>
+                            <input
+                                className={field}
+                                name="document_last4"
+                                placeholder="1234"
+                                maxLength={4}
+                                autoComplete="off"
+                            />
+                        </label>
+                    )}
                 </div>
-
-                <div className="flex flex-wrap gap-3">
-                    <Link
-                        to="/user/profile"
-                        className="inline-flex items-center rounded-full border border-white/10 px-4 py-2 text-sm text-slate-200 transition hover:bg-white/5"
-                    >
-                        プロフィールへ戻る
-                    </Link>
-                    <Link
-                        to="/user/bookings"
-                        className="inline-flex items-center rounded-full border border-white/10 px-4 py-2 text-sm text-slate-200 transition hover:bg-white/5"
-                    >
-                        予約一覧へ
-                    </Link>
-                </div>
+            </fieldset>
+            <section className={panel + ' space-y-4'}>
+                <h2 className="flex items-center gap-2 text-base font-bold">
+                    <span className="grid size-6 place-items-center rounded-full bg-[#e3f2eb] text-sm text-[#21664e]">
+                        2
+                    </span>
+                    書類と顔写真
+                </h2>
+                <PhotoPicker
+                    title="本人確認書類"
+                    kind="document"
+                    file={documentFile}
+                    onChange={setDocumentFile}
+                    disabled={submitting}
+                    hint={
+                        documentType === 'my_number_card'
+                            ? '顔写真のある表面のみ撮影してください。個人番号がある裏面は送らないでください。'
+                            : '氏名と生年月日が読めるよう、書類全体を写してください。'
+                    }
+                />
+                <hr className="border-slate-200" />
+                <PhotoPicker
+                    title="顔写真（セルフィー）"
+                    kind="selfie"
+                    file={selfieFile}
+                    onChange={setSelfieFile}
+                    disabled={submitting}
+                    hint="明るい場所で、顔全体が分かるように正面から撮影してください。"
+                />
             </section>
+            <label className="flex cursor-pointer items-start gap-3 px-1 py-2 leading-6">
+                <input
+                    type="checkbox"
+                    required
+                    name="self_declared_male"
+                    disabled={submitting}
+                    className="mt-0.5 size-5 shrink-0 accent-[#21664e]"
+                />
+                男性専用サービスの利用対象であることを申告します。
+            </label>
+            {error && (
+                <p role="alert" className="rounded-xl bg-red-50 p-3 text-red-800">
+                    {error}
+                </p>
+            )}
+            <button className={primaryButton + ' w-full'} disabled={submitting} type="submit">
+                {submitting ? '提出中…' : rejected ? '再提出する' : '本人確認を提出する'}
+            </button>
+        </form>
+    );
+}
 
-            <section className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
-                <article className="rounded-[24px] border border-white/10 bg-white/5 p-6">
-                    <div className="space-y-2">
-                        <p className="text-xs font-semibold tracking-wide text-[#d2b179]">提出内容</p>
-                        <h2 className="text-xl font-semibold text-white">
-                            {latestVerification?.status === 'rejected' ? '差し戻し後の再提出' : '本人確認を提出する'}
+export function UserIdentityVerificationPage() {
+    const { token, account, refreshAccount } = useAuth();
+    const [params] = useSearchParams();
+    const [record, setRecord] = useState<IdentityVerificationRecord | null>(null);
+    const [loading, setLoading] = useState(true);
+    const [failed, setFailed] = useState(false);
+    const id = params.get('therapist_id');
+    const target = useMemo(() => account && verificationTarget(account.public_id, id), [account?.public_id, id]);
+    usePageTitle('本人確認・年齢確認');
+
+    useEffect(() => {
+        target?.remember();
+    }, [target]);
+
+    const load = useCallback(
+        async (signal?: AbortSignal) => {
+            if (!token) return;
+            setLoading(true);
+            setFailed(false);
+            try {
+                const result = await apiRequest<ApiEnvelope<IdentityVerificationRecord>>('/me/identity-verification', {
+                    token,
+                    signal,
+                });
+                if (!signal?.aborted) setRecord(unwrapData(result));
+            } catch (e) {
+                if (signal?.aborted) return;
+                if (e instanceof ApiError && e.status === 404) setRecord(null);
+                else setFailed(true);
+            } finally {
+                if (!signal?.aborted) setLoading(false);
+            }
+        },
+        [token],
+    );
+
+    useEffect(() => {
+        const controller = new AbortController();
+        void load(controller.signal);
+        return () => controller.abort();
+    }, [load]);
+
+    const { ready: approved, message } = verificationState(record);
+    const pending = record?.status === 'pending';
+    const rejected = record?.status === 'rejected';
+    const accountRecord = account?.latest_identity_verification;
+    const outOfSync =
+        !!record &&
+        (record.status !== accountRecord?.status || record.is_age_verified !== accountRecord?.is_age_verified);
+    useEffect(() => {
+        // If the account refresh fails, the return link reloads the session before booking.
+        if (outOfSync) void refreshAccount().catch(() => {});
+    }, [outOfSync, refreshAccount, record]);
+
+    if (loading) return <LoadingScreen title="本人確認" message="審査状況を確認しています。" />;
+    return (
+        <BookingFlowLayout
+            title="本人確認・年齢確認"
+            back={id && target ? target.path : '/user/profile'}
+            backLabel={id && target ? 'キャストに戻る' : 'プロフィールへ戻る'}
+        >
+            {failed ? (
+                <section className={panel}>
+                    <p role="alert">審査状況を取得できませんでした。</p>
+                    <button className={secondaryButton + ' mt-3 w-full'} onClick={() => void load()}>
+                        再読み込み
+                    </button>
+                </section>
+            ) : (
+                <>
+                    <section className={panel + ' space-y-2'}>
+                        <h2 className="flex items-center gap-2 text-base font-bold">
+                            <BookingIcon
+                                name={pending ? 'clock' : 'shield'}
+                                className={rejected ? 'size-6 text-amber-700' : 'size-6 text-[#21664e]'}
+                            />
+                            {approved
+                                ? '本人確認が完了しました'
+                                : pending
+                                  ? '審査中です'
+                                  : rejected
+                                    ? '再提出が必要です'
+                                    : record
+                                      ? '審査状況の確認'
+                                      : '予約前の本人確認'}
                         </h2>
-                        <p className="text-sm leading-7 text-slate-300">
-                            氏名、生年月日、本人確認書類、セルフィーを送信します。提出後は運営確認が終わるまでお待ちください。
-                        </p>
-                    </div>
-
-                    <div className="mt-5 rounded-[24px] border border-[#e7c382] bg-[linear-gradient(180deg,rgba(210,177,121,0.18)_0%,rgba(210,177,121,0.1)_100%)] px-5 py-5 shadow-[0_16px_36px_rgba(0,0,0,0.14)]">
-                        <p className="text-xs font-semibold tracking-wide text-[#f3dec0]">予約前に必須の確認です</p>
-                        <h3 className="mt-2 text-lg font-semibold text-white">
-                            18歳以上の確認と本人確認が完了しないと予約リクエストは送れません
-                        </h3>
-                        <p className="mt-3 text-sm leading-7 text-slate-100">
-                            提出した氏名、生年月日、本人確認書類、セルフィーは、年齢確認と本人確認の審査にだけ使います。
-                            審査用途以外では使用せず、未成年利用の防止とトラブル時の安全運用のために扱います。
-                        </p>
-                    </div>
-
-
-
-                    {!allowsSubmission ? (
-                        <div className="mt-5 rounded-2xl border border-white/10 bg-[#111923] px-4 py-3 text-sm leading-7 text-slate-300">
-                            {latestVerification?.status === 'pending'
-                                ? '現在審査中です。追加提出が必要な場合は運営からの差し戻しをお待ちください。'
-                                : '本人確認は承認済みです。プロフィールの入力や予約へ進めます。'}
-                        </div>
-                    ) : (
-                        <form onSubmit={handleSubmit} className="mt-6 space-y-5">
-                            <div className="grid gap-4 md:grid-cols-2">
-                                <label className="space-y-2">
-                                    <span className="text-sm font-semibold text-white">氏名</span>
-                                    <input
-                                        value={fullName}
-                                        onChange={(event) => setFullName(event.target.value)}
-                                        className="w-full rounded-[18px] border border-white/10 bg-[#111923] px-4 py-3 text-sm text-white outline-none transition focus:border-[#d2b179]/50"
-                                        placeholder="山田 太郎"
-                                        required
-                                    />
-                                </label>
-
-                                <label className="space-y-2">
-                                    <span className="text-sm font-semibold text-white">生年月日</span>
-                                    <input
-                                        type="date"
-                                        value={birthdate}
-                                        onChange={(event) => setBirthdate(event.target.value)}
-                                        className="w-full rounded-[18px] border border-white/10 bg-[#111923] px-4 py-3 text-sm text-white outline-none transition focus:border-[#d2b179]/50"
-                                        required
-                                    />
-                                </label>
-                            </div>
-
-                            <div className="grid gap-4 md:grid-cols-[220px_minmax(0,1fr)]">
-                                <label className="space-y-2">
-                                    <span className="text-sm font-semibold text-white">書類種別</span>
-                                    <select
-                                        value={documentType}
-                                        onChange={(event) => setDocumentType(event.target.value)}
-                                        className="w-full rounded-[18px] border border-white/10 bg-[#111923] px-4 py-3 text-sm text-white outline-none transition focus:border-[#d2b179]/50"
-                                    >
-                                        {documentTypeOptions.map((option) => (
-                                            <option key={option.value} value={option.value}>
-                                                {option.label}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </label>
-
-                                <label className="space-y-2">
-                                    <span className="text-sm font-semibold text-white">書類番号末尾4桁など（任意）</span>
-                                    <input
-                                        value={documentLast4}
-                                        onChange={(event) => setDocumentLast4(event.target.value)}
-                                        className="w-full rounded-[18px] border border-white/10 bg-[#111923] px-4 py-3 text-sm text-white outline-none transition focus:border-[#d2b179]/50"
-                                        placeholder="1234"
-                                    />
-                                </label>
-                            </div>
-
-                            <div className="grid gap-4 md:grid-cols-2">
-                                <label className="space-y-2">
-                                    <span className="text-sm font-semibold text-white">本人確認書類</span>
-                                    <input
-                                        type="file"
-                                        accept=".jpg,.jpeg,.png,.webp,.pdf"
-                                        onChange={(event) => setDocumentFile(event.target.files?.[0] ?? null)}
-                                        className="block w-full rounded-[18px] border border-white/10 bg-[#111923] px-4 py-3 text-sm text-slate-200"
-                                    />
-                                    <span className="text-xs text-slate-400">
-                                        {documentFile ? documentFile.name : 'jpg / png / webp / pdf を選択'}
-                                    </span>
-                                </label>
-
-                                <label className="space-y-2">
-                                    <span className="text-sm font-semibold text-white">セルフィー画像</span>
-                                    <input
-                                        type="file"
-                                        accept=".jpg,.jpeg,.png,.webp"
-                                        onChange={(event) => setSelfieFile(event.target.files?.[0] ?? null)}
-                                        className="block w-full rounded-[18px] border border-white/10 bg-[#111923] px-4 py-3 text-sm text-slate-200"
-                                    />
-                                    <span className="text-xs text-slate-400">
-                                        {selfieFile ? selfieFile.name : '顔がはっきり分かる画像を選択'}
-                                    </span>
-                                </label>
-                            </div>
-
-                            <label className="flex items-start gap-3 rounded-2xl border border-white/10 bg-[#111923] px-4 py-3 text-sm leading-7 text-slate-300">
-                                <input type="checkbox" checked readOnly className="mt-1 h-4 w-4 rounded border-white/20 bg-transparent text-[#d2b179]" />
-                                <span>男性専用サービス対象であることを自己申告のうえ、本人確認情報を送信します。</span>
-                            </label>
-
-                            <button
-                                type="submit"
-                                disabled={isSubmitting}
-                                className="inline-flex items-center rounded-full bg-[#d2b179] px-5 py-3 text-sm font-semibold text-slate-950 transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60"
+                        {rejected && record?.rejection_reason_code && (
+                            <p className="rounded-lg bg-amber-50 p-3 font-semibold text-amber-900">
+                                差し戻し理由　
+                                {record.rejection_reason_code === 'document_unclear'
+                                    ? '書類が不鮮明です。文字が読める写真を送ってください。'
+                                    : formatRejectionReason(record.rejection_reason_code)}
+                            </p>
+                        )}
+                        <p className="leading-6 text-slate-700">{message}</p>
+                        {(!record || rejected) && (
+                            <p className="text-[13px] leading-5 text-slate-600">
+                                入力情報と写真は本人確認・年齢確認の審査にだけ使用します。提出後に運営が確認します。
+                            </p>
+                        )}
+                        {approved && (
+                            <Link
+                                className={primaryButton + ' mt-2 w-full'}
+                                to={target?.path ?? '/user/therapists'}
+                                reloadDocument={outOfSync}
+                                onClick={target?.clear}
                             >
-                                {isSubmitting ? '提出中...' : latestVerification?.status === 'rejected' ? '再提出する' : '提出する'}
+                                {target ? '見ていたキャストの受付状況を見る' : 'タチキャストを探す'}
+                                <BookingIcon name="arrow" className="size-4" />
+                            </Link>
+                        )}
+                        {pending && (
+                            <button className={secondaryButton + ' w-full'} onClick={() => void load()}>
+                                <BookingIcon name="refresh" className="size-4" />
+                                審査状況を更新
                             </button>
-                        </form>
+                        )}
+                        {record && !approved && !pending && !rejected && (
+                            <Link className={secondaryButton} to="/user/messages?tab=support">
+                                運営に問い合わせる
+                            </Link>
+                        )}
+                    </section>
+                    {(!record || rejected) && <VerificationForm rejected={rejected} onSubmitted={setRecord} />}
+                    {record && (
+                        <details className={panel} open={!rejected}>
+                            <summary className="cursor-pointer font-bold">直近の提出内容</summary>
+                            <dl className="mt-3 grid grid-cols-[auto_1fr] gap-3 text-slate-600 [&_dd]:text-right">
+                                <dt>書類の種類</dt>
+                                <dd>
+                                    {documentTypeOptions.find((o) => o.value === record.document_type)?.label ??
+                                        '未設定'}
+                                </dd>
+                                <dt>提出日時</dt>
+                                <dd>{formatDateTime(record.submitted_at)}</dd>
+                                <dt>削除予定</dt>
+                                <dd>{formatDate(record.purge_after)}</dd>
+                            </dl>
+                        </details>
                     )}
-                </article>
-
-                <article className="space-y-4 rounded-[24px] border border-white/10 bg-white/5 p-6">
-                    <div className="space-y-2">
-                        <p className="text-xs font-semibold tracking-wide text-[#d2b179]">LATEST RECORD</p>
-                        <h2 className="text-xl font-semibold text-white">直近の提出状況</h2>
+                    <div className="flex flex-wrap justify-center gap-x-6 font-semibold text-slate-600">
+                        <Link className="py-3" to="/user/profile">
+                            プロフィールへ
+                        </Link>
+                        <Link className="py-3" to="/user/bookings">
+                            予約一覧へ
+                        </Link>
                     </div>
-
-                    {latestVerification ? (
-                        <div className="space-y-3">
-                            <div className="rounded-2xl border border-white/10 bg-[#111923] px-4 py-3">
-                                <p className="text-sm font-semibold text-white">ステータス</p>
-                                <p className="mt-2 text-sm text-slate-300">
-                                    {formatIdentityVerificationStatus(latestVerification.status)}
-                                </p>
-                            </div>
-                            <div className="rounded-2xl border border-white/10 bg-[#111923] px-4 py-3">
-                                <p className="text-sm font-semibold text-white">書類種別</p>
-                                <p className="mt-2 text-sm text-slate-300">{latestVerification.document_type ?? '未設定'}</p>
-                            </div>
-                            <div className="rounded-2xl border border-white/10 bg-[#111923] px-4 py-3">
-                                <p className="text-sm font-semibold text-white">提出日時</p>
-                                <p className="mt-2 text-sm text-slate-300">{formatDateTime(latestVerification.submitted_at)}</p>
-                            </div>
-                            <div className="rounded-2xl border border-white/10 bg-[#111923] px-4 py-3">
-                                <p className="text-sm font-semibold text-white">削除予定</p>
-                                <p className="mt-2 text-sm text-slate-300">{formatDate(latestVerification.purge_after)}</p>
-                            </div>
-                            {latestVerification.rejection_reason_code ? (
-                                <div className="rounded-2xl border border-amber-300/20 bg-amber-300/10 px-4 py-3 text-sm leading-7 text-amber-100">
-                                    差し戻し理由: {formatRejectionReason(latestVerification.rejection_reason_code)}
-                                </div>
-                            ) : null}
-                        </div>
-                    ) : (
-                        <div className="rounded-2xl border border-white/10 bg-[#111923] px-4 py-3 text-sm leading-7 text-slate-300">
-                            まだ提出はありません。必要情報を入力して本人確認を始めてください。
-                        </div>
-                    )}
-                </article>
-            </section>
-        </div>
+                </>
+            )}
+        </BookingFlowLayout>
     );
 }
