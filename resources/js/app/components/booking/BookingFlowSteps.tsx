@@ -1,51 +1,28 @@
-type BookingFlowStepKey = 'quote' | 'waiting';
-
-interface BookingFlowStepsProps {
-    current: BookingFlowStepKey;
-    isPaymentRequired?: boolean;
-}
-
-export function BookingFlowSteps({ current, isPaymentRequired = true }: BookingFlowStepsProps) {
-    const steps: Array<{ key: BookingFlowStepKey; label: string }> = [
-        { key: 'quote', label: isPaymentRequired ? '見積もり確認・カード入力' : '見積もり確認・予約内容' },
-        { key: 'waiting', label: '承諾待ち' },
-    ];
-    const currentIndex = steps.findIndex((step) => step.key === current);
-
+import { BookingIcon } from './BookingIcon';
+export function BookingFlowSteps({ step }: { step: 1 | 2 | 3 }) {
     return (
-        <div className="flex flex-wrap items-center gap-2">
-            {steps.map((step, index) => {
-                const isActive = step.key === current;
-                const isCompleted = currentIndex > index;
-
-                return (
-                    <div
-                        key={step.key}
-                        className={[
-                            'inline-flex min-h-10 items-center gap-2 rounded-full border px-4 py-2 text-xs font-semibold transition sm:text-sm',
-                            isActive
-                                ? 'border-[#d2b179] bg-[#fff8ee] text-[#17202b]'
-                                : isCompleted
-                                    ? 'border-[#dbe6de] bg-[#edf5ef] text-[#2d5b3d]'
-                                    : 'border-[#e8dfd2] bg-white text-[#7d6852]',
-                        ].join(' ')}
+        <ol aria-label="予約の流れ" className="flex items-center justify-between px-1 pb-0.5">
+            {['内容確認', '承諾待ち', '予約確定'].map((label, i) => (
+                <li
+                    key={label}
+                    aria-current={step === i + 1 ? 'step' : undefined}
+                    className={
+                        'flex items-center gap-1.5 text-xs font-semibold sm:text-sm ' +
+                        (i < step ? 'text-[#21664e]' : 'text-slate-500')
+                    }
+                >
+                    <span
+                        className={
+                            'grid size-5 place-items-center rounded-full text-[11px] ' +
+                            (i < step ? 'bg-[#21664e] text-white' : 'border border-slate-300 bg-white')
+                        }
                     >
-                        <span
-                            className={[
-                                'inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px]',
-                                isActive
-                                    ? 'bg-[#17202b] text-white'
-                                    : isCompleted
-                                        ? 'bg-[#2d5b3d] text-white'
-                                        : 'bg-[#f3ece1] text-[#7d6852]',
-                            ].join(' ')}
-                        >
-                            {index + 1}
-                        </span>
-                        <span className="whitespace-nowrap">{step.label}</span>
-                    </div>
-                );
-            })}
-        </div>
+                        {i + 1 < step ? <BookingIcon name="check" className="size-3" /> : i + 1}
+                    </span>
+                    {label}
+                    {i < 2 && <BookingIcon name="arrow" className="ml-1 size-3 text-slate-400 sm:ml-8" />}
+                </li>
+            ))}
+        </ol>
     );
 }

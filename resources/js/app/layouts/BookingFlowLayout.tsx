@@ -1,34 +1,53 @@
-import { useMemo } from 'react';
-import { Outlet } from 'react-router-dom';
-import { PublicHeaderBar, type PublicHeaderAction } from '../components/public/PublicHeaderBar';
-import { useAuth } from '../hooks/useAuth';
-import { getMyPageEntryPath } from '../lib/account';
-
-export function BookingFlowLayout() {
-    const { account, activeRole, isAuthenticated } = useAuth();
-    const myPagePath = getMyPageEntryPath(account, activeRole);
-    const headerActions = useMemo<PublicHeaderAction[]>(() => {
-        if (!isAuthenticated) {
-            return [];
-        }
-
-        return [
-            {
-                label: 'マイページ',
-                to: myPagePath,
-                icon: 'mypage',
-            },
-        ];
-    }, [isAuthenticated, myPagePath]);
-
+import type { ReactNode } from 'react';
+import { Link } from 'react-router-dom';
+import { BookingIcon } from '../components/booking/BookingIcon';
+import { BookingFlowSteps } from '../components/booking/BookingFlowSteps';
+export function BookingFlowLayout({
+    title,
+    back,
+    backLabel,
+    children,
+    actions,
+    step,
+    extra,
+}: {
+    title: string;
+    back: string;
+    backLabel: string;
+    children: ReactNode;
+    actions?: ReactNode;
+    step?: 1 | 2 | 3;
+    extra?: ReactNode;
+}) {
     return (
-        <div className="min-h-screen bg-[#f6f1e7] text-[#17202b]">
-            <div className="mx-auto w-full max-w-[1280px] px-4 py-8 sm:px-6 md:px-10 md:py-12 xl:px-0">
-                <div className="mode-booking-header sticky top-4 z-20 mb-6">
-                    <PublicHeaderBar actions={headerActions} sticky />
+        <main className="min-h-screen bg-[#f5f6f7] text-sm text-[#17202b] [color-scheme:light] [overflow-wrap:anywhere]">
+            <header className="mode-sticky-header sticky z-20 border-b border-slate-200 bg-white">
+                <div className="mx-auto flex min-h-14 max-w-2xl items-center gap-2 px-4">
+                    <Link
+                        to={back}
+                        aria-label={backLabel}
+                        className="-ml-3 grid size-11 shrink-0 place-items-center rounded-full hover:bg-slate-100"
+                    >
+                        <BookingIcon name="back" className="size-5" />
+                    </Link>
+                    <h1 className="flex-1 text-lg font-bold">{title}</h1>
+                    {extra}
                 </div>
-                <Outlet />
+            </header>
+            <div
+                className={
+                    'mx-auto max-w-2xl space-y-3.5 px-3 pt-4 sm:px-4 ' +
+                    (actions ? 'pb-[calc(10rem+env(safe-area-inset-bottom))]' : 'pb-12')
+                }
+            >
+                {step && <BookingFlowSteps step={step} />}
+                {children}
             </div>
-        </div>
+            {actions && (
+                <footer className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+                    <div className="mx-auto max-w-2xl space-y-2 px-4">{actions}</div>
+                </footer>
+            )}
+        </main>
     );
 }
