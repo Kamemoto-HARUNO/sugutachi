@@ -5,11 +5,13 @@ import { BookingIcon } from '../booking/BookingIcon';
 export function DashboardListLayout({
     role,
     title,
+    back,
     action,
     children,
 }: {
     role: 'user' | 'therapist';
     title: string;
+    back?: { to: string; label: string };
     action?: ReactNode;
     children: ReactNode;
 }) {
@@ -24,12 +26,12 @@ export function DashboardListLayout({
                     }
                 >
                     <Link
-                        to={'/' + role + '/dashboard'}
-                        aria-label="マイページに戻る"
+                        to={back?.to ?? '/' + role + '/dashboard'}
+                        aria-label={(back?.label ?? 'マイページ') + 'に戻る'}
                         className="flex min-h-11 min-w-11 items-center gap-1 justify-self-start hover:underline"
                     >
                         <BookingIcon name="back" />
-                        <span className="hidden min-[360px]:inline">マイページ</span>
+                        <span className="hidden min-[360px]:inline">{back?.label ?? 'マイページ'}</span>
                     </Link>
                     <h1 className="text-base font-bold sm:text-lg">{title}</h1>
                     {action}

@@ -55,15 +55,38 @@ class RoleRelationshipController extends Controller
         abort_unless($booking->getAttribute($role.'_account_id') === $request->user()->id, 404);
         $relationship = DB::transaction(fn () => $this->policy->lock($booking->user_account_id, $booking->therapist_account_id));
 
-        return $this->preview($request, $role, $relationship);
+        $other = $role === 'user' ? 'therapist' : 'user';
+
+        return response()->json(['data' => [
+            ...$this->previewData($role, $relationship),
+            'legacy_blocked_by_me' => $request->user()->blockedAccounts()
+                ->where('blocked_account_id', $relationship->accountId($other))->exists(),
+        ]]);
     }
 
     public function preview(Request $request, string $role, RoleRelationship $relationship)
     {
         $this->authorize($request, $role, $relationship);
+
+        return response()->json(['data' => $this->previewData($role, $relationship)]);
+    }
+
+    private function previewData(string $role, RoleRelationship $relationship): array
+    {
         $affected = $role === 'therapist' ? $this->bookings->affected($relationship)->get() : collect();
 
-        return response()->json(['data' => ['public_id' => $relationship->public_id, 'blocked_by_me' => (bool) $relationship->getAttribute($role.'_blocked_at'), 'contact_unavailable' => $this->policy->blocked($relationship->user_account_id, $relationship->therapist_account_id), 'affected_bookings' => $affected->map(fn ($b) => ['public_id' => $b->public_id, 'status' => $b->status, 'scheduled_start_at' => $b->scheduled_start_at, 'paid_amount_estimate' => $b->total_amount, 'requires_review' => $this->bookings->requiresReview($b)])]]);
+        return [
+            'public_id' => $relationship->public_id,
+            'blocked_by_me' => (bool) $relationship->getAttribute($role.'_blocked_at'),
+            'contact_unavailable' => $this->policy->blocked($relationship->user_account_id, $relationship->therapist_account_id),
+            'affected_bookings' => $affected->map(fn ($b) => [
+                'public_id' => $b->public_id,
+                'status' => $b->status,
+                'scheduled_start_at' => $b->scheduled_start_at,
+                'paid_amount_estimate' => $b->total_amount,
+                'requires_review' => $this->bookings->requiresReview($b),
+            ]),
+        ];
     }
 
     public function block(Request $request, string $role, RoleRelationship $relationship)

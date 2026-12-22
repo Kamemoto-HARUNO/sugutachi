@@ -1,3 +1,4 @@
+import { DmReportDialog } from "../components/reports/DmReportDialog";
 import { ReadVisibleMessage } from "../components/messages/ReadVisibleMessage";
 import { MessageReactions } from "../components/messages/MessageReactions";
 import {
@@ -267,7 +268,6 @@ function DirectMessageConversation({
     const [reportMessage, setReportMessage] = useState<
         DmMessage | "thread" | null
     >(null);
-    const [reportDetail, setReportDetail] = useState("");
     const messageListRef = useRef<HTMLDivElement>(null);
     const followLatest = useRef(true);
     const newestMessageId = messages[messages.length - 1]?.public_id;
@@ -585,32 +585,6 @@ function DirectMessageConversation({
             setError(dmError(e));
         }
     }
-    async function report() {
-        if (!threadId || !reportDetail.trim()) return;
-        setBusy(true);
-        try {
-            await apiRequest(`${dmBase(role)}/${threadId}/reports`, {
-                token,
-                method: "POST",
-                body: {
-                    category: "safety_concern",
-                    detail: reportDetail.trim(),
-                    message_id:
-                        reportMessage !== "thread"
-                            ? reportMessage?.public_id
-                            : undefined,
-                },
-            });
-            if (alive.current) {
-                setReportMessage(null);
-                setReportDetail("");
-            }
-        } catch (e) {
-            setError(dmError(e));
-        } finally {
-            if (alive.current) setBusy(false);
-        }
-    }
     const participants = thread ?? draftParticipants;
     if (!token) return null;
     return (
@@ -804,42 +778,13 @@ function DirectMessageConversation({
                     </form>
                 )
             )}
-            {reportMessage && (
-                <form
-                    onSubmit={(e) => {
-                        e.preventDefault();
-                        void report();
-                    }}
-                    className="max-h-[45dvh] shrink-0 overflow-y-auto border-t border-slate-200 bg-white p-4"
-                >
-                    <h2 className="font-semibold">運営へ通報</h2>
-                    <label className="mt-3 block text-sm">
-                        内容
-                        <textarea
-                            required
-                            maxLength={2000}
-                            value={reportDetail}
-                            onChange={(e) => setReportDetail(e.target.value)}
-                            className="mt-2 w-full rounded-lg border p-3"
-                        />
-                    </label>
-                    <p className="my-2 text-xs">
-                        対象の原文・画像は対応のため運営が保全します。通報だけではブロックされません。
-                    </p>
-                    <button
-                        disabled={busy}
-                        className="min-h-11 rounded-full bg-slate-900 px-5 text-white"
-                    >
-                        通報する
-                    </button>
-                    <button
-                        type="button"
-                        className="min-h-11 px-4"
-                        onClick={() => setReportMessage(null)}
-                    >
-                        戻る
-                    </button>
-                </form>
+            {reportMessage && thread && (
+                <DmReportDialog
+                    role={role}
+                    thread={thread}
+                    message={reportMessage}
+                    onClose={() => setReportMessage(null)}
+                />
             )}
         </section>
     );
