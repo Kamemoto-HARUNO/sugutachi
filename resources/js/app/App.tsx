@@ -80,7 +80,6 @@ import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { RoleSelectPage } from './pages/RoleSelectPage';
 import { SectionHomePage } from './pages/SectionHomePage';
 import { SupportTicketPage } from './pages/SupportTicketPage';
-import { TherapistIdentityVerificationPage } from './pages/TherapistIdentityVerificationPage';
 import { TherapistAvailabilityPage } from './pages/TherapistAvailabilityPage';
 import { TherapistBalancePage } from './pages/TherapistBalancePage';
 import { TherapistBookingDetailPage } from './pages/TherapistBookingDetailPage';
@@ -106,7 +105,7 @@ import { UserBookingRequestPage } from './pages/UserBookingRequestPage';
 import { UserBookingRefundPage } from './pages/UserBookingRefundPage';
 import { TherapistBookingReportPage, UserBookingReportPage } from './pages/UserBookingReportPage';
 import { UserBookingWaitingPage } from './pages/UserBookingWaitingPage';
-import { UserIdentityVerificationPage } from './pages/UserIdentityVerificationPage';
+import { IdentityVerificationPage } from './pages/IdentityVerificationPage';
 import { UserBlocksPage } from './pages/UserBlocksPage';
 import { UserCampaignOffersPage } from './pages/UserCampaignOffersPage';
 import { UserFavoriteTherapistsPage } from './pages/UserFavoriteTherapistsPage';
@@ -194,7 +193,7 @@ function AppRoutes() {
                     <Route path="waiting" element={<UserBookingWaitingPage />} />
                 </Route>
                 <Route path="/user/profile" element={<UserProfilePage />} />
-                <Route path="/user/identity-verification" element={<UserIdentityVerificationPage />} />
+                <Route path="/user/identity-verification" element={<IdentityVerificationPage role="user" />} />
                 <Route path="/user/service-addresses" element={<UserServiceAddressesPage />} />
                 <Route path="/user/notifications" element={<NotificationsPage />} />
                 <Route path="/user/bookings" element={<BookingsPage role="user" />} />
@@ -283,6 +282,8 @@ function AppRoutes() {
             >
                 <Route path="/therapist/requests/:publicId" element={<TherapistRequestsPage />} />
                 <Route path="/therapist/photos" element={<Navigate to="/therapist/profile#profile-photos" replace />} />
+                <Route path="/therapist/onboarding" element={<TherapistOnboardingPage />} />
+                <Route path="/therapist/identity-verification" element={<IdentityVerificationPage role="therapist" />} />
                 <Route path="/therapist/profile" element={<TherapistProfilePage />} />
                 <Route path="/therapist/availability" element={<TherapistAvailabilityPage />} />
                 <Route path="/therapist/menus" element={<TherapistMenusPage />} />
@@ -324,8 +325,6 @@ function AppRoutes() {
                             </SectionHomePage>
                         }
                     />
-                    <Route path="onboarding" element={<TherapistOnboardingPage />} />
-                    <Route path="identity-verification" element={<TherapistIdentityVerificationPage />} />
                     <Route path="stripe-connect" element={<TherapistStripeConnectPage />} />
                     <Route path="favorites" element={<TherapistFavoritesPage />} />
                     <Route path="bases" element={<TherapistAvailabilityPage tab="bases" />} />
