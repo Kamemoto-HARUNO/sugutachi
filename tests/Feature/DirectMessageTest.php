@@ -39,6 +39,42 @@ class DirectMessageTest extends TestCase
         $this->getJson('/api/therapist/direct-messages/'.$first)->assertNotFound();
     }
 
+    public function test_block_management_lists_only_my_active_mode_in_block_time_order(): void
+    {
+        $a = $this->dual('A');
+        $b = $this->dual('B');
+        $c = $this->dual('C');
+        $first = $this->start($a, $b)->assertCreated()->json('data.thread.relationship_id');
+        $second = $this->start($a, $c)->assertCreated()->json('data.thread.relationship_id');
+        $reverse = $this->start($b, $a)->assertCreated()->json('data.thread.relationship_id');
+        $this->asAccount($a)->postJson("/api/user/relationships/{$second}/block", ['confirm' => true])->assertOk();
+        $this->travel(5)->minutes();
+        $this->postJson("/api/user/relationships/{$first}/block", ['confirm' => true])->assertOk();
+        $this->travel(5)->minutes();
+        $this->postJson("/api/therapist/relationships/{$reverse}/block", ['confirm' => true])->assertOk();
+
+        $this->getJson('/api/user/relationships')->assertOk()
+            ->assertJsonPath('meta.total', 2)
+            ->assertJsonPath('data.0.public_id', $first)
+            ->assertJsonPath('data.0.counterparty.display_name', 'Bキャスト')
+            ->assertJsonPath('data.0.blocked_at', RoleRelationship::wherePublicId($first)->firstOrFail()->user_blocked_at->toJSON())
+            ->assertJsonPath('data.1.public_id', $second)
+            ->assertJsonMissingPath('data.0.therapist_blocked_at');
+        $this->asAccount($b)->getJson('/api/therapist/relationships')->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson('/api/user/relationships')->assertOk()->assertJsonCount(0, 'data');
+
+        $legacy = AccountBlock::create(['blocker_account_id' => $a->id, 'blocked_account_id' => $b->id]);
+        $this->asAccount($a)->deleteJson("/api/user/relationships/{$first}/block")->assertOk()
+            ->assertJsonPath('data.contact_unavailable', true);
+        $this->getJson('/api/user/relationships')->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.public_id', $second);
+        $this->getJson('/api/accounts/blocks')->assertOk()->assertJsonPath('data.0.id', $legacy->id);
+        $this->deleteJson("/api/accounts/blocks/{$legacy->id}")->assertNoContent();
+        $this->getJson('/api/therapist/relationships')->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.counterparty.display_name', 'B利用者')
+            ->assertJsonPath('data.0.blocked_at', RoleRelationship::wherePublicId($reverse)->firstOrFail()->therapist_blocked_at->toJSON());
+    }
+
     public function test_draft_does_not_create_conversation_and_sending_is_idempotent(): void
     {
         $a = $this->dual('A');

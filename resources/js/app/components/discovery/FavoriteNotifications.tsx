@@ -4,7 +4,7 @@ import { useFavoritesData } from '../../hooks/useFavoritesData';
 import { useToast } from '../../hooks/useToast';
 import { ApiError, apiRequest, unwrapData } from '../../lib/api';
 import type { ApiEnvelope, UserProfileRecord } from '../../lib/types';
-import { FavoritesError } from './FavoritesLayout';
+import { ListLoadError } from './DashboardListLayout';
 
 const options = [
     ['favorite_notify_online', 'オンラインになったとき', '受付の開始をアプリでお知らせします。'],
@@ -20,7 +20,7 @@ export function FavoriteNotifications() {
     const { data, setData, failed, retry } = useFavoritesData<Settings | null>('/me/user-profile');
     const [saving, setSaving] = useState(false);
 
-    if (failed) return <FavoritesError retry={retry} />;
+    if (failed) return <ListLoadError retry={retry} />;
     if (data === undefined) return <p role="status">通知設定を読み込み中…</p>;
 
     const settings: Settings = {

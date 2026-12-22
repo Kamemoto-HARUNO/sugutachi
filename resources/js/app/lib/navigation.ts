@@ -71,7 +71,6 @@ export const userPlaceholderRoutes: PlaceholderRouteDefinition[] = [
     { path: 'bookings/:publicId/refund', title: '返金申請', description: '返金申請の理由入力と履歴確認を行います。', apiPath: '/api/bookings/{public_id}/refund-requests' },
     { path: 'bookings/:publicId/report', title: '通報送信', description: '予約に紐づく通報や安全報告を送る画面です。', apiPath: '/api/reports' },
     { path: 'reports', title: '通報履歴', description: '自分が送った通報の履歴を確認します。', apiPath: '/api/reports' },
-    { path: 'blocks', title: 'ブロック一覧', description: 'ブロック中の相手や解除導線を管理します。', apiPath: '/api/accounts/blocks' },
 ];
 
 export const therapistPlaceholderRoutes: PlaceholderRouteDefinition[] = [
