@@ -283,6 +283,8 @@ function AppRoutes() {
                 <Route path="/therapist/requests/:publicId" element={<TherapistRequestsPage />} />
                 <Route path="/therapist/photos" element={<Navigate to="/therapist/profile#profile-photos" replace />} />
                 <Route path="/therapist/dashboard" element={<TherapistDashboardPage />} />
+                <Route path="/therapist/balance" element={<TherapistBalancePage />} />
+                <Route path="/therapist/stripe-connect" element={<TherapistStripeConnectPage />} />
                 <Route path="/therapist/onboarding" element={<TherapistOnboardingPage />} />
                 <Route path="/therapist/identity-verification" element={<IdentityVerificationPage role="therapist" />} />
                 <Route path="/therapist/profile" element={<TherapistProfilePage />} />
@@ -311,7 +313,6 @@ function AppRoutes() {
                         index
                         element={<RoleEntryRedirect role="therapist" account={account} />}
                     />
-                    <Route path="stripe-connect" element={<TherapistStripeConnectPage />} />
                     <Route path="favorites" element={<TherapistFavoritesPage />} />
                     <Route path="bases" element={<TherapistAvailabilityPage tab="bases" />} />
                     <Route path="requests" element={<Navigate to="/therapist/bookings?group=requested" replace />} />
@@ -322,7 +323,6 @@ function AppRoutes() {
                     <Route path="bookings/:publicId/report" element={<TherapistBookingReportPage />} />
                     <Route path="travel-requests" element={<TherapistTravelRequestsPage />} />
                     <Route path="travel-requests/:publicId" element={<TherapistTravelRequestsPage />} />
-                    <Route path="balance" element={<TherapistBalancePage />} />
                     <Route path="payouts" element={<Navigate to="/therapist/balance" replace />} />
                     <Route path="settings" element={<TherapistSettingsHubPage />} />
                     {therapistPlaceholderRoutes

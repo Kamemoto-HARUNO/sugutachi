@@ -4,7 +4,9 @@ namespace Tests\Feature;
 
 use App\Models\Account;
 use App\Models\AccountBlock;
+use App\Models\AppNotification;
 use App\Models\Booking;
+use App\Models\FavoriteEventLog;
 use App\Models\IdentityVerification;
 use App\Models\ProfilePhoto;
 use App\Models\Review;
@@ -23,6 +25,66 @@ use Tests\TestCase;
 class TherapistDiscoveryApiTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_user_can_immediately_undo_and_restore_a_favorite_without_repeat_notifications(): void
+    {
+        [$user, $address, $profile, $other] = $this->createDiscoveryFixture();
+        $this->freezeTime();
+        $this->withToken($user->createToken('api')->plainTextToken);
+        $url = "/api/therapists/{$profile->public_id}/favorite";
+        $search = "/api/therapists?service_address_id={$address->public_id}&menu_duration_minutes=60";
+        $notifications = fn () => AppNotification::query()
+            ->where('account_id', $profile->account_id)
+            ->where('notification_type', 'therapist_favorite_added')->count();
+
+        $this->postJson($url)->assertCreated()->assertJsonPath('data.favorite_count', 1);
+        $this->deleteJson($url)->assertOk()
+            ->assertJsonPath('data.is_favorited', false)
+            ->assertJsonPath('data.favorite_count', 0)
+            ->assertJsonPath('data.cooldown_until', null);
+        $this->deleteJson($url)->assertOk()->assertJsonPath('data.favorite_count', 0);
+        $this->getJson($search)->assertOk()->assertJsonPath('data.0.is_favorited', false);
+        $this->postJson($url)->assertCreated()->assertJsonPath('data.is_favorited', true)
+            ->assertJsonPath('data.cooldown_until', null);
+        $this->postJson($url)->assertSuccessful()->assertJsonPath('data.favorite_count', 1);
+        $this->getJson($search)->assertOk()
+            ->assertJsonPath('data.0.public_id', $profile->public_id)
+            ->assertJsonPath('data.0.is_favorited', true)
+            ->assertJsonPath('data.1.is_favorited', false);
+        $this->assertSame(1, $notifications());
+        $this->assertSame(2, FavoriteEventLog::where('event_type', 'favorite_created')->count());
+        $this->assertSame(1, FavoriteEventLog::where('event_type', 'favorite_removed')->count());
+        $this->postJson("/api/therapists/{$other->public_id}/favorite")->assertCreated();
+        $this->assertDatabaseHas('notifications', ['account_id' => $other->account_id, 'notification_type' => 'therapist_favorite_added']);
+
+        $this->travel(10)->minutes();
+        $this->deleteJson($url)->assertOk();
+        $this->postJson($url)->assertCreated();
+        $this->assertSame(2, $notifications());
+    }
+
+    public function test_favorite_status_and_notification_limit_are_scoped_to_each_user(): void
+    {
+        [$user, $address, $profile] = $this->createDiscoveryFixture();
+        $other = Account::factory()->create();
+        $url = "/api/therapists/{$profile->public_id}/favorite";
+        $this->withToken($other->createToken('api')->plainTextToken)->postJson($url)->assertCreated();
+
+        $this->app['auth']->forgetGuards();
+        $this->withToken($user->createToken('api')->plainTextToken)
+            ->getJson("/api/therapists?service_address_id={$address->public_id}&menu_duration_minutes=60")
+            ->assertOk()
+            ->assertJsonPath('data.0.favorite_count', 1)
+            ->assertJsonPath('data.0.is_favorited', false);
+        $this->postJson($url)->assertCreated()->assertJsonPath('data.favorite_count', 2);
+        $this->deleteJson($url)->assertOk()->assertJsonPath('data.favorite_count', 1);
+        $this->assertDatabaseHas('therapist_favorites', [
+            'user_account_id' => $other->id,
+            'therapist_profile_id' => $profile->id,
+        ]);
+        $this->assertSame(2, AppNotification::where('notification_type', 'therapist_favorite_added')
+            ->where('account_id', $profile->account_id)->count());
+    }
 
     public function test_user_can_search_discoverable_therapists_and_logs_search(): void
     {

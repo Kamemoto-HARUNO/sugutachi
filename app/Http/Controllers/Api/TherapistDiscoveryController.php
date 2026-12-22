@@ -173,9 +173,12 @@ class TherapistDiscoveryController extends Controller
         $viewer = $request->user();
         $includeOffline = ($validated['start_type'] ?? 'now') !== 'scheduled'
             && (bool) ($validated['include_offline'] ?? false);
-        $profiles = ($validated['start_type'] ?? 'now') === 'scheduled'
-            ? $this->scheduledSearchProfilesQuery($viewer)->get()
-            : $this->discoverableProfilesQuery($viewer, $includeOffline)->get();
+        $query = ($validated['start_type'] ?? 'now') === 'scheduled'
+            ? $this->scheduledSearchProfilesQuery($viewer)
+            : $this->discoverableProfilesQuery($viewer, $includeOffline);
+        $profiles = $query->withExists([
+            'favorites as is_favorited' => fn (Builder $favorites) => $favorites->where('user_account_id', $viewer->id),
+        ])->get();
 
         $results = $this->buildSearchResults(
             profiles: $profiles,
@@ -403,6 +406,7 @@ class TherapistDiscoveryController extends Controller
                     'estimated_total_amount' => $estimate['total_amount'],
                     'photos' => $this->publicPhotos($profile->photos->take(3)),
                     'favorite_count' => (int) ($profile->favorites_count ?? 0),
+                    'is_favorited' => (bool) $profile->is_favorited,
                     '_walking_time_minutes' => $estimate['walking_time_minutes'] ?? PHP_INT_MAX,
                 ];
             })

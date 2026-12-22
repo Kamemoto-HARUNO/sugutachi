@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { FavoriteIcon } from './FavoriteIcon';
 import { BookingIcon } from '../booking/BookingIcon';
 import { buildEstimatedPriceLabel, formatTravelTimeEstimate } from '../../lib/discovery';
 import type { TherapistSearchResult } from '../../lib/types';
@@ -65,16 +66,7 @@ export function UserSearchCard({
                         <span>レビューなし</span>
                     )}
                     <span className="inline-flex items-center gap-1" aria-label={`お気に入り${item.favorite_count}件`}>
-                        <svg
-                            className="size-3.5"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            aria-hidden="true"
-                        >
-                            <path d="M5 3h14v18l-7-4-7 4z" />
-                        </svg>
+                        <FavoriteIcon className="size-3.5" saved={item.is_favorited} />
                         {item.favorite_count}
                     </span>
                 </div>

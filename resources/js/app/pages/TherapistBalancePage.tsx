@@ -1,508 +1,412 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { LoadingScreen } from '../components/LoadingScreen';
-import { useAuth } from '../hooks/useAuth';
-import { usePageTitle } from '../hooks/usePageTitle';
-import { useToastOnMessage } from '../hooks/useToastOnMessage';
-import { ApiError, apiRequest, unwrapData } from '../lib/api';
+import { SettingsDialog } from '../components/SettingsDialog';
+import { BookingIcon } from '../components/booking/BookingIcon';
+import { panelClass, primaryButton } from '../components/booking/AvailabilityWeek';
+import {
+    accountReady,
+    bankPath,
+    bankSummary,
+    fetchAccount,
+    PayoutLayout,
+    PayoutSchedule,
+    usePayoutData,
+} from '../components/therapist/PayoutLayout';
+import { ApiError, apiRequest } from '../lib/api';
 import { formatCurrency } from '../lib/discovery';
-import { formatDate, formatDateTime, formatStripeStatus } from '../lib/therapist';
+import { formatDate, formatDateTime } from '../lib/therapist';
 import type {
     ApiEnvelope,
     PayoutRequestRecord,
-    StripeConnectedAccountStatus,
     TherapistBalanceRecord,
     TherapistLedgerEntryRecord,
     TherapistLedgerPayload,
 } from '../lib/types';
 
-function payoutStatusLabel(status: string): string {
-    switch (status) {
-        case 'payout_requested':
-            return '申請受付';
-        case 'held':
-            return '保留';
-        case 'processing':
-            return '処理中';
-        case 'paid':
-            return '支払済み';
-        case 'failed':
-            return '失敗';
-        default:
-            return status;
-    }
+const payoutEndpoint = '/me/therapist/payout-requests';
+
+async function loadBalance(token: string, signal: AbortSignal) {
+    const options = { token, signal };
+    const [balance, ledger, requests, account] = await Promise.all([
+        apiRequest<ApiEnvelope<TherapistBalanceRecord>>('/me/therapist/balance', options),
+        apiRequest<ApiEnvelope<TherapistLedgerPayload>>('/me/therapist/ledger', options),
+        apiRequest<ApiEnvelope<PayoutRequestRecord[]>>(payoutEndpoint, options),
+        fetchAccount(token, signal),
+    ]);
+    return { balance: balance.data, entries: ledger.data.entries, requests: requests.data, account };
 }
 
-function payoutStatusTone(status: string): string {
-    switch (status) {
-        case 'payout_requested':
-            return 'bg-[#fff2dd] text-[#8b5a16]';
-        case 'held':
-            return 'bg-[#f7e7e3] text-[#8c4738]';
-        case 'processing':
-            return 'bg-[#eaf2ff] text-[#30527a]';
-        case 'paid':
-            return 'bg-[#e9f4ea] text-[#24553a]';
-        case 'failed':
-            return 'bg-[#f7e7e3] text-[#8c4738]';
-        default:
-            return 'bg-[#f1efe8] text-[#48505a]';
-    }
+const statuses: Record<string, [string, string]> = {
+    pending: ['確認期間中', 'bg-amber-50 text-amber-900'],
+    available: ['出金可能', 'bg-emerald-50 text-emerald-800'],
+    payout_requested: ['申請中', 'bg-blue-50 text-blue-800'],
+    processing: ['処理中', 'bg-blue-50 text-blue-800'],
+    paid: ['支払済み', 'bg-slate-100 text-slate-600'],
+    held: ['保留', 'bg-orange-50 text-orange-900'],
+    failed: ['失敗', 'bg-rose-50 text-rose-800'],
+};
+const entryTypes: Record<string, string> = {
+    booking_sale: '予約売上',
+    campaign_bonus: 'キャンペーン特典',
+    refund_adjustment: '返金調整',
+};
+
+function Status({ status }: { status: string }) {
+    const [text, tone] = statuses[status] ?? [status, 'bg-slate-100 text-slate-600'];
+    return <span className={'rounded-md px-2 py-1 text-[11px] font-bold ' + tone}>{text}</span>;
 }
 
-function ledgerStatusLabel(status: string): string {
-    switch (status) {
-        case 'pending':
-            return '保留中';
-        case 'available':
-            return '出金可能';
-        case 'payout_requested':
-            return '出金申請中';
-        case 'paid':
-            return '支払済み';
-        case 'held':
-            return '保留';
-        default:
-            return status;
-    }
-}
-
-function ledgerEntryTypeLabel(type: string): string {
-    switch (type) {
-        case 'booking_sale':
-            return '予約売上';
-        case 'campaign_bonus':
-            return 'キャンペーン特典';
-        case 'refund_adjustment':
-            return '返金調整';
-        default:
-            return type;
-    }
-}
-
-function buildPayoutHint(
-    stripeStatus: StripeConnectedAccountStatus | null,
-    balance: TherapistBalanceRecord | null,
-): string {
-    if (!stripeStatus?.has_account) {
-        return 'まずは受取口座を登録して、振込先を設定します。';
-    }
-
-    if (!stripeStatus.is_payout_ready || stripeStatus.status !== 'active') {
-        return '受取口座の入力がまだ完了していません。銀行名、支店名、口座情報を確認してください。';
-    }
-
-    if ((balance?.active_payout_request_count ?? 0) > 0) {
-        return '進行中の出金申請があります。処理日までは新しい申請を受け付けません。';
-    }
-
-    if ((balance?.requestable_amount ?? 0) <= 0) {
-        return 'いま出金できる残高はありません。売上が解放されるとここに反映されます。';
-    }
-
-    return 'いま出金できる残高をまとめて申請できます。申請後は次回の処理日まで結果をお待ちください。';
-}
-
-function HelpTooltipButton({
-    label,
-    body,
-}: {
-    label: string;
-    body: string;
-}) {
-    const [isOpen, setIsOpen] = useState(false);
-    const containerRef = useRef<HTMLSpanElement | null>(null);
-
-    useEffect(() => {
-        if (!isOpen) {
-            return;
-        }
-
-        function handlePointerDown(event: MouseEvent) {
-            if (!containerRef.current?.contains(event.target as Node)) {
-                setIsOpen(false);
-            }
-        }
-
-        document.addEventListener('mousedown', handlePointerDown);
-
-        return () => {
-            document.removeEventListener('mousedown', handlePointerDown);
-        };
-    }, [isOpen]);
-
+function SaleRow({ entry }: { entry: TherapistLedgerEntryRecord }) {
     return (
-        <span
-            ref={containerRef}
-            className="relative inline-flex items-center"
-            onMouseEnter={() => setIsOpen(true)}
-            onMouseLeave={() => setIsOpen(false)}
-        >
-            <button
-                type="button"
-                aria-label={label}
-                aria-expanded={isOpen}
-                onClick={() => setIsOpen((current) => !current)}
-                className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-[#d2b179]/50 text-[11px] font-semibold text-[#d2b179] transition hover:border-[#d2b179] hover:text-white"
+        <li className="py-3.5">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="font-bold">{entryTypes[entry.entry_type] ?? entry.entry_type}</span>
+                <Status status={entry.status} />
+                <span
+                    className={
+                        'ml-auto text-base font-bold tabular-nums ' +
+                        (entry.amount_signed < 0 ? 'text-rose-700' : 'text-[#21664e]')
+                    }
+                >
+                    {entry.amount_signed >= 0 ? '+' : '−'}
+                    {formatCurrency(Math.abs(entry.amount_signed))}
+                </span>
+            </div>
+            <p className="mt-1 text-xs text-slate-500">{formatDateTime(entry.created_at)}</p>
+            {entry.description && <p className="mt-1 text-[13px] text-slate-600">{entry.description}</p>}
+            {entry.available_at && entry.status === 'pending' && (
+                <p className="mt-2 flex items-center gap-1 text-xs text-slate-600">
+                    <BookingIcon name="clock" className="size-3.5" />
+                    出金可能になる目安　{formatDateTime(entry.available_at)}
+                </p>
+            )}
+        </li>
+    );
+}
+
+function RequestRow({ request }: { request: PayoutRequestRecord }) {
+    return (
+        <li className="py-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <Status status={request.status} />
+                <span className="text-base font-bold tabular-nums">{formatCurrency(request.net_amount)}</span>
+            </div>
+            <p className="mt-1.5 text-xs leading-5 text-slate-600">
+                {formatDateTime(request.requested_at ?? request.created_at)} 申請
+            </p>
+            <p className="text-xs leading-5 text-slate-600">
+                申請額 {formatCurrency(request.requested_amount)}　手数料 {formatCurrency(request.fee_amount)}
+            </p>
+            {request.processed_at ? (
+                <p className="mt-1 text-[13px] font-medium">処理日時　{formatDateTime(request.processed_at)}</p>
+            ) : (
+                request.scheduled_process_date && (
+                    <p className="mt-1 text-[13px] font-medium">
+                        処理予定日　{formatDate(request.scheduled_process_date)}
+                    </p>
+                )
+            )}
+            {request.failure_reason && (
+                <p className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-[13px] text-rose-900">
+                    <span className="mr-2 font-bold">理由</span>
+                    {request.failure_reason}
+                </p>
+            )}
+        </li>
+    );
+}
+
+function History({
+    entries,
+    requests,
+    showRequests,
+    onChange,
+}: {
+    entries: TherapistLedgerEntryRecord[];
+    requests: PayoutRequestRecord[];
+    showRequests: boolean;
+    onChange: (value: boolean) => void;
+}) {
+    const [limit, setLimit] = useState(6);
+    const total = showRequests ? requests.length : entries.length;
+    return (
+        <section aria-label="取引履歴" className={panelClass}>
+            <div className="grid grid-cols-2 border-b border-slate-200">
+                {['売上明細', '出金履歴'].map((label, i) => {
+                    const active = showRequests === (i === 1);
+                    return (
+                        <button
+                            key={label}
+                            type="button"
+                            aria-pressed={active}
+                            className={
+                                'mx-3 -mb-px min-h-13 border-b-[3px] font-bold ' +
+                                (active ? 'border-[#21664e] text-[#21664e]' : 'border-transparent text-slate-500')
+                            }
+                            onClick={() => {
+                                setLimit(6);
+                                onChange(i === 1);
+                            }}
+                        >
+                            {label}
+                        </button>
+                    );
+                })}
+            </div>
+            {total === 0 ? (
+                <div className="px-4 py-7 text-center">
+                    <BookingIcon
+                        name={showRequests ? 'history' : 'money'}
+                        className="mx-auto mb-2 size-7 text-slate-400"
+                    />
+                    <p className="font-bold">
+                        {showRequests ? '出金申請はまだありません' : '売上明細はまだありません'}
+                    </p>
+                    <p className="mt-1 text-[13px] text-slate-600">
+                        {showRequests
+                            ? '申請後に、処理予定日と状況を確認できます。'
+                            : '予約が完了すると、ここに売上が表示されます。'}
+                    </p>
+                </div>
+            ) : (
+                <ul className="divide-y divide-slate-100 px-4">
+                    {showRequests
+                        ? requests
+                              .slice(0, limit)
+                              .map((request) => <RequestRow key={request.public_id} request={request} />)
+                        : entries.slice(0, limit).map((entry) => <SaleRow key={entry.id} entry={entry} />)}
+                </ul>
+            )}
+            {total > limit && (
+                <button
+                    className="min-h-12 w-full border-t border-slate-100 font-bold text-[#21664e]"
+                    onClick={() => setLimit(limit + 10)}
+                >
+                    もっと見る（残り{total - limit}件）
+                </button>
+            )}
+        </section>
+    );
+}
+
+function Amounts({ balance }: { balance: TherapistBalanceRecord }) {
+    const items = [
+        ['確認期間中', balance.pending_amount],
+        ['出金申請中', balance.payout_requested_amount],
+        ['累計支払済み', balance.paid_amount],
+    ] as const;
+    const wideAmounts = items.some(([, value]) => formatCurrency(value).length > 8);
+    return (
+        <div className="relative isolate overflow-hidden bg-[linear-gradient(110deg,#123f35,#21664e)] px-4 py-5 text-white sm:px-6">
+            <svg
+                aria-hidden="true"
+                viewBox="0 0 200 120"
+                className="pointer-events-none absolute -right-2 top-0 -z-10 w-48 text-emerald-200/20"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="0.9"
             >
-                ?
-            </button>
-            <span
-                className={`pointer-events-none absolute bottom-full left-1/2 z-20 mb-2 w-64 -translate-x-1/2 rounded-2xl border border-white/10 bg-[#101824] px-4 py-3 text-left text-xs font-normal leading-6 text-slate-200 shadow-[0_18px_40px_rgba(15,23,42,0.28)] transition ${
-                    isOpen ? 'visible opacity-100' : 'invisible opacity-0'
-                }`}
-                role="tooltip"
+                {Array.from({ length: 14 }, (_, i) => (
+                    <path key={i} d={`M${-20 + i * 6} -15 C80 ${70 + i * 5} 100 ${-45 + i * 8} 220 ${45 + i * 5}`} />
+                ))}
+            </svg>
+            <h2 className="flex items-center gap-2 text-[13px] font-semibold">
+                <BookingIcon name="money" className="size-5" />
+                出金可能額
+            </h2>
+            <p className="mt-1 text-[34px] leading-tight font-bold tabular-nums sm:text-[40px]">
+                {formatCurrency(balance.requestable_amount)}
+            </p>
+            <dl
+                className={
+                    'mt-4 grid gap-2 border-t border-white/25 pt-3 ' +
+                    (wideAmounts ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-3')
+                }
             >
-                {body}
-            </span>
-        </span>
+                {items.map(([label, value]) => (
+                    <div key={label} className={wideAmounts ? 'flex items-center justify-between sm:block' : undefined}>
+                        <dt className="text-[11px] font-medium text-emerald-50 sm:text-xs">{label}</dt>
+                        <dd className="mt-1 text-[15px] font-bold tabular-nums sm:text-lg">{formatCurrency(value)}</dd>
+                    </div>
+                ))}
+                {balance.held_amount !== 0 && (
+                    <div className="col-span-full flex justify-between border-t border-white/25 pt-2 text-[13px]">
+                        <dt>保留中</dt>
+                        <dd>{formatCurrency(balance.held_amount)}</dd>
+                    </div>
+                )}
+            </dl>
+        </div>
     );
 }
 
 export function TherapistBalancePage() {
-    const { token } = useAuth();
-    const [balance, setBalance] = useState<TherapistBalanceRecord | null>(null);
-    const [ledgerEntries, setLedgerEntries] = useState<TherapistLedgerEntryRecord[]>([]);
-    const [payoutRequests, setPayoutRequests] = useState<PayoutRequestRecord[]>([]);
-    const [stripeStatus, setStripeStatus] = useState<StripeConnectedAccountStatus | null>(null);
-    const [error, setError] = useState<string | null>(null);
-    const [successMessage, setSuccessMessage] = useState<string | null>(null);
-    const [isLoading, setIsLoading] = useState(true);
-    const [isRefreshing, setIsRefreshing] = useState(false);
-    const [isSubmittingPayout, setIsSubmittingPayout] = useState(false);
+    const { token, data, loading, refresh } = usePayoutData(loadBalance);
+    const [confirming, setConfirming] = useState(false);
+    const [submitting, setSubmitting] = useState(false);
+    const [showRequests, setShowRequests] = useState<boolean | null>(null);
+    const [notice, setNotice] = useState<{ success: boolean; text: string } | null>(null);
 
-    usePageTitle('売上と出金');
-    useToastOnMessage(successMessage, 'success');
-    useToastOnMessage(error, 'error');
+    const ready = data && accountReady(data.account);
+    const active = !!data && data.balance.active_payout_request_count > 0;
+    const canRequest = ready && !active && data.balance.requestable_amount > 0 && !loading && !submitting;
 
-    const loadData = useCallback(async (nextIsRefresh = false) => {
-        if (!token) {
-            return;
-        }
-
-        if (nextIsRefresh) {
-            setIsRefreshing(true);
-        } else {
-            setIsLoading(true);
-        }
-
+    async function submit() {
+        if (!token || !data || !canRequest) return;
+        setSubmitting(true);
         try {
-            const [balancePayload, ledgerPayload, payoutPayload, stripePayload] = await Promise.all([
-                apiRequest<ApiEnvelope<TherapistBalanceRecord>>('/me/therapist/balance', { token }),
-                apiRequest<ApiEnvelope<TherapistLedgerPayload>>('/me/therapist/ledger', { token }),
-                apiRequest<ApiEnvelope<PayoutRequestRecord[]>>('/me/therapist/payout-requests', { token }),
-                apiRequest<ApiEnvelope<StripeConnectedAccountStatus>>('/me/stripe-connect', { token }),
-            ]);
-
-            setBalance(unwrapData(balancePayload));
-            setLedgerEntries(unwrapData(ledgerPayload).entries);
-            setPayoutRequests(unwrapData(payoutPayload));
-            setStripeStatus(unwrapData(stripePayload));
-            setError(null);
-        } catch (requestError) {
-            const message =
-                requestError instanceof ApiError
-                    ? requestError.message
-                    : '売上情報の取得に失敗しました。';
-
-            setError(message);
-        } finally {
-            setIsLoading(false);
-            setIsRefreshing(false);
-        }
-    }, [token]);
-
-    useEffect(() => {
-        void loadData();
-    }, [loadData]);
-
-    const recentEntries = useMemo(() => ledgerEntries.slice(0, 6), [ledgerEntries]);
-    const recentPayoutRequests = useMemo(() => payoutRequests.slice(0, 5), [payoutRequests]);
-
-    const canRequestPayout = Boolean(
-        stripeStatus?.has_account
-        && stripeStatus.is_payout_ready
-        && stripeStatus.status === 'active'
-        && (balance?.requestable_amount ?? 0) > 0
-        && (balance?.active_payout_request_count ?? 0) === 0,
-    );
-
-    async function requestPayout() {
-        if (!token || !canRequestPayout || isSubmittingPayout) {
-            return;
-        }
-
-        setIsSubmittingPayout(true);
-        setError(null);
-        setSuccessMessage(null);
-
-        try {
-            await apiRequest<ApiEnvelope<PayoutRequestRecord>>('/me/therapist/payout-requests', {
+            await apiRequest(payoutEndpoint, {
                 method: 'POST',
                 token,
-                body: {
-                    requested_amount: balance?.requestable_amount ?? 0,
-                },
+                body: { requested_amount: data.balance.requestable_amount },
             });
-
-            await loadData(true);
-            setSuccessMessage('出金申請を受け付けました。次回処理予定日までこの画面で状況を確認できます。');
-        } catch (requestError) {
-            const message =
-                requestError instanceof ApiError
-                    ? requestError.message
-                    : '出金申請に失敗しました。';
-
-            setError(message);
+            setNotice({ success: true, text: '出金申請を受け付けました。処理予定日は出金履歴で確認できます。' });
+        } catch (error) {
+            const rejected = error instanceof ApiError && [409, 422].includes(error.status);
+            setNotice({
+                success: false,
+                text: rejected
+                    ? '申請できませんでした。最新の出金可能額と受取口座をご確認ください。'
+                    : '申請結果を確認できませんでした。再申請の前に出金履歴をご確認ください。',
+            });
         } finally {
-            setIsSubmittingPayout(false);
+            setShowRequests(true);
+            setSubmitting(false);
+            setConfirming(false);
+            refresh();
         }
-    }
-
-    if (isLoading) {
-        return <LoadingScreen title="売上情報を読み込み中" message="残高、出金申請、台帳の状況をまとめています。" />;
     }
 
     return (
-        <div className="space-y-6">
-            <section className="rounded-[32px] bg-[linear-gradient(117deg,#17202b_0%,#243447_52%,#2b4158_100%)] p-7 text-white shadow-[0_24px_60px_rgba(15,23,42,0.22)]">
-                <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-                    <div className="space-y-3">
-                        <p className="text-xs font-semibold tracking-wide text-[#d2b179]">売上管理</p>
-                        <div className="space-y-2">
-                            <h1 className="text-3xl font-semibold">売上と出金</h1>
-                            <p className="max-w-3xl text-sm leading-7 text-slate-300">
-                                予約完了後の売上状況、出金できる金額、進行中の出金申請をここでまとめて確認できます。
-                                出金申請は現在、出金可能額をまとめて受け付けており、処理日は 5日・15日・25日 のサイクルで管理しています。
-                            </p>
-                        </div>
-                    </div>
-
-                    <div className="flex flex-wrap gap-3">
-                        <button
-                            type="button"
-                            onClick={() => {
-                                void loadData(true);
-                            }}
-                            disabled={isRefreshing}
-                            className="inline-flex items-center rounded-full border border-white/15 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/8 disabled:cursor-not-allowed disabled:opacity-60"
-                        >
-                            {isRefreshing ? '更新中...' : '更新'}
-                        </button>
-                        <Link
-                            to="/therapist/stripe-connect"
-                            className="inline-flex items-center rounded-full border border-white/15 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/8"
-                        >
-                            受取設定へ
-                        </Link>
-                        <button
-                            type="button"
-                            onClick={() => {
-                                void requestPayout();
-                            }}
-                            disabled={!canRequestPayout || isSubmittingPayout}
-                            className="inline-flex items-center rounded-full bg-[linear-gradient(168deg,#d2b179_0%,#b5894d_100%)] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60"
-                        >
-                            {isSubmittingPayout ? '申請中...' : '出金申請する'}
-                        </button>
-                    </div>
-                </div>
-            </section>
-
-            <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-                {[
-                    { label: '出金可能額', value: formatCurrency(balance?.requestable_amount), hint: 'いま出金申請に使える残高' },
-                    { label: '保留中売上', value: formatCurrency(balance?.pending_amount), hint: '完了後3日間の確認期間中', helpBody: '予約が完了した売上は、返金やトラブル確認のため3日間だけ保留されます。期間を過ぎると自動で出金可能額へ移ります。' },
-                    { label: '申請中', value: formatCurrency(balance?.payout_requested_amount), hint: '現在処理を待っている出金申請' },
-                    { label: '累計支払済み', value: formatCurrency(balance?.paid_amount), hint: 'これまでに支払済みになった総額' },
-                ].map((item) => (
-                    <article
-                        key={item.label}
-                        className="rounded-[24px] border border-white/10 bg-white/5 p-5 shadow-[0_12px_28px_rgba(15,23,42,0.08)]"
+        <PayoutLayout
+            title="売上と出金"
+            backText="マイページ"
+            backTo="/therapist/dashboard"
+            loading={loading}
+            failed={!data}
+            refresh={() => {
+                setNotice(null);
+                refresh();
+            }}
+            notice={
+                notice && (
+                    <p
+                        role={notice.success ? 'status' : 'alert'}
+                        className={
+                            'rounded-xl p-3 text-[13px] font-semibold leading-5 ' +
+                            (notice.success ? 'bg-emerald-50 text-emerald-900' : 'bg-rose-50 text-rose-900')
+                        }
                     >
-                        <div className="flex items-center gap-2">
-                            <p className="text-xs font-semibold tracking-wide text-[#d2b179]">{item.label}</p>
-                            {item.helpBody ? (
-                                <HelpTooltipButton
-                                    label={`${item.label}について`}
-                                    body={item.helpBody}
-                                />
-                            ) : null}
+                        {notice.text}
+                    </p>
+                )
+            }
+        >
+            {data && (
+                <>
+                    <section className={panelClass + ' overflow-hidden'}>
+                        <Amounts balance={data.balance} />
+                        <div className="px-4 pb-4 sm:px-6">
+                            <Link to={bankPath} className="flex items-center gap-3 py-4">
+                                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#edf6f2] text-[#21664e]">
+                                    <BookingIcon name="bank" className="size-5" />
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                    <h2 className="text-xs font-medium text-slate-600">受取口座</h2>
+                                    <p className="mt-0.5 font-bold">
+                                        {ready
+                                            ? bankSummary(data.account)
+                                            : data.account.has_account
+                                              ? '受取設定の確認が必要です'
+                                              : '未登録'}
+                                    </p>
+                                </div>
+                                <BookingIcon name="arrow" className="size-4 text-slate-500" />
+                            </Link>
+                            {active && (
+                                <div className="mb-3 rounded-xl bg-blue-50 p-3 text-[13px] leading-5 text-blue-950">
+                                    <p className="flex flex-wrap justify-between gap-1 font-bold">
+                                        <span>
+                                            {data.requests.some((r) => r.status === 'held')
+                                                ? '保留中の出金申請があります'
+                                                : '出金申請中'}
+                                        </span>
+                                        {data.balance.next_scheduled_process_date && (
+                                            <span>
+                                                処理予定　{formatDate(data.balance.next_scheduled_process_date)}
+                                            </span>
+                                        )}
+                                    </p>
+                                    <p className="mt-1">処理が完了すると、次の申請ができます。</p>
+                                </div>
+                            )}
+                            {!ready ? (
+                                <Link className={primaryButton + ' w-full'} to={bankPath}>
+                                    {data.account.has_account ? '受取口座を確認する' : '受取口座を登録する'}
+                                </Link>
+                            ) : (
+                                !active &&
+                                (data.balance.requestable_amount > 0 ? (
+                                    <button
+                                        type="button"
+                                        disabled={!canRequest}
+                                        onClick={() => setConfirming(true)}
+                                        className={primaryButton + ' w-full'}
+                                    >
+                                        出金申請に進む
+                                        <BookingIcon name="arrow" className="size-4" />
+                                    </button>
+                                ) : (
+                                    <p className="rounded-xl bg-slate-50 p-3 text-[13px] leading-5 text-slate-600">
+                                        {data.balance.pending_amount > 0
+                                            ? '確認期間が終わると出金できます。予定日時は売上明細をご確認ください。'
+                                            : '現在、出金できる売上はありません。'}
+                                    </p>
+                                ))
+                            )}
                         </div>
-                        <p className="mt-3 text-3xl font-semibold text-white">{item.value}</p>
-                        <p className="mt-2 text-sm leading-6 text-slate-300">{item.hint}</p>
-                    </article>
-                ))}
-            </section>
-
-
-
-            <section className="grid gap-6 xl:grid-cols-[minmax(0,0.95fr)_minmax(360px,0.85fr)]">
-                <div className="space-y-6">
-                    <article className="rounded-[28px] bg-white p-5 shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                            <div>
-                                <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">出金状況</p>
-                                <h2 className="mt-2 text-2xl font-semibold text-[#17202b]">出金準備状況</h2>
-                            </div>
-                            <div className="rounded-2xl bg-[#f8f4ed] px-4 py-3 text-right">
-                                <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">受取設定</p>
-                                <p className="mt-2 text-lg font-semibold text-[#17202b]">{formatStripeStatus(stripeStatus?.status)}</p>
-                            </div>
-                        </div>
-
-                        <div className="mt-5 grid gap-4 md:grid-cols-2">
-                            <div className="rounded-[24px] bg-[#fffaf3] p-4">
-                                <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">受取設定</p>
-                                <p className="mt-2 text-sm font-semibold text-[#17202b]">
-                                    {stripeStatus?.is_payout_ready ? '出金申請に進めます' : '口座入力が必要です'}
+                    </section>
+                    <PayoutSchedule />
+                    <History
+                        entries={data.entries}
+                        requests={data.requests}
+                        showRequests={showRequests ?? active}
+                        onChange={setShowRequests}
+                    />
+                    <Link
+                        to="/therapist/bookings"
+                        className="flex min-h-11 items-center justify-center gap-1 font-semibold text-[#21664e]"
+                    >
+                        予約一覧を見る
+                        <BookingIcon name="arrow" className="size-4" />
+                    </Link>
+                    {confirming && (
+                        <SettingsDialog
+                            title="出金申請の確認"
+                            action="全額を出金申請する"
+                            dirty={false}
+                            canSubmit={!!canRequest}
+                            busy={submitting}
+                            error=""
+                            cancel={() => setConfirming(false)}
+                            submit={submit}
+                        >
+                            <section className={panelClass + ' p-5'}>
+                                <h3 className="font-semibold text-slate-600">申請額（出金可能額の全額）</h3>
+                                <p className="mt-1 text-3xl font-bold tabular-nums">
+                                    {formatCurrency(data.balance.requestable_amount)}
                                 </p>
-                                <p className="mt-2 text-sm leading-7 text-[#68707a]">{buildPayoutHint(stripeStatus, balance)}</p>
-                            </div>
-                            <div className="rounded-[24px] bg-[#fffaf3] p-4">
-                                <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">次回処理予定日</p>
-                                <p className="mt-2 text-sm font-semibold text-[#17202b]">
-                                    {balance?.next_scheduled_process_date ? formatDate(balance.next_scheduled_process_date) : '未定'}
-                                </p>
-                                <p className="mt-2 text-sm leading-7 text-[#68707a]">
-                                    進行中の申請がある場合、その申請に紐づく次回処理日を表示します。
-                                </p>
-                            </div>
-                        </div>
-                    </article>
-
-                    <article className="rounded-[28px] bg-white p-5 shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                        <div className="flex items-center justify-between gap-4">
-                            <div>
-                                <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">申請履歴</p>
-                                <h2 className="mt-2 text-2xl font-semibold text-[#17202b]">最近の出金申請</h2>
-                            </div>
-                            <span className="text-sm text-[#68707a]">{recentPayoutRequests.length}件表示</span>
-                        </div>
-
-                        {recentPayoutRequests.length > 0 ? (
-                            <div className="mt-5 grid gap-4">
-                                {recentPayoutRequests.map((request) => (
-                                    <article key={request.public_id} className="rounded-[24px] bg-[#fffcf7] p-4">
-                                        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                                            <div className="space-y-2">
-                                                <div className="flex flex-wrap items-center gap-2">
-                                                    <span className={`rounded-full px-3 py-1 text-xs font-semibold ${payoutStatusTone(request.status)}`}>
-                                                        {payoutStatusLabel(request.status)}
-                                                    </span>
-                                                </div>
-                                                <p className="text-lg font-semibold text-[#17202b]">{formatCurrency(request.net_amount)}</p>
-                                                <p className="text-sm text-[#68707a]">
-                                                    申請 {formatDateTime(request.requested_at)} / 処理予定 {formatDate(request.scheduled_process_date)}
-                                                </p>
-                                            </div>
-
-                                            <div className="grid gap-2 text-sm text-[#48505a]">
-                                                <div className="flex items-center justify-between gap-4">
-                                                    <span>申請額</span>
-                                                    <span className="font-semibold text-[#17202b]">{formatCurrency(request.requested_amount)}</span>
-                                                </div>
-                                                <div className="flex items-center justify-between gap-4">
-                                                    <span>手数料</span>
-                                                    <span className="font-semibold text-[#17202b]">{formatCurrency(request.fee_amount)}</span>
-                                                </div>
-                                                {request.failure_reason ? (
-                                                    <p className="max-w-xs text-xs leading-6 text-[#9a4b35]">理由: {request.failure_reason}</p>
-                                                ) : null}
-                                            </div>
-                                        </div>
-                                    </article>
-                                ))}
-                            </div>
-                        ) : (
-                            <div className="mt-5 rounded-[24px] border border-dashed border-[#e5d7c0] bg-[#fffaf3] p-6 text-center">
-                                <p className="text-sm font-semibold text-[#17202b]">まだ出金申請はありません。</p>
-                                <p className="mt-2 text-sm leading-7 text-[#68707a]">
-                                    出金可能額がたまったら、この画面から申請して履歴を確認できます。
-                                </p>
-                            </div>
-                        )}
-                    </article>
-                </div>
-
-                <div className="space-y-6">
-                    <article className="rounded-[28px] border border-white/10 bg-white/5 p-6">
-                        <div>
-                            <p className="text-xs font-semibold tracking-wide text-[#d2b179]">台帳サマリー</p>
-                            <h2 className="mt-2 text-2xl font-semibold text-white">最近の台帳</h2>
-                        </div>
-
-                        {recentEntries.length > 0 ? (
-                            <div className="mt-5 grid gap-3">
-                                {recentEntries.map((entry) => (
-                                    <article key={entry.id} className="rounded-[22px] border border-white/10 bg-[#17202b] p-4">
-                                        <div className="flex items-start justify-between gap-4">
-                                            <div className="space-y-2">
-                                                <p className="text-sm font-semibold text-white">{ledgerEntryTypeLabel(entry.entry_type)}</p>
-                                                {entry.description ? (
-                                                    <p className="text-xs leading-6 text-slate-400">{entry.description}</p>
-                                                ) : null}
-                                            </div>
-                                            <p className={`text-sm font-semibold ${
-                                                entry.amount_signed >= 0 ? 'text-emerald-200' : 'text-rose-200'
-                                            }`}>
-                                                {entry.amount_signed >= 0 ? '+' : '-'}{formatCurrency(Math.abs(entry.amount_signed))}
-                                            </p>
-                                        </div>
-
-                                        <div className="mt-4 grid gap-2 text-xs text-slate-400">
-                                            <div className="flex items-center justify-between gap-4">
-                                                <span>状態</span>
-                                                <span className="text-slate-200">{ledgerStatusLabel(entry.status)}</span>
-                                            </div>
-                                            <div className="flex items-center justify-between gap-4">
-                                                <span>記録日時</span>
-                                                <span className="text-slate-200">{formatDateTime(entry.created_at)}</span>
-                                            </div>
-                                            <div className="flex items-center justify-between gap-4">
-                                                <span>解放予定</span>
-                                                <span className="text-slate-200">{formatDateTime(entry.available_at)}</span>
-                                            </div>
-                                        </div>
-                                    </article>
-                                ))}
-                            </div>
-                        ) : (
-                            <div className="mt-5 rounded-[24px] border border-dashed border-white/10 bg-[#17202b] p-6 text-center">
-                                <p className="text-sm font-semibold text-white">まだ台帳エントリはありません。</p>
-                                <p className="mt-2 text-sm leading-7 text-slate-300">
-                                    予約完了後に売上が発生すると、ここに保留中・出金可能・支払済みの履歴が積み上がっていきます。
-                                </p>
-                            </div>
-                        )}
-                    </article>
-
-                    <article className="rounded-[28px] border border-white/10 bg-white/5 p-6">
-                        <p className="text-xs font-semibold tracking-wide text-[#d2b179]">次のおすすめ</p>
-                        <div className="mt-3 space-y-3">
-                            <h2 className="text-2xl font-semibold text-white">売上まわりの次の一手</h2>
-                            <p className="text-sm leading-7 text-slate-300">
-                                出金できない場合は受取口座の入力不足か、売上の解放待ちが主な原因です。必要なら受取設定と予約完了状況を見直します。
+                                <h3 className="mt-5 border-t border-slate-100 pt-4 text-xs text-slate-600">振込先</h3>
+                                <p className="mt-1 font-bold">{bankSummary(data.account)}</p>
+                            </section>
+                            <p className="px-1 leading-6 text-slate-600">
+                                申請後は処理が完了するまで、新しい出金申請はできません。
                             </p>
-                        </div>
-
-                        <div className="mt-5 grid gap-3">
-                            <Link
-                                to="/therapist/stripe-connect"
-                                className="inline-flex items-center justify-center rounded-full bg-white px-4 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#f6ead6]"
-                            >
-                                受取設定を確認
-                            </Link>
-                            <Link
-                                to="/therapist/bookings"
-                                className="inline-flex items-center justify-center rounded-full border border-white/10 px-4 py-3 text-sm font-semibold text-white transition hover:bg-white/6"
-                            >
-                                予約一覧を確認
-                            </Link>
-                        </div>
-                    </article>
-                </div>
-            </section>
-        </div>
+                            <PayoutSchedule expanded />
+                        </SettingsDialog>
+                    )}
+                </>
+            )}
+        </PayoutLayout>
     );
 }

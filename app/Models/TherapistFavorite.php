@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 #[Guarded(['id'])]
 class TherapistFavorite extends Model
 {
-    public const ACTION_COOLDOWN_MINUTES = 10;
+    public const ADDED_NOTIFICATION_COOLDOWN_MINUTES = 10;
 
     public const ONLINE_NOTIFICATION_COOLDOWN_MINUTES = 60;
 
