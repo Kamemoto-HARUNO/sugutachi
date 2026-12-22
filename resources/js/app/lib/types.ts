@@ -703,6 +703,7 @@ export interface FavoriteTherapistRecord {
 
 export interface TherapistFavoriteUserRecord {
     id: number;
+    blocked_by_me: boolean;
     created_at: string;
     user: {
         public_id: string;

@@ -14,6 +14,7 @@ class TherapistFavoriteUserResource extends JsonResource
         return [
             'id' => $this->id,
             'created_at' => $this->created_at,
+            'blocked_by_me' => (bool) $this->blocked_by_me,
             'user' => [
                 'public_id' => $account?->public_id,
                 'display_name' => $account?->display_name ?: '利用者',

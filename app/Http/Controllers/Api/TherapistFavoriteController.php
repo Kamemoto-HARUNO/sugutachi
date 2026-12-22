@@ -52,15 +52,9 @@ class TherapistFavoriteController extends Controller
         $profile = $request->user()->therapistProfile()->firstOrFail();
 
         $favorites = TherapistFavorite::query()
-            ->where('therapist_profile_id', $profile->id)
-            ->whereHas('userAccount', fn (Builder $query) => $query
-                ->where('status', 'active')
-                ->whereDoesntHave('blockedAccounts', fn (Builder $blocked) => $blocked
-                    ->where('blocked_account_id', $profile->account_id))
-                ->whereDoesntHave('blockedByAccounts', fn (Builder $blockedBy) => $blockedBy
-                    ->where('blocker_account_id', $profile->account_id)))
+            ->registrantsFor($profile, true)
             ->with('userAccount')
-            ->latest()
+            ->latest('therapist_favorites.created_at')
             ->get();
 
         return TherapistFavoriteUserResource::collection($favorites);
