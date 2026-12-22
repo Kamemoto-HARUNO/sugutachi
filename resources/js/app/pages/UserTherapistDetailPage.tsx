@@ -1487,7 +1487,7 @@ export function UserTherapistDetailPage() {
                 <p className="flex items-start gap-2 px-2 text-xs leading-5 text-slate-600">
                     <FavoriteIcon className="mt-0.5 size-4" saved={profile.is_favorited} />
                     {profile.is_favorited ? (
-                        <Link className="font-semibold underline underline-offset-2" to="/user/favorites">
+                        <Link className="font-semibold underline underline-offset-2" to="/user/favorites?settings=notifications">
                             お気に入りの通知設定を確認する
                         </Link>
                     ) : (

@@ -1,84 +1,82 @@
-import { useEffect, useState } from 'react';
-import { LoadingScreen } from '../components/LoadingScreen';
-import { useAuth } from '../hooks/useAuth';
+import { FavoriteIcon } from '../components/discovery/FavoriteIcon';
+import { FavoritesError, FavoritesLayout } from '../components/discovery/FavoritesLayout';
+import { useFavoritesData } from '../hooks/useFavoritesData';
 import { usePageTitle } from '../hooks/usePageTitle';
-import { useToast } from '../hooks/useToast';
-import { ApiError, apiRequest, unwrapData } from '../lib/api';
-import type { ApiEnvelope, TherapistFavoriteUserRecord } from '../lib/types';
+import { formatJstDateTime } from '../lib/datetime';
+import type { TherapistFavoriteUserRecord } from '../lib/types';
 
 export function TherapistFavoritesPage() {
-    const { token } = useAuth();
-    const { showError } = useToast();
-    const [favorites, setFavorites] = useState<TherapistFavoriteUserRecord[]>([]);
-    const [isLoading, setIsLoading] = useState(true);
-
-    usePageTitle('お気に入り利用者');
-
-    useEffect(() => {
-        let isMounted = true;
-
-        async function loadData() {
-            if (!token) {
-                return;
-            }
-
-            try {
-                const payload = await apiRequest<ApiEnvelope<TherapistFavoriteUserRecord[]>>('/me/therapist/favorites', { token });
-
-                if (isMounted) {
-                    setFavorites(unwrapData(payload));
-                }
-            } catch (error) {
-                if (isMounted) {
-                    showError(error instanceof ApiError ? error.message : 'お気に入り利用者の取得に失敗しました。');
-                }
-            } finally {
-                if (isMounted) {
-                    setIsLoading(false);
-                }
-            }
-        }
-
-        void loadData();
-
-        return () => {
-            isMounted = false;
-        };
-    }, [showError, token]);
-
-    if (isLoading) {
-        return <LoadingScreen title="お気に入り利用者を読み込み中" message="あなたを保存した利用者を確認しています。" />;
-    }
+    usePageTitle('お気に入り登録者');
+    const {
+        data: favorites,
+        failed,
+        retry,
+    } = useFavoritesData<TherapistFavoriteUserRecord[]>('/me/therapist/favorites');
 
     return (
-        <div className="space-y-6">
-            <section className="rounded-[28px] bg-white p-6 shadow-[0_10px_24px_rgba(23,32,43,0.08)]">
-                <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">FAVORITED USERS</p>
-                <h1 className="mt-2 text-2xl font-semibold text-[#17202b]">お気に入り利用者</h1>
-                <p className="mt-2 text-sm leading-6 text-[#68707a]">
-                    あなたをお気に入りに追加している利用者の一覧です。ブロック関係や停止中アカウントは表示されません。
+        <FavoritesLayout role="therapist">
+            {failed ? (
+                <FavoritesError retry={retry} />
+            ) : !favorites ? (
+                <p role="status" className="py-10 text-center text-slate-600">
+                    読み込み中…
                 </p>
-            </section>
-
-            <section className="rounded-[28px] bg-white shadow-[0_10px_24px_rgba(23,32,43,0.08)]">
-                {favorites.length === 0 ? (
-                    <p className="p-8 text-center text-sm text-[#68707a]">まだお気に入りに追加されていません。</p>
-                ) : (
-                    <div className="divide-y divide-[#efe5d7]">
-                        {favorites.map((favorite) => (
-                            <div key={favorite.id} className="flex items-center justify-between gap-4 p-5">
-                                <div>
-                                    <p className="font-semibold text-[#17202b]">{favorite.user.display_name}</p>
-                                    <p className="mt-1 text-xs text-[#68707a]">追加日 {new Date(favorite.created_at).toLocaleDateString('ja-JP')}</p>
-                                </div>
-                                <span className="rounded-full bg-[#f6f1e7] px-3 py-1 text-xs font-semibold text-[#48505a]">
-                                    {favorite.user.status}
-                                </span>
+            ) : (
+                <>
+                    <section className="flex items-center gap-3 rounded-2xl bg-[#185740] p-5 text-white">
+                        <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-white/15">
+                            <FavoriteIcon className="size-6" />
+                        </span>
+                        <div>
+                            <h2 className="text-[13px] font-medium text-emerald-50">お気に入り登録者数</h2>
+                            <p className="mt-1 text-3xl font-bold tabular-nums">
+                                {favorites.length.toLocaleString('ja-JP')}
+                                <span className="ml-1 text-base">人</span>
+                            </p>
+                        </div>
+                    </section>
+                    {favorites.length ? (
+                        <section aria-label="登録者一覧">
+                            <div className="mb-2 flex items-center justify-between px-1">
+                                <h2 className="font-bold">登録者一覧</h2>
+                                <span className="text-xs text-slate-600">追加日が新しい順</span>
                             </div>
-                        ))}
-                    </div>
-                )}
-            </section>
-        </div>
+                            <ul className="divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white px-4">
+                                {favorites.map(({ id, user, created_at }) => (
+                                    <li key={id} className="flex items-center gap-3 py-4">
+                                        <span
+                                            aria-hidden="true"
+                                            className="flex size-10 shrink-0 items-center justify-center rounded-full bg-[#e6f2e9] font-bold text-[#21664e]"
+                                        >
+                                            {Array.from(user.display_name)[0]}
+                                        </span>
+                                        <span className="min-w-0 flex-1 text-[15px] font-bold">
+                                            {user.display_name}
+                                        </span>
+                                        <time
+                                            dateTime={created_at}
+                                            className="shrink-0 text-[13px] tabular-nums text-slate-600"
+                                        >
+                                            {formatJstDateTime(created_at, {
+                                                year: 'numeric',
+                                                month: 'long',
+                                                day: 'numeric',
+                                            })}
+                                        </time>
+                                    </li>
+                                ))}
+                            </ul>
+                        </section>
+                    ) : (
+                        <p className="rounded-2xl border border-slate-200 bg-white px-4 py-10 text-center text-slate-600">
+                            お気に入りに追加されると、ここに利用者名と追加日が表示されます。
+                        </p>
+                    )}
+                    <p className="px-1 text-xs leading-5 text-slate-600">
+                        ブロック関係にある利用者と停止中のアカウントは、人数と一覧に含まれません。
+                    </p>
+                </>
+            )}
+        </FavoritesLayout>
     );
 }
