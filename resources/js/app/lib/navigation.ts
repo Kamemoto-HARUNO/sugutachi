@@ -11,8 +11,8 @@ export const publicNavItems: NavItem[] = [
 ];
 
 export const userNavItems: NavItem[] = [
-    { label: 'ダッシュボード', to: '/user/dashboard', exact: true },
-    { label: 'オファー', to: '/user/offers' },
+    { label: 'マイページ', to: '/user/dashboard', exact: true },
+    { label: '保有オファー', to: '/user/offers' },
     { label: 'お気に入り', to: '/user/favorites' },
     { label: '予約', to: '/user/bookings' },
     { label: 'プロフィール', to: '/user/profile' },

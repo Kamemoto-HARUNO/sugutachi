@@ -78,7 +78,7 @@ import { PublicHomePage } from './pages/PublicHomePage';
 import { RegisterPage } from './pages/RegisterPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { RoleSelectPage } from './pages/RoleSelectPage';
-import { SectionHomePage } from './pages/SectionHomePage';
+import { UserDashboardPage } from './pages/UserDashboardPage';
 import { SupportTicketPage } from './pages/SupportTicketPage';
 import { TherapistAvailabilityPage } from './pages/TherapistAvailabilityPage';
 import { TherapistBalancePage } from './pages/TherapistBalancePage';
@@ -192,6 +192,8 @@ function AppRoutes() {
                     <Route path="payment" element={<UserBookingPaymentPage />} />
                     <Route path="waiting" element={<UserBookingWaitingPage />} />
                 </Route>
+                <Route path="/user/dashboard" element={<UserDashboardPage />} />
+                <Route path="/user/offers" element={<UserCampaignOffersPage />} />
                 <Route path="/user/profile" element={<UserProfilePage />} />
                 <Route path="/user/identity-verification" element={<IdentityVerificationPage role="user" />} />
                 <Route path="/user/service-addresses" element={<UserServiceAddressesPage />} />
@@ -214,23 +216,6 @@ function AppRoutes() {
                         index
                         element={<RoleEntryRedirect role="user" account={account} />}
                     />
-                    <Route
-                        path="dashboard"
-                        element={
-                            <SectionHomePage
-                                eyebrow="利用者マイページ"
-                                title="利用者ダッシュボード"
-                                description="検索から予約、レビュー、通報までの利用者フローをここから組み上げていきます。"
-                                actions={[
-                                    { label: 'タチキャストを探す', to: '/user/therapists', description: '検索一覧、詳細、空き枠の導線をつなぎます。' },
-                                    { label: '保有オファー', to: '/user/offers', description: '初回予約オファーや現在の割引特典を確認できます。' },
-                                    { label: '予約一覧', to: '/user/bookings', description: '進行中の予約や未読メッセージへすぐ戻れます。' },
-                                    { label: '待ち合わせ場所', to: '/user/service-addresses', description: '来てほしい場所とデフォルト住所を管理します。' },
-                                ]}
-                            />
-                        }
-                    />
-                    <Route path="offers" element={<UserCampaignOffersPage />} />
                     <Route path="bookings/:publicId/review" element={<UserBookingReviewPage />} />
                     <Route path="bookings/:publicId/interrupt" element={<UserBookingInterruptPage />} />
                     <Route path="bookings/:publicId/cancel" element={<UserBookingCancelPage />} />
