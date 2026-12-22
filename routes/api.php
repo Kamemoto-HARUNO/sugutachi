@@ -82,6 +82,8 @@ Route::post('/webhooks/stripe', StripeWebhookController::class);
 Route::prefix('auth')->group(function (): void {
     Route::post('/register', [AuthController::class, 'register']);
     Route::post('/login', [AuthController::class, 'login']);
+    Route::post('/forgot-password', [AuthController::class, 'requestPasswordReset'])
+        ->middleware('throttle:5,1,forgot-password');
     Route::post('/reset-password', [AuthController::class, 'resetPassword']);
 });
 

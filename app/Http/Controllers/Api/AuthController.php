@@ -17,6 +17,8 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
+use function Illuminate\Support\defer;
+
 class AuthController extends Controller
 {
     public function __construct(
@@ -113,6 +115,20 @@ class AuthController extends Controller
         $request->user()->tokens()->delete();
 
         return response()->json(null, 204);
+    }
+
+    public function requestPasswordReset(Request $request): JsonResponse
+    {
+        $validated = $request->validate(['email' => ['required', 'email:rfc', 'max:255']]);
+        $email = Str::lower($validated['email']);
+
+        // Respond identically before looking up the account or sending mail.
+        defer(static fn () => Password::broker()->sendResetLink([
+            'email' => $email,
+            'status' => Account::STATUS_ACTIVE,
+        ]));
+
+        return response()->json(['status' => 'accepted'], 202);
     }
 
     public function resetPassword(Request $request): JsonResponse

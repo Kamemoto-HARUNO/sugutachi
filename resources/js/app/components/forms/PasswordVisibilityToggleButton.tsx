@@ -53,7 +53,7 @@ export function PasswordVisibilityToggleButton({
             onClick={onClick}
             aria-label={isVisible ? `${label}を隠す` : `${label}を表示する`}
             aria-pressed={isVisible}
-            className="absolute inset-y-0 right-3 inline-flex items-center justify-center text-[#8f7a57] transition hover:text-[#5d4724]"
+            className="absolute inset-y-0 right-0 inline-flex w-12 items-center justify-center rounded-xl text-slate-600 hover:text-[#21664e] focus-visible:outline-2 focus-visible:outline-[#21664e]"
         >
             {isVisible ? <EyeOffIcon /> : <EyeIcon />}
         </button>
