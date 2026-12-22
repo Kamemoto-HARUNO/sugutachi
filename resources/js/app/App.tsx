@@ -27,9 +27,10 @@ import {
     userNavItems,
     userPlaceholderRoutes,
 } from './lib/navigation';
-import { getActiveRoles, getPostAuthPath, getRoleDashboardPath, type RoleName } from './lib/account';
+import { getActiveRoles, getRoleDashboardPath, type RoleName } from './lib/account';
 import { trackVirtualPageView } from './lib/analytics';
 import { DashboardLayout } from './layouts/DashboardLayout';
+import { AuthLayout } from './layouts/AuthLayout';
 import { PublicLayout } from './layouts/PublicLayout';
 import { HelpPage } from './pages/HelpPage';
 import { LegalDocumentPage } from './pages/LegalDocumentPage';
@@ -163,17 +164,17 @@ function AppRoutes() {
                     <Route path="/privacy" element={<LegalDocumentPage documentType="privacy" title="プライバシーポリシー" />} />
                     <Route path="/commerce" element={<LegalDocumentPage documentType="commerce" title="特定商取引法に基づく表記" />} />
                     <Route path="/contact" element={<ContactPage />} />
-                    <Route path="/reset-password" element={<ResetPasswordPage />} />
                     <Route element={<ProtectedRoute isAuthenticated={isAuthenticated} />}>
                         <Route path="/notifications" element={<NotificationsEntryRedirect account={account} activeRole={activeRole} />} />
                         <Route path="/messages" element={<MessagesEntryRedirect account={account} activeRole={activeRole} />} />
                     </Route>
+                </Route>
+
+                <Route element={<AuthLayout />}>
                     <Route path="/login" element={<LoginPage />} />
                     <Route path="/admin/login" element={<LoginPage targetRole="admin" />} />
-                    <Route
-                        path="/register"
-                        element={isAuthenticated ? <Navigate to={getPostAuthPath(account, activeRole)} replace /> : <RegisterPage />}
-                    />
+                    <Route path="/register" element={<RegisterPage />} />
+                    <Route path="/reset-password" element={<ResetPasswordPage />} />
                 </Route>
 
                 <Route element={<ProtectedRoute isAuthenticated={isAuthenticated} />}>
@@ -600,7 +601,7 @@ function AnalyticsPageViewTracker() {
 
     useEffect(() => {
         trackVirtualPageView({
-            page_path: `${location.pathname}${location.search}`,
+            page_path: location.pathname === '/reset-password' ? location.pathname : location.pathname + location.search,
             page_title: document.title,
             user_type: activeRole,
             is_logged_in: isAuthenticated,
