@@ -82,6 +82,7 @@ import { SectionHomePage } from './pages/SectionHomePage';
 import { SupportTicketPage } from './pages/SupportTicketPage';
 import { TherapistAvailabilityPage } from './pages/TherapistAvailabilityPage';
 import { TherapistBalancePage } from './pages/TherapistBalancePage';
+import { TherapistDashboardPage } from './pages/TherapistDashboardPage';
 import { TherapistBookingDetailPage } from './pages/TherapistBookingDetailPage';
 import { BookingsPage } from './pages/BookingsPage';
 import { TherapistBookingMessagesPage } from './pages/TherapistBookingMessagesPage';
@@ -119,7 +120,6 @@ import { UserTherapistSearchPage } from './pages/UserTherapistSearchPage';
 import { AuthProvider } from './providers/AuthProvider';
 import { NotificationProvider } from './providers/NotificationProvider';
 import { ToastProvider } from './providers/ToastProvider';
-import { TherapistSettingsOverviewPanel } from './components/therapist/TherapistSettingsOverviewPanel';
 
 function BookingDetailRoute({ role }: { role: 'user' | 'therapist' }) {
     const { publicId } = useParams();
@@ -282,6 +282,7 @@ function AppRoutes() {
             >
                 <Route path="/therapist/requests/:publicId" element={<TherapistRequestsPage />} />
                 <Route path="/therapist/photos" element={<Navigate to="/therapist/profile#profile-photos" replace />} />
+                <Route path="/therapist/dashboard" element={<TherapistDashboardPage />} />
                 <Route path="/therapist/onboarding" element={<TherapistOnboardingPage />} />
                 <Route path="/therapist/identity-verification" element={<IdentityVerificationPage role="therapist" />} />
                 <Route path="/therapist/profile" element={<TherapistProfilePage />} />
@@ -309,21 +310,6 @@ function AppRoutes() {
                     <Route
                         index
                         element={<RoleEntryRedirect role="therapist" account={account} />}
-                    />
-                    <Route
-                        path="dashboard"
-                        element={
-                            <SectionHomePage
-                                eyebrow="タチキャストマイページ"
-                                title="タチキャストダッシュボード"
-                                description="プロフィール審査から空き枠、料金ルール、売上管理までをここからつないでいきます。"
-                                hideHero
-                                compactActions
-                                actions={[]}
-                            >
-                                <TherapistSettingsOverviewPanel />
-                            </SectionHomePage>
-                        }
                     />
                     <Route path="stripe-connect" element={<TherapistStripeConnectPage />} />
                     <Route path="favorites" element={<TherapistFavoritesPage />} />

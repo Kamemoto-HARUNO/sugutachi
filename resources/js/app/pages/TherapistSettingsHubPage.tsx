@@ -7,7 +7,7 @@ export function TherapistSettingsHubPage() {
             title="各種設定へのショートカット"
             description="公開状態、受取口座、空き枠、売上、通知など、タチキャスト活動で使う設定先をまとめています。"
             actions={[
-                { label: '公開・受付設定', to: '/therapist#settings-overview', description: 'プロフィール公開、オンライン受付、現在地更新をまとめて切り替えます。' },
+                { label: '公開・受付設定', to: '/therapist/dashboard#settings-overview', description: 'プロフィール公開、オンライン受付、現在地更新をまとめて切り替えます。' },
                 { label: '準備状況', to: '/therapist/onboarding', description: '公開条件や本人確認の進み具合をまとめて確認します。' },
                 { label: '公開プロフィール', to: '/therapist/profile', description: '公開・非公開、写真、紹介文を見直します。' },
                 { label: 'メニュー設定', to: '/therapist/menus', description: '提供内容、最短時間、料金を見直します。' },
