@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
-import { useToastOnMessage } from '../../hooks/useToastOnMessage';
-import { ApiError, apiRequest, unwrapData } from '../../lib/api';
-import { formatDateTime, formatIdentityVerificationStatus } from '../../lib/therapist';
+import { useToast } from '../../hooks/useToast';
+import { ApiError, apiRequest } from '../../lib/api';
+import { formatDateTime, formatProfileStatus } from '../../lib/therapist';
 import type {
     ApiEnvelope,
     TherapistAvailabilitySlotRecord,
@@ -11,568 +11,489 @@ import type {
     TherapistProfileRecord,
     TherapistReviewStatus,
 } from '../../lib/types';
+import { panelClass, secondaryButton } from '../booking/AvailabilityWeek';
+import { BookingIcon } from '../booking/BookingIcon';
 
-function onlineStatusLabel(profile: TherapistProfileRecord | null): string {
-    if (!profile) {
-        return '確認中';
-    }
+const reviewPath = '/me/therapist-profile/review-status';
+const card = panelClass + ' p-4 shadow-sm sm:p-5';
+const greenLink =
+    'flex min-h-11 items-center justify-center gap-1 text-[13px] font-bold text-[#21664e] hover:underline';
+type Change = 'listing' | 'online' | 'offline' | 'location';
 
-    if (profile.profile_status !== 'approved') {
-        return '公開準備中';
-    }
-
-    if (!profile.is_listed) {
-        return '非公開';
-    }
-
-    return profile.is_online ? '今すぐ受付中' : '公開中';
+function Switch({
+    label,
+    checked,
+    disabled,
+    onClick,
+}: {
+    label: string;
+    checked: boolean;
+    disabled: boolean;
+    onClick: () => void;
+}) {
+    return (
+        <button
+            type="button"
+            role="switch"
+            aria-checked={checked}
+            aria-label={label}
+            disabled={disabled}
+            onClick={onClick}
+            className="flex min-h-12 shrink-0 items-center rounded-full disabled:cursor-not-allowed disabled:opacity-50"
+        >
+            <span
+                className={
+                    'flex h-9 w-16 items-center rounded-full p-1 transition-colors ' +
+                    (checked ? 'bg-[#21664e]' : 'bg-slate-400')
+                }
+            >
+                <span
+                    className={
+                        'grid size-7 place-items-center rounded-full bg-white text-[#21664e] shadow-sm motion-safe:transition-transform ' +
+                        (checked ? 'translate-x-7' : '')
+                    }
+                >
+                    {checked && <BookingIcon name="check" className="size-4" />}
+                </span>
+            </span>
+        </button>
+    );
 }
 
-function onlineStatusTone(profile: TherapistProfileRecord | null): string {
-    if (!profile) {
-        return 'bg-[#f1efe8] text-[#48505a]';
+function Preparation({ review }: { review: TherapistReviewStatus }) {
+    const { requirements, profile } = review;
+    const completed = requirements.filter((item) => item.is_satisfied).length;
+    if (profile.profile_status === 'suspended') {
+        return (
+            <Link
+                to="/therapist/messages?tab=support"
+                className="flex items-center justify-between gap-2 rounded-2xl bg-amber-50 p-4 font-semibold text-amber-950"
+            >
+                公開停止中です。運営に問い合わせる
+                <BookingIcon name="arrow" className="size-4" />
+            </Link>
+        );
+    }
+    if (!requirements.length || completed === requirements.length) return null;
+    const pending = review.latest_identity_verification_status === 'pending';
+    const rejected = review.latest_identity_verification_status === 'rejected';
+    const missing = requirements
+        .filter((item) => !item.is_satisfied)
+        .map((item) => (item.key === 'active_menu' ? 'メニュー' : item.label));
+    return (
+        <Link to="/therapist/onboarding" className={card + ' block'}>
+            <div className="flex items-center gap-2 font-bold">
+                <BookingIcon name="shield" className="size-5 text-[#21664e]" />
+                <h2 className="flex-1 text-base">公開準備</h2>
+                <span className="text-[#21664e] tabular-nums">
+                    {completed} / {requirements.length}
+                </span>
+                <BookingIcon name="arrow" className="size-4 text-[#21664e]" />
+            </div>
+            <div className="my-2.5 flex gap-1.5" aria-hidden="true">
+                {requirements.map((item, index) => (
+                    <span
+                        key={item.key}
+                        className={'h-2 flex-1 rounded-full ' + (index < completed ? 'bg-[#28815f]' : 'bg-slate-200')}
+                    />
+                ))}
+            </div>
+            <p className={'text-[13px] leading-5 ' + (rejected ? 'text-rose-700' : 'text-slate-600')}>
+                {rejected
+                    ? '本人確認の差し戻し理由を確認し、再提出してください。'
+                    : pending
+                      ? '本人確認を審査中です。再提出は不要です。'
+                      : '残りの項目　' + missing.join('、')}
+            </p>
+        </Link>
+    );
+}
+
+function LocationPanel({
+    profile,
+    busy,
+    update,
+}: {
+    profile: TherapistProfileRecord;
+    busy: Change | null;
+    update: () => void;
+}) {
+    const [showMap, setShowMap] = useState(false);
+    const { location } = profile;
+    return (
+        <div className="mt-3 border-t border-[#d1e5db] pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-1">
+                <h3 className="flex items-center gap-1.5 font-bold">
+                    <BookingIcon name="pin" className="size-4 text-[#21664e]" />
+                    現在地
+                </h3>
+                <span className="text-xs tabular-nums text-slate-600">
+                    {profile.last_location_updated_at
+                        ? formatDateTime(profile.last_location_updated_at) + ' 更新'
+                        : '未更新'}
+                </span>
+            </div>
+            <p className="mt-1 text-[13px] leading-5 text-slate-600">
+                移動したときは検索に使う現在地を更新してください。
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+                <button type="button" disabled={!!busy} onClick={update} className={secondaryButton + ' grow'}>
+                    <BookingIcon name="refresh" className="size-4" />
+                    {busy === 'location' ? '取得中…' : '現在地を更新'}
+                </button>
+                {location && (
+                    <button
+                        type="button"
+                        className={greenLink + ' grow'}
+                        aria-expanded={showMap}
+                        onClick={() => setShowMap((open) => !open)}
+                    >
+                        {showMap ? '地図を閉じる' : '地図で確認'}
+                        <BookingIcon name="arrow" className={'size-3.5 ' + (showMap ? '-rotate-90' : 'rotate-90')} />
+                    </button>
+                )}
+            </div>
+            {location && showMap && (
+                <iframe
+                    title="現在地マップ"
+                    referrerPolicy="no-referrer"
+                    className="mt-3 h-52 w-full rounded-xl border-0"
+                    src={`https://maps.google.com/maps?q=${location.lat},${location.lng}&z=15&output=embed`}
+                />
+            )}
+        </div>
+    );
+}
+
+function requestPosition() {
+    return new Promise<GeolocationPosition>((resolve, reject) => {
+        if (!navigator.geolocation) {
+            reject(new Error('このブラウザでは現在地を取得できません。'));
+            return;
+        }
+        navigator.geolocation.getCurrentPosition(
+            resolve,
+            (error) => {
+                const message =
+                    error.code === 1
+                        ? '位置情報の利用を許可してから、もう一度お試しください。'
+                        : error.code === 3
+                          ? '現在地の取得に時間がかかっています。もう一度お試しください。'
+                          : '現在地を取得できませんでした。端末の位置情報設定をご確認ください。';
+                reject(new Error(message));
+            },
+            { enableHighAccuracy: true, timeout: 10000 },
+        );
+    });
+}
+
+function Reception({
+    token,
+    review,
+    busy,
+    setBusy,
+    onReview,
+}: {
+    token: string;
+    review: TherapistReviewStatus;
+    busy: Change | null;
+    setBusy: (change: Change | null) => void;
+    onReview: (review: TherapistReviewStatus | null) => void;
+}) {
+    const { showSuccess } = useToast();
+    const [error, setError] = useState('');
+    const active = useRef<AbortController | null>(null);
+    const { profile } = review;
+    const approved = profile.profile_status === 'approved';
+    const listed = approved && profile.is_listed;
+    const online = profile.is_online;
+    const status = approved ? (listed ? '公開中' : '非公開') : formatProfileStatus(profile.profile_status);
+
+    useEffect(() => () => active.current?.abort(), [token]);
+
+    async function change(action: Change) {
+        if (busy || active.current) return;
+        const controller = new AbortController();
+        active.current = controller;
+        const { signal } = controller;
+        setBusy(action);
+        setError('');
+        let locating = false;
+        try {
+            if (action === 'online' || action === 'location') {
+                locating = true;
+                const { coords } = await requestPosition();
+                // Geolocation can resolve after the user has left this page.
+                if (signal.aborted) return;
+                locating = false;
+                const { data } = await apiRequest<ApiEnvelope<TherapistProfileRecord>>('/me/therapist/location', {
+                    token,
+                    signal,
+                    method: 'PUT',
+                    body: {
+                        lat: coords.latitude,
+                        lng: coords.longitude,
+                        accuracy_m: Math.round(coords.accuracy),
+                        source: 'browser',
+                    },
+                });
+                if (signal.aborted) return;
+                onReview({ ...review, profile: data });
+                if (action === 'location') {
+                    showSuccess('現在地を更新しました。');
+                    return;
+                }
+            }
+            const listing = action === 'listing';
+            const { data } = await apiRequest<ApiEnvelope<TherapistProfileRecord>>('/me/therapist/' + action, {
+                token,
+                signal,
+                method: listing ? 'PUT' : 'POST',
+                body: listing ? { is_listed: !listed } : undefined,
+            });
+            if (signal.aborted) return;
+            onReview({ ...review, profile: data });
+            if (listing) {
+                showSuccess(data.is_listed ? 'プロフィールを公開しました。' : 'プロフィールを非公開にしました。');
+            } else {
+                showSuccess(data.is_online ? '今すぐ受付を開始しました。' : '今すぐ受付を停止しました。');
+            }
+        } catch (e) {
+            if (signal.aborted) return;
+            if (locating) {
+                setError(e instanceof Error ? e.message : '現在地を取得できませんでした。');
+                return;
+            }
+            if (e instanceof ApiError && e.status === 401) return;
+            // A lost response doesn't tell us whether the server changed the switch.
+            const latest = await apiRequest<ApiEnvelope<TherapistReviewStatus>>(reviewPath, { token, signal }).catch(
+                () => null,
+            );
+            if (signal.aborted) return;
+            onReview(latest?.data ?? null);
+            setError(
+                e instanceof ApiError && e.status === 409
+                    ? e.message
+                    : '通信に失敗しました。最新の状態を読み込み直しました。',
+            );
+        } finally {
+            active.current = null;
+            if (!signal.aborted) setBusy(null);
+        }
     }
 
-    if (profile.profile_status !== 'approved') {
-        return 'bg-[#fff2dd] text-[#8b5a16]';
-    }
+    return (
+        <>
+            <Preparation review={review} />
+            <section className={card}>
+                <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                            <h2 className="text-base font-bold">プロフィール</h2>
+                            <span
+                                className={
+                                    'rounded-full px-2 py-1 text-xs font-bold ' +
+                                    (listed ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600')
+                                }
+                            >
+                                {status}
+                            </span>
+                        </div>
+                        <p className="mt-1 truncate text-[13px] text-slate-600">
+                            {profile.public_name || '公開名未設定'}
+                        </p>
+                    </div>
+                    <Switch
+                        label="プロフィール公開を切り替える"
+                        checked={listed}
+                        disabled={!!busy || !approved}
+                        onClick={() => void change('listing')}
+                    />
+                </div>
+                {online && (
+                    <p className="mt-2 text-xs leading-5 text-slate-600">非公開にすると、今すぐ受付も停止します。</p>
+                )}
+                <div className={'mt-4 rounded-xl p-3.5 ' + (online ? 'bg-[#edf7f1]' : 'bg-slate-50')}>
+                    <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                            <h2 className="text-base font-bold">今すぐ受付</h2>
+                            <span
+                                className={
+                                    'inline-flex items-center gap-1.5 text-[13px] font-bold ' +
+                                    (online ? 'text-[#21664e]' : 'text-slate-600')
+                                }
+                            >
+                                <span className="size-2 rounded-full bg-current" />
+                                {online ? '受付中' : '停止中'}
+                            </span>
+                        </div>
+                        <Switch
+                            label="今すぐ受付を切り替える"
+                            checked={online}
+                            disabled={!!busy || (!online && !listed)}
+                            onClick={() => void change(online ? 'offline' : 'online')}
+                        />
+                    </div>
+                    <p className="mt-1 text-[13px] leading-5 text-slate-600">
+                        {online
+                            ? '受付を停止しても、プロフィールの公開と予定予約は継続します。'
+                            : listed
+                              ? 'オンにすると現在地を取得し、「今すぐ」検索に表示されます。'
+                              : 'プロフィールを公開すると受付を開始できます。'}
+                    </p>
+                    {online && <LocationPanel profile={profile} busy={busy} update={() => void change('location')} />}
+                </div>
+                {busy && (
+                    <p role="status" className="mt-3 text-[13px] font-semibold text-[#21664e]">
+                        {busy === 'online' ? '現在地を取得して受付を開始しています…' : '更新中…'}
+                    </p>
+                )}
+                {error && (
+                    <p role="alert" className="mt-3 rounded-xl bg-rose-50 p-3 leading-5 text-rose-800">
+                        {error}
+                    </p>
+                )}
+                <div className="mt-2 flex items-center justify-between gap-2">
+                    <Link to="/therapist/profile" className={greenLink}>
+                        プロフィール編集
+                        <BookingIcon name="arrow" className="size-3.5" />
+                    </Link>
+                    {profile.public_id && (
+                        <Link
+                            to={'/therapists/' + profile.public_id}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className={greenLink}
+                        >
+                            プレビュー
+                            <BookingIcon name="map" className="size-4" />
+                        </Link>
+                    )}
+                </div>
+            </section>
+        </>
+    );
+}
 
-    if (!profile.is_listed) {
-        return 'bg-[#f3ece4] text-[#6a5642]';
-    }
-
-    return profile.is_online
-        ? 'bg-[#e9f4ea] text-[#24553a]'
-        : 'bg-[#eaf2ff] text-[#30527a]';
+function ScheduledBookings({ token }: { token: string }) {
+    const [count, setCount] = useState<number | null>();
+    const [setting, setSetting] = useState<TherapistBookingSettingRecord | null>();
+    useEffect(() => {
+        const controller = new AbortController();
+        const { signal } = controller;
+        void apiRequest<ApiEnvelope<TherapistAvailabilitySlotRecord[]>>(
+            '/me/therapist/availability-slots?status=published',
+            { token, signal },
+        )
+            .then(({ data }) => {
+                if (!signal.aborted) setCount(data.filter((slot) => slot.status === 'published').length);
+            })
+            .catch(() => {
+                if (!signal.aborted) setCount(null);
+            });
+        void apiRequest<ApiEnvelope<TherapistBookingSettingRecord>>('/me/therapist/scheduled-booking-settings', {
+            token,
+            signal,
+        })
+            .then(({ data }) => {
+                if (!signal.aborted) setSetting(data);
+            })
+            .catch(() => {
+                if (!signal.aborted) setSetting(null);
+            });
+        return () => controller.abort();
+    }, [token]);
+    const minutes = setting?.booking_request_lead_time_minutes;
+    const lead = minutes ? (minutes % 60 === 0 ? minutes / 60 + '時間' : minutes + '分') + '前' : '未設定';
+    return (
+        <section className={card}>
+            <div className="flex items-center gap-2">
+                <BookingIcon name="calendar" className="size-5 text-[#21664e]" />
+                <h2 className="flex-1 text-base font-bold">予定予約</h2>
+                {count != null && (
+                    <span className="text-[13px] font-semibold text-slate-600">
+                        公開枠 <strong className="text-base text-[#21664e] tabular-nums">{count}</strong> 件
+                    </span>
+                )}
+            </div>
+            {count === null && <p className="mt-2 text-[13px] text-rose-800">公開枠を取得できませんでした。</p>}
+            <p className="mt-2 text-[13px] leading-5 text-slate-600">
+                {setting === undefined
+                    ? '受付設定を確認中…'
+                    : setting === null
+                      ? '受付設定を取得できませんでした。'
+                      : setting.has_scheduled_base_location
+                        ? (setting.scheduled_base_location?.label || '基本拠点設定済み') + '・受付締切は' + lead
+                        : '空き枠を公開するには、まず基本拠点を設定してください。'}
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+                <Link to="/therapist/availability" className={secondaryButton + ' grow'}>
+                    空き枠を管理
+                    <BookingIcon name="arrow" className="size-3.5" />
+                </Link>
+                <Link to="/therapist/bases" className={greenLink + ' grow'}>
+                    拠点設定
+                    <BookingIcon name="arrow" className="size-3.5" />
+                </Link>
+            </div>
+        </section>
+    );
 }
 
 export function TherapistSettingsOverviewPanel() {
     const { token } = useAuth();
-    const [profile, setProfile] = useState<TherapistProfileRecord | null>(null);
-    const [reviewStatus, setReviewStatus] = useState<TherapistReviewStatus | null>(null);
-    const [bookingSetting, setBookingSetting] = useState<TherapistBookingSettingRecord | null>(null);
-    const [availabilitySlots, setAvailabilitySlots] = useState<TherapistAvailabilitySlotRecord[]>([]);
-    const [error, setError] = useState<string | null>(null);
-    const [successMessage, setSuccessMessage] = useState<string | null>(null);
-    const [isLoading, setIsLoading] = useState(true);
-    const [isRefreshing, setIsRefreshing] = useState(false);
-    const [isUpdatingOnline, setIsUpdatingOnline] = useState(false);
-    const [isUpdatingListing, setIsUpdatingListing] = useState(false);
-    const [isUpdatingLocation, setIsUpdatingLocation] = useState(false);
-    useToastOnMessage(error, 'error');
-    useToastOnMessage(successMessage, 'success');
-
-    const loadData = useCallback(async (refresh = false) => {
-        if (!token) {
-            return;
-        }
-
-        if (refresh) {
-            setIsRefreshing(true);
-        } else {
-            setIsLoading(true);
-        }
-
-        try {
-            const [profilePayload, reviewPayload, bookingPayload, availabilityPayload] = await Promise.all([
-                apiRequest<ApiEnvelope<TherapistProfileRecord>>('/me/therapist-profile', { token }),
-                apiRequest<ApiEnvelope<TherapistReviewStatus>>('/me/therapist-profile/review-status', { token }),
-                apiRequest<ApiEnvelope<TherapistBookingSettingRecord>>('/me/therapist/scheduled-booking-settings', { token }),
-                apiRequest<ApiEnvelope<TherapistAvailabilitySlotRecord[]>>('/me/therapist/availability-slots?status=published', { token }),
-            ]);
-
-            setProfile(unwrapData(profilePayload));
-            setReviewStatus(unwrapData(reviewPayload));
-            setBookingSetting(unwrapData(bookingPayload));
-            setAvailabilitySlots(unwrapData(availabilityPayload));
-            setError(null);
-        } catch (requestError) {
-            const message = requestError instanceof ApiError
-                ? requestError.message
-                : '設定情報の取得に失敗しました。';
-
-            setError(message);
-        } finally {
-            setIsLoading(false);
-            setIsRefreshing(false);
-        }
-    }, [token]);
-
+    const [revision, setRevision] = useState(0);
+    const [review, setReview] = useState<TherapistReviewStatus | null>();
+    const [busy, setBusy] = useState<Change | null>(null);
     useEffect(() => {
-        void loadData();
-    }, [loadData]);
-
-    const isListingActive = Boolean(profile?.profile_status === 'approved' && profile.is_listed);
-    const canGoOnline = Boolean(profile?.profile_status === 'approved' && profile.is_listed && !profile.is_online);
-    const canGoOffline = Boolean(profile?.is_online);
-    const canListProfile = Boolean(profile?.profile_status === 'approved' && !profile.is_listed);
-    const canHideProfile = Boolean(profile?.profile_status === 'approved' && profile.is_listed);
-    const canShowLocationTools = Boolean(profile?.is_online);
-    const currentLocation = profile?.location ?? null;
-    const isIdentityVerified = reviewStatus?.latest_identity_verification_status === 'approved';
-    const isPublicProfileConfigured = Boolean((profile?.public_name?.trim().length ?? 0) > 0 && (profile?.bio?.trim().length ?? 0) > 0);
-    const activeMenuCount = profile?.menus.filter((menu) => menu.is_active).length ?? 0;
-    const hasMenuConfigured = activeMenuCount > 0;
-    const hasBaseConfigured = Boolean(bookingSetting?.has_scheduled_base_location);
-    const publishedAvailabilitySlotCount = availabilitySlots.length;
-    const currentLocationMapSrc = useMemo(() => {
-        if (!currentLocation) {
-            return null;
-        }
-
-        return `https://maps.google.com/maps?q=${currentLocation.lat},${currentLocation.lng}&z=15&output=embed`;
-    }, [currentLocation]);
-    const checklistItems = useMemo(() => ([
-        {
-            step: 1,
-            title: '本人確認',
-            done: isIdentityVerified,
-            optional: false,
-            description: isIdentityVerified
-                ? '本人確認・年齢確認の承認が完了しています。'
-                : `現在の状態: ${formatIdentityVerificationStatus(reviewStatus?.latest_identity_verification_status)}`,
-            to: '/therapist/identity-verification',
-            actionLabel: '本人確認を開く',
-        },
-        {
-            step: 2,
-            title: '公開プロフィール設定',
-            done: isPublicProfileConfigured,
-            optional: false,
-            description: isPublicProfileConfigured
-                ? '公開名と紹介文を設定済みです。'
-                : '公開名と紹介文を入力すると、プロフィールの見え方を整えられます。',
-            to: '/therapist/profile',
-            actionLabel: 'プロフィールを開く',
-        },
-        {
-            step: 3,
-            title: 'メニュー設定',
-            done: hasMenuConfigured,
-            optional: false,
-            description: hasMenuConfigured
-                ? `${activeMenuCount}件のメニューを設定済みです。`
-                : 'メニューを1件以上設定してください。',
-            to: '/therapist/menus',
-            actionLabel: 'メニューを開く',
-        },
-        {
-            step: 4,
-            title: '拠点設定',
-            done: hasBaseConfigured,
-            optional: false,
-            description: hasBaseConfigured
-                ? `${bookingSetting?.scheduled_base_location?.label ?? '出動拠点'}を設定済みです。`
-                : '出動拠点を設定すると、予定予約の案内を出せます。',
-            to: '/therapist/bases',
-            actionLabel: '拠点設定を開く',
-        },
-        {
-            step: 5,
-            title: '空き枠設定',
-            done: publishedAvailabilitySlotCount > 0,
-            optional: true,
-            description: publishedAvailabilitySlotCount > 0
-                ? `${publishedAvailabilitySlotCount}件の空き枠を公開中です。`
-                : '未設定でも今すぐ予約は受け付けられます。',
-            to: '/therapist/availability',
-            actionLabel: '空き枠設定を開く',
-        },
-    ]), [
-        activeMenuCount,
-        bookingSetting?.scheduled_base_location?.label,
-        hasBaseConfigured,
-        hasMenuConfigured,
-        isIdentityVerified,
-        isPublicProfileConfigured,
-        publishedAvailabilitySlotCount,
-        reviewStatus?.latest_identity_verification_status,
-    ]);
-
-    async function updateListingState(isListed: boolean) {
-        if (!token) {
-            return;
-        }
-
-        setIsUpdatingListing(true);
-        setError(null);
-        setSuccessMessage(null);
-
-        try {
-            const payload = await apiRequest<ApiEnvelope<TherapistProfileRecord>>('/me/therapist/listing', {
-                method: 'PUT',
-                token,
-                body: {
-                    is_listed: isListed,
-                },
+        if (!token) return;
+        const controller = new AbortController();
+        const { signal } = controller;
+        void apiRequest<ApiEnvelope<TherapistReviewStatus>>(reviewPath, { token, signal })
+            .then(({ data }) => {
+                if (!signal.aborted) setReview(data);
+            })
+            .catch(() => {
+                if (!signal.aborted) setReview(null);
             });
+        return () => controller.abort();
+    }, [token, revision]);
 
-            setProfile(unwrapData(payload));
-            setSuccessMessage(isListed ? 'プロフィールを公開しました。' : 'プロフィールを非公開にしました。');
-            await loadData(true);
-        } catch (requestError) {
-            const message = requestError instanceof ApiError
-                ? requestError.message
-                : '公開設定の更新に失敗しました。';
-
-            setError(message);
-        } finally {
-            setIsUpdatingListing(false);
-        }
+    function refresh() {
+        setReview(undefined);
+        setRevision((current) => current + 1);
     }
 
-    async function updateOnlineState(nextState: 'online' | 'offline') {
-        if (!token || !profile) {
-            return;
-        }
-
-        setIsUpdatingOnline(true);
-        setError(null);
-        setSuccessMessage(null);
-
-        try {
-            const payload = await apiRequest<ApiEnvelope<TherapistProfileRecord>>(
-                nextState === 'online' ? '/me/therapist/online' : '/me/therapist/offline',
-                {
-                    method: 'POST',
-                    token,
-                },
-            );
-
-            setProfile(unwrapData(payload));
-            setSuccessMessage(nextState === 'online' ? '今すぐ受付を開始しました。' : '今すぐ受付を停止しました。');
-            await loadData(true);
-        } catch (requestError) {
-            const message = requestError instanceof ApiError
-                ? requestError.message
-                : '稼働状態の更新に失敗しました。';
-
-            setError(message);
-        } finally {
-            setIsUpdatingOnline(false);
-        }
-    }
-
-    async function updateCurrentLocation(options?: { suppressSuccessMessage?: boolean; refresh?: boolean }) {
-        if (!token) {
-            return false;
-        }
-
-        if (!navigator.geolocation) {
-            setError('このブラウザでは現在地取得に対応していません。');
-            return false;
-        }
-
-        const suppressSuccessMessage = options?.suppressSuccessMessage ?? false;
-        const refresh = options?.refresh ?? true;
-
-        setIsUpdatingLocation(true);
-        setError(null);
-
-        if (!suppressSuccessMessage) {
-            setSuccessMessage(null);
-        }
-
-        try {
-            const position = await new Promise<GeolocationPosition>((resolve, reject) => {
-                navigator.geolocation.getCurrentPosition(resolve, reject, {
-                    enableHighAccuracy: true,
-                    timeout: 10000,
-                });
-            });
-
-            const payload = await apiRequest<ApiEnvelope<TherapistProfileRecord>>('/me/therapist/location', {
-                method: 'PUT',
-                token,
-                body: {
-                    lat: position.coords.latitude,
-                    lng: position.coords.longitude,
-                    accuracy_m: Math.round(position.coords.accuracy),
-                    source: 'browser',
-                },
-            });
-
-            setProfile(unwrapData(payload));
-            if (!suppressSuccessMessage) {
-                setSuccessMessage('現在地を更新しました。今すぐ受付の検索にも使われます。');
-            }
-            if (refresh) {
-                await loadData(true);
-            }
-            return true;
-        } catch (requestError) {
-            const message = requestError instanceof ApiError
-                ? requestError.message
-                : requestError && typeof requestError === 'object' && 'code' in requestError
-                    ? '現在地の取得に失敗しました。位置情報の許可設定をご確認ください。'
-                    : '現在地の更新に失敗しました。';
-
-            setError(message);
-            return false;
-        } finally {
-            setIsUpdatingLocation(false);
-        }
-    }
-
-    async function enableOnlineReception() {
-        if (!profile) {
-            return;
-        }
-
-        const locationUpdated = await updateCurrentLocation({
-            suppressSuccessMessage: true,
-            refresh: false,
-        });
-
-        if (!locationUpdated) {
-            return;
-        }
-
-        await updateOnlineState('online');
-    }
-
+    if (!token) return null;
     return (
-        <div id="settings-overview" className="space-y-6">
-            {isLoading ? (
-                <section className="rounded-[28px] border border-white/10 bg-white/[0.04] p-6 shadow-[0_16px_34px_rgba(2,6,23,0.14)]">
-                    <p className="text-sm font-semibold text-white">設定情報を読み込み中です。</p>
-                    <p className="mt-2 text-sm leading-7 text-slate-300">
-                        公開状態、今すぐ受付、公開前チェックをまとめています。
-                    </p>
-                </section>
+        <div id="settings-overview" className="scroll-mt-28 space-y-3.5">
+            <div className="flex items-center justify-between px-1">
+                <h1 className="text-xl font-bold">マイページ</h1>
+                <button
+                    type="button"
+                    className={greenLink + ' disabled:opacity-50'}
+                    disabled={!!busy || review === undefined}
+                    onClick={refresh}
+                >
+                    <BookingIcon name="refresh" className="size-4" />
+                    更新
+                </button>
+            </div>
+            {review === undefined ? (
+                <p role="status" className={card}>
+                    公開・受付状況を確認中…
+                </p>
+            ) : review ? (
+                <Reception token={token} review={review} busy={busy} setBusy={setBusy} onReview={setReview} />
             ) : (
-                <>
-                    <section className="rounded-[28px] bg-white p-6 shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                            <div>
-                                <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">公開と受付</p>
-                                <h2 className="mt-2 text-2xl font-semibold text-[#17202b]">公開プロフィールと今すぐ受付</h2>
-                            </div>
-                            <div className="flex items-center gap-3">
-                                <span className={`rounded-full px-3 py-1 text-xs font-semibold ${onlineStatusTone(profile)}`}>
-                                    {onlineStatusLabel(profile)}
-                                </span>
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        void loadData(true);
-                                    }}
-                                    disabled={isRefreshing}
-                                    className="inline-flex items-center rounded-full border border-[#d9c9ae] px-4 py-2 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff6ea] disabled:cursor-not-allowed disabled:opacity-60"
-                                >
-                                    {isRefreshing ? '更新中...' : '更新'}
-                                </button>
-                            </div>
-                        </div>
-
-                        <div className="mt-6 grid gap-4">
-                            <div className="rounded-[24px] bg-[#fffaf3] p-5">
-                                <div className="flex items-start justify-between gap-4">
-                                    <div className="space-y-2">
-                                        <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">プロフィールの公開</p>
-                                        <p className="text-base font-semibold text-[#17202b]">{isListingActive ? '公開中' : '非公開'}</p>
-                                        <p className="text-sm leading-7 text-[#68707a]">
-                                            公開中は利用者にプロフィールが表示されます。今すぐ受付を止めても、予定予約の案内は継続できます。
-                                        </p>
-                                    </div>
-                                    <button
-                                        type="button"
-                                        role="switch"
-                                        aria-checked={isListingActive}
-                                        aria-label="プロフィール公開を切り替える"
-                                        onClick={() => {
-                                            if (isUpdatingListing || !profile) {
-                                                return;
-                                            }
-
-                                            if (profile.is_listed && canHideProfile) {
-                                                void updateListingState(false);
-                                                return;
-                                            }
-
-                                            if (!profile.is_listed && canListProfile) {
-                                                void updateListingState(true);
-                                            }
-                                        }}
-                                        disabled={isUpdatingListing || (!profile?.is_listed && !canListProfile) || (Boolean(profile?.is_listed) && !canHideProfile)}
-                                        className={[
-                                            'relative inline-flex h-8 w-14 shrink-0 items-center rounded-full border transition disabled:cursor-not-allowed disabled:opacity-60',
-                                            isListingActive
-                                                ? 'border-[#17202b] bg-[#17202b]'
-                                                : 'border-[#d8c6a8] bg-[#efe3cf]',
-                                        ].join(' ')}
-                                    >
-                                        <span
-                                            className={[
-                                                'inline-block h-6 w-6 rounded-full bg-white shadow-sm transition',
-                                                isListingActive ? 'translate-x-7' : 'translate-x-1',
-                                            ].join(' ')}
-                                        />
-                                    </button>
-                                </div>
-                            </div>
-
-                            <div className="rounded-[24px] bg-[#fffaf3] p-5">
-                                <div className="flex items-start justify-between gap-4">
-                                    <div className="space-y-2">
-                                        <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">今すぐ受付</p>
-                                        <p className="text-base font-semibold text-[#17202b]">{profile?.is_online ? '受付中' : '停止中'}</p>
-                                        <p className="text-sm leading-7 text-[#68707a]">
-                                            オンにすると現在地を更新したうえで、利用者の「今すぐ」検索に表示されます。
-                                        </p>
-                                    </div>
-                                    <button
-                                        type="button"
-                                        role="switch"
-                                        aria-checked={profile?.is_online ?? false}
-                                        aria-label="今すぐ受付を切り替える"
-                                        onClick={() => {
-                                            if (isUpdatingOnline || isUpdatingLocation || !profile) {
-                                                return;
-                                            }
-
-                                            if (profile.is_online) {
-                                                void updateOnlineState('offline');
-                                                return;
-                                            }
-
-                                            if (canGoOnline) {
-                                                void enableOnlineReception();
-                                            }
-                                        }}
-                                        disabled={isUpdatingOnline || isUpdatingLocation || (!profile?.is_online && !canGoOnline) || (Boolean(profile?.is_online) && !canGoOffline)}
-                                        className={[
-                                            'relative inline-flex h-8 w-14 shrink-0 items-center rounded-full border transition disabled:cursor-not-allowed disabled:opacity-60',
-                                            profile?.is_online
-                                                ? 'border-[#17202b] bg-[#17202b]'
-                                                : 'border-[#d8c6a8] bg-[#efe3cf]',
-                                        ].join(' ')}
-                                    >
-                                        <span
-                                            className={[
-                                                'inline-block h-6 w-6 rounded-full bg-white shadow-sm transition',
-                                                profile?.is_online ? 'translate-x-7' : 'translate-x-1',
-                                            ].join(' ')}
-                                        />
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-
-                        {canShowLocationTools ? (
-                            <div className="mt-6 rounded-[24px] border border-[#ead8b8] bg-[#fff8ec] p-5">
-                                <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                                    <div className="space-y-2">
-                                        <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">現在地の更新</p>
-                                        <p className="text-base font-semibold text-[#17202b]">{formatDateTime(profile?.last_location_updated_at)}</p>
-                                        <p className="text-sm leading-7 text-[#68707a]">
-                                            今すぐ受付に使う検索位置です。出動場所が変わったときは、ここで更新してください。
-                                        </p>
-                                        {currentLocation ? (
-                                            <p className="text-xs text-[#68707a]">
-                                                緯度 {currentLocation.lat.toFixed(6)} / 経度 {currentLocation.lng.toFixed(6)}
-                                            </p>
-                                        ) : null}
-                                    </div>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            void updateCurrentLocation();
-                                        }}
-                                        disabled={isUpdatingLocation}
-                                        className="inline-flex items-center self-start rounded-full border border-[#d9c9ae] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff1da] disabled:cursor-not-allowed disabled:opacity-60"
-                                    >
-                                        {isUpdatingLocation ? '取得中...' : '現在地を更新'}
-                                    </button>
-                                </div>
-
-                                {currentLocationMapSrc ? (
-                                    <div className="mt-5 overflow-hidden rounded-[24px] border border-[#ead8b8] bg-white">
-                                        <iframe
-                                            title="現在地マップ"
-                                            src={currentLocationMapSrc}
-                                            className="h-[280px] w-full border-0"
-                                            loading="lazy"
-                                            referrerPolicy="no-referrer-when-downgrade"
-                                        />
-                                    </div>
-                                ) : (
-                                    <div className="mt-5 rounded-[24px] border border-dashed border-[#ead8b8] bg-white p-5">
-                                        <p className="text-sm font-semibold text-[#17202b]">現在地はまだ反映されていません。</p>
-                                        <p className="mt-2 text-sm leading-7 text-[#68707a]">
-                                            位置情報の取得に成功すると、ここにマップが表示されます。
-                                        </p>
-                                    </div>
-                                )}
-                            </div>
-                        ) : null}
-                    </section>
-
-                    <section className="space-y-6">
-                        <article className="rounded-[28px] bg-white p-6 shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                            <div>
-                                <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">公開前チェック</p>
-                                <h2 className="mt-2 text-2xl font-semibold text-[#17202b]">公開前のチェック項目</h2>
-                            </div>
-
-                            <div className="mt-5 space-y-3">
-                                {checklistItems.map((item) => (
-                                    <article
-                                        key={item.step}
-                                        className={[
-                                            'rounded-[24px] border p-5',
-                                            item.done
-                                                ? 'border-[#cfe7d7] bg-[#f7fcf9]'
-                                                : (item.optional
-                                                    ? 'border-[#e5d7c0] bg-[#fffaf3]'
-                                                    : 'border-[#ead8b8] bg-[#fff8ec]'),
-                                        ].join(' ')}
-                                    >
-                                        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                                            <div className="flex gap-4">
-                                                <div className={[
-                                                    'flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-semibold',
-                                                    item.done
-                                                        ? 'bg-[#2f7a4f] text-white'
-                                                        : 'bg-white text-[#8f5c22]',
-                                                ].join(' ')}>
-                                                    {item.step}
-                                                </div>
-                                                <div className="space-y-2">
-                                                    <div className="flex flex-wrap items-center gap-2">
-                                                        <h3 className="text-lg font-semibold text-[#17202b]">
-                                                            {item.title}
-                                                            {item.optional ? '（任意）' : ''}
-                                                        </h3>
-                                                        <span className={[
-                                                            'inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold',
-                                                            item.done
-                                                                ? 'bg-[#e4f4ea] text-[#24553a]'
-                                                                : (item.optional
-                                                                    ? 'bg-[#efe7d9] text-[#7a6242]'
-                                                                    : 'bg-[#f7e6c8] text-[#8b5a16]'),
-                                                        ].join(' ')}>
-                                                            {item.done ? '✓ 完了' : (item.optional ? '任意' : '未完了')}
-                                                        </span>
-                                                    </div>
-                                                    <p className="text-sm leading-7 text-[#68707a]">{item.description}</p>
-                                                </div>
-                                            </div>
-
-                                            <Link
-                                                to={item.to}
-                                                className="inline-flex items-center self-start rounded-full border border-[#d9c9ae] px-4 py-2 text-sm font-semibold text-[#8f5c22] transition hover:bg-[#fff1da]"
-                                            >
-                                                {item.actionLabel}
-                                            </Link>
-                                        </div>
-                                    </article>
-                                ))}
-                            </div>
-                        </article>
-                    </section>
-                </>
+                <div className={card}>
+                    <p role="alert">公開・受付状況を取得できませんでした。</p>
+                    <button type="button" className={secondaryButton + ' mt-3 w-full'} onClick={refresh}>
+                        再読み込み
+                    </button>
+                </div>
             )}
+            <ScheduledBookings key={revision} token={token} />
         </div>
     );
 }
