@@ -14,7 +14,7 @@ export function TherapistSettingsHubPage() {
                 { label: '空き枠設定', to: '/therapist/availability', description: '公開枠と予定予約カレンダーを管理します。' },
                 { label: '拠点設定', to: '/therapist/bases', description: '出動拠点、受付締切、対応範囲を管理します。' },
                 { label: 'レビュー', to: '/therapist/reviews', description: '届いたレビューや評価の見え方を確認します。' },
-                { label: '受取設定', to: '/therapist/stripe-connect', description: '受取口座の登録と出金準備状況を確認します。' },
+                { label: '受取口座設定', to: '/therapist/stripe-connect', description: '受取口座の登録と出金準備状況を確認します。' },
                 { label: '売上と出金', to: '/therapist/balance', description: '売上残高、出金可能額、出金申請を確認します。' },
                 { label: '通知一覧', to: '/notifications', description: '現在のモード宛ての通知と、アカウント共通のお知らせを確認します。' },
                 { label: 'アカウント設定', to: '/profile', description: 'ログイン情報や共通プロフィールを見直します。' },
