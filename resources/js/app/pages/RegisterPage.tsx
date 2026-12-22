@@ -20,8 +20,8 @@ import { toE164PhoneNumber } from '../lib/phone';
 import type { ApiEnvelope, LegalDocumentSummary, PublicCampaignRecord, ServiceMeta } from '../lib/types';
 
 const modes = [
-    { role: 'user', title: '利用者', description: '予約する', icon: 'person' },
-    { role: 'therapist', title: 'タチキャスト', description: '予約を受ける', icon: 'calendar' },
+    { role: 'user', title: '利用者', description: '予約する', image: '/images/register/uke-card.webp' },
+    { role: 'therapist', title: 'タチキャスト', description: '予約を受ける', image: '/images/register/tachi-card.webp' },
 ] as const;
 
 const consents = [
@@ -194,9 +194,9 @@ function RegisterForm({ defaultRole }: { defaultRole: InitialRole }) {
                                 <label
                                     key={mode.role}
                                     className={
-                                        'relative cursor-pointer rounded-xl border p-3 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[#21664e] ' +
+                                        'relative cursor-pointer overflow-hidden rounded-xl border text-center has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[#21664e] ' +
                                         (selected
-                                            ? 'border-[#21664e] bg-[#eff8f3] text-[#19533e] ring-1 ring-inset ring-[#21664e]'
+                                            ? 'border-[#21664e] bg-[#eff8f3] text-[#19533e] ring-1 ring-[#21664e]'
                                             : 'border-slate-300 hover:bg-slate-50')
                                     }
                                 >
@@ -208,22 +208,23 @@ function RegisterForm({ defaultRole }: { defaultRole: InitialRole }) {
                                         onChange={() => setRole(mode.role)}
                                         className="sr-only"
                                     />
-                                    <span className="flex items-center justify-between">
-                                        <BookingIcon
-                                            name={mode.icon}
-                                            className={'size-[22px] ' + (selected ? '' : 'text-slate-500')}
-                                        />
-                                        <span
-                                            className={
-                                                'grid size-[18px] place-items-center rounded-full ' +
-                                                (selected ? 'bg-[#21664e] text-white' : 'border border-slate-300')
-                                            }
-                                        >
-                                            {selected && <BookingIcon name="check" className="size-3.5 stroke-[3]" />}
-                                        </span>
+                                    <img
+                                        src={mode.image}
+                                        alt=""
+                                        width={640}
+                                        height={640}
+                                        className="block aspect-[3/2] max-h-32 w-full bg-white object-cover object-top"
+                                    />
+                                    <span
+                                        className={
+                                            'absolute top-2 right-2 grid size-5 place-items-center rounded-full ring-2 ring-white ' +
+                                            (selected ? 'bg-[#21664e] text-white' : 'border border-slate-300 bg-white')
+                                        }
+                                    >
+                                        {selected && <BookingIcon name="check" className="size-3.5 stroke-[3]" />}
                                     </span>
-                                    <span className="mt-2 block font-bold sm:text-[15px]">{mode.title}</span>
-                                    <span className="mt-0.5 block text-xs text-slate-600">{mode.description}</span>
+                                    <span className="block pt-2 font-bold sm:text-[15px]">{mode.title}</span>
+                                    <span className="mt-0.5 block pb-2 text-xs text-slate-600">{mode.description}</span>
                                 </label>
                             );
                         })}
