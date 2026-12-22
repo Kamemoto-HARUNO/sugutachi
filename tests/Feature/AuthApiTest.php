@@ -5,8 +5,10 @@ namespace Tests\Feature;
 use App\Models\Account;
 use App\Models\LegalDocument;
 use App\Models\TherapistProfile;
+use App\Notifications\AccountPasswordResetNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Password;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
@@ -105,6 +107,40 @@ class AuthApiTest extends TestCase
             ->assertOk()
             ->assertJsonPath('token_type', 'Bearer')
             ->assertJsonPath('account.email', 'existing@example.test');
+    }
+
+    public function test_guest_can_request_a_reset_without_disclosing_account_status(): void
+    {
+        Notification::fake();
+        $active = Account::factory()->create(['email' => 'active@example.test']);
+        $suspended = Account::factory()->create(['status' => Account::STATUS_SUSPENDED]);
+
+        foreach (['unknown@example.test', $suspended->email, 'ACTIVE@example.test', $active->email] as $email) {
+            $this->postJson('/api/auth/forgot-password', ['email' => $email])
+                ->assertAccepted()
+                ->assertExactJson(['status' => 'accepted']);
+        }
+
+        Notification::assertCount(1);
+        Notification::assertSentTo($active, AccountPasswordResetNotification::class,
+            function (AccountPasswordResetNotification $notification) use ($active): bool {
+                $link = $notification->toMail($active)->actionUrl;
+                parse_str(parse_url($link, PHP_URL_QUERY), $params);
+
+                return $params['email'] === $active->email && Password::broker()->tokenExists($active, $params['token']);
+            });
+    }
+
+    public function test_guest_reset_request_validates_email_and_limits_requests(): void
+    {
+        Notification::fake();
+        $this->postJson('/api/auth/forgot-password', ['email' => 'invalid'])
+            ->assertUnprocessable()->assertJsonValidationErrors('email');
+        for ($i = 0; $i < 4; $i++) {
+            $this->postJson('/api/auth/forgot-password', ['email' => "missing{$i}@example.test"])->assertAccepted();
+        }
+        $this->postJson('/api/auth/forgot-password', ['email' => 'last@example.test'])->assertTooManyRequests();
+        Notification::assertNothingSent();
     }
 
     public function test_account_can_reset_password_with_valid_token(): void

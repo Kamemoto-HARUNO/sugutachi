@@ -26,7 +26,7 @@ class AccountPasswordResetNotification extends Notification
         return (new MailMessage)
             ->subject('パスワード再設定のご案内')
             ->greeting('パスワード再設定のご案内です')
-            ->line('アカウント設定から、パスワード再設定のリクエストを受け付けました。')
+            ->line('パスワード再設定のリクエストを受け付けました。')
             ->line('下のボタンから新しいパスワードを設定してください。')
             ->action('パスワードを再設定する', $this->resetUrl($email))
             ->line('このリンクの有効期限は 60 分です。')

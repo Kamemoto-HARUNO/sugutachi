@@ -1,155 +1,111 @@
-import { useMemo, useState, type FormEvent } from 'react';
-import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom';
-import { PasswordVisibilityToggleButton } from '../components/forms/PasswordVisibilityToggleButton';
+import { useState, type FormEvent } from 'react';
+import { Link, Navigate, useLocation } from 'react-router-dom';
+import { primaryButton } from '../components/booking/AvailabilityWeek';
+import { AuthError, AuthField, AuthHeading } from '../components/forms/AuthFields';
 import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
-import { useToastOnMessage } from '../hooks/useToastOnMessage';
-import {
-    getPostAuthPath,
-    sanitizeAppPath,
-    type RoleName,
-} from '../lib/account';
-import { ApiError, getFieldError } from '../lib/api';
+import { getPostAuthPath, type RoleName } from '../lib/account';
+import { ApiError } from '../lib/api';
+import { emailError, requestMessage, useAuthReturn, useFormErrors, type FieldErrors } from '../lib/authForm';
 
-interface LoginPageProps {
-    targetRole?: RoleName;
-}
-
-interface LocationState {
-    from?: string;
-    expiredFor?: string;
-}
-
-function resolveReturnTo(rawQueryValue: string | null, state: LocationState | null): string | null {
-    return sanitizeAppPath(rawQueryValue) ?? sanitizeAppPath(state?.from);
-}
-
-export function LoginPage({ targetRole }: LoginPageProps) {
-    const location = useLocation();
-    const [searchParams] = useSearchParams();
+export function LoginPage({ targetRole }: { targetRole?: RoleName }) {
     const { account, activeRole, login } = useAuth();
-    const [email, setEmail] = useState('');
-    const [password, setPassword] = useState('');
-    const [isPasswordVisible, setIsPasswordVisible] = useState(false);
-    const [error, setError] = useState<string | null>(null);
-    const [isSubmitting, setIsSubmitting] = useState(false);
-
-    const title = targetRole === 'admin' ? '運営ログイン' : 'ログイン';
-    const locationState = (location.state as LocationState | null) ?? null;
-    const returnTo = useMemo(
-        () => resolveReturnTo(searchParams.get('return_to'), locationState),
-        [locationState, searchParams],
-    );
-    const registerPath = returnTo && !locationState?.expiredFor ? `/register?return_to=${encodeURIComponent(returnTo)}` : '/register';
-
+    const { returnTo, expiredFor, registerPath } = useAuthReturn();
+    const { state } = useLocation();
+    const { errors, showErrors, clearError } = useFormErrors();
+    const [submitting, setSubmitting] = useState(false);
+    const [email, setEmail] = useState<string>(state?.email ?? '');
+    const admin = targetRole === 'admin';
+    const title = admin ? '運営ログイン' : 'ログイン';
     usePageTitle(title);
-    useToastOnMessage(error, 'error');
 
     if (account) {
-        const canReturn = locationState?.expiredFor
-            ? locationState.expiredFor === account.public_id
-            : targetRole !== 'admin';
-        const destination = (canReturn && returnTo) || getPostAuthPath(account, activeRole);
-        return <Navigate to={destination} replace />;
+        const canReturn = expiredFor ? expiredFor === account.public_id : !admin;
+        return <Navigate to={(canReturn && returnTo) || getPostAuthPath(account, activeRole)} replace />;
     }
 
-    const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    async function submit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
-        setError(null);
-        setIsSubmitting(true);
+        if (submitting) return;
+        const password = String(new FormData(event.currentTarget).get('password') ?? '');
+        const issues: FieldErrors = {};
+        const invalidEmail = emailError(email.trim());
+        if (invalidEmail) issues.email = invalidEmail;
+        if (!password) issues.password = 'パスワードを入力してください。';
+        if (Object.keys(issues).length) return showErrors(issues);
 
+        setSubmitting(true);
         try {
-            await login({ email, password }, targetRole);
-        } catch (requestError) {
-            if (requestError instanceof ApiError) {
-                setError(getFieldError(requestError, 'email') ?? requestError.message);
+            await login({ email: email.trim(), password }, targetRole);
+        } catch (error) {
+            if (error instanceof ApiError && error.status === 422) {
+                showErrors({ form: 'メールアドレスまたはパスワードが正しくありません。' });
             } else {
-                setError('ログインに失敗しました。');
+                showErrors({ form: requestMessage(error, 'ログインに失敗しました。もう一度お試しください。') });
             }
         } finally {
-            setIsSubmitting(false);
+            setSubmitting(false);
         }
-    };
+    }
 
     return (
-        <div className="mx-auto w-full max-w-[560px]">
-            <section className="rounded-[36px] bg-[#fffdf8] p-7 text-[#17202b] shadow-[0_18px_36px_rgba(23,32,43,0.12)] md:p-8">
-                <div className="space-y-6">
-                    <div className="space-y-2">
-                        <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">
-                            {targetRole === 'admin' ? 'OPERATIONS' : 'ACCOUNT'}
-                        </p>
-                        <h1 className="text-2xl font-semibold">{title}</h1>
-                        <p className="text-sm leading-7 text-[#68707a]">
-                            メールアドレスとパスワードでログインします。
-                        </p>
-                    </div>
-
-                    <form onSubmit={handleSubmit} className="flex flex-col gap-6">
-                        <div className="space-y-2">
-                            <label htmlFor="email" className="text-sm font-semibold text-[#17202b]">
-                                メールアドレス
-                            </label>
-                            <input
-                                id="email"
-                                type="email"
-                                value={email}
-                                onChange={(event) => setEmail(event.target.value)}
-                                className="w-full rounded-[18px] border border-[#e4d7c2] bg-[#fffaf3] px-4 py-3 text-sm outline-none transition focus:border-[#c6a16a]"
-                                placeholder="you@example.com"
-                                autoComplete="email"
-                                required
-                            />
-                        </div>
-
-                        <div className="space-y-2">
-                            <label htmlFor="password" className="text-sm font-semibold text-[#17202b]">
-                                パスワード
-                            </label>
-                            <div className="relative">
-                                <input
-                                    id="password"
-                                    type={isPasswordVisible ? 'text' : 'password'}
-                                    value={password}
-                                    onChange={(event) => setPassword(event.target.value)}
-                                    className="w-full rounded-[18px] border border-[#e4d7c2] bg-[#fffaf3] px-4 py-3 pr-12 text-sm outline-none transition focus:border-[#c6a16a]"
-                                    placeholder="10文字以上"
-                                    autoComplete="current-password"
-                                    required
-                                />
-                                <PasswordVisibilityToggleButton
-                                    isVisible={isPasswordVisible}
-                                    label="パスワード"
-                                    onClick={() => setIsPasswordVisible((current) => !current)}
-                                />
-                            </div>
-                        </div>
-
-                        <button
-                            type="submit"
-                            disabled={isSubmitting}
-                            className="inline-flex w-full items-center justify-center rounded-full bg-[linear-gradient(168deg,#d2b179_0%,#b5894d_100%)] px-6 py-3 text-sm font-bold text-[#1a2430] transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-70"
-                        >
-                            {isSubmitting ? 'ログイン中...' : 'ログイン'}
-                        </button>
-                    </form>
-
-                    {targetRole !== 'admin' ? (
-                        <div className="rounded-[24px] bg-[#f6f1e7] p-5">
-                            <p className="text-sm font-semibold text-[#17202b]">まだアカウントがない場合</p>
-                            <p className="mt-2 text-sm leading-7 text-[#68707a]">
-                                利用規約とプライバシーポリシーに同意して、すぐに会員登録できます。
-                            </p>
-                            <Link
-                                to={registerPath}
-                                className="mt-4 inline-flex items-center rounded-full border border-[#d9c9ae] px-4 py-2 text-sm font-semibold text-[#17202b] transition hover:bg-white"
-                            >
-                                会員登録へ進む
-                            </Link>
-                        </div>
-                    ) : null}
+        <>
+            <AuthHeading title={title} />
+            {state?.resetComplete && (
+                <p role="status" className="mb-4 rounded-xl bg-emerald-50 p-3 text-emerald-900">
+                    パスワードを変更しました。新しいパスワードでログインしてください。
+                </p>
+            )}
+            {expiredFor && (
+                <p className="mb-4 leading-6 text-slate-600">同じアカウントでログインすると、元のページに戻ります。</p>
+            )}
+            <form noValidate onSubmit={submit} className="space-y-4">
+                <AuthField
+                    id="email"
+                    type="email"
+                    label="メールアドレス"
+                    placeholder="you@example.com"
+                    autoComplete="username"
+                    required
+                    value={email}
+                    onChange={(event) => {
+                        setEmail(event.target.value);
+                        clearError('email');
+                    }}
+                    error={errors.email}
+                />
+                <AuthField
+                    id="password"
+                    type="password"
+                    label="パスワード"
+                    autoComplete="current-password"
+                    required
+                    onChange={() => clearError('password')}
+                    error={errors.password}
+                />
+                <AuthError message={errors.form} />
+                <button className={primaryButton + ' mt-1 w-full'} disabled={submitting} type="submit">
+                    {submitting ? 'ログイン中…' : 'ログイン'}
+                </button>
+            </form>
+            <Link
+                to="/reset-password"
+                state={{ email, admin, from: returnTo, expiredFor }}
+                className="mt-1 flex min-h-11 items-center justify-center text-[13px] font-semibold text-[#21664e] hover:underline"
+            >
+                パスワードを忘れた方
+            </Link>
+            {!admin && (
+                <div className="mt-3 border-t border-slate-200 pt-5 text-center">
+                    <p className="mb-3 text-[13px] text-slate-600">はじめてご利用の方</p>
+                    <Link
+                        to={registerPath}
+                        className="flex min-h-12 w-full items-center justify-center rounded-xl border border-[#21664e] font-bold text-[#21664e] hover:bg-emerald-50"
+                    >
+                        無料で会員登録
+                    </Link>
                 </div>
-            </section>
-        </div>
+            )}
+        </>
     );
 }
