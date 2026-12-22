@@ -1377,20 +1377,10 @@ export interface BookingDetailRecord extends BookingListRecord {
     health_checks: BookingHealthCheckRecord[];
 }
 
-export interface AccountBlockAccountSummary {
-    public_id: string;
-    display_name: string | null;
-    status: string | null;
-}
-
 export interface AccountBlockRecord {
-    scope?: string;
-    label?: string;
+    scope: 'legacy_account';
+    label: string;
     id: number;
-    blocker_account_id: string | null;
-    blocker_account: AccountBlockAccountSummary | null;
-    blocked_account_id: string | null;
-    blocked_account: AccountBlockAccountSummary | null;
     reason_code: string | null;
     created_at: string;
 }

@@ -24,13 +24,29 @@ class RoleRelationshipController extends Controller
     public function index(Request $request, string $role)
     {
         $this->policy->authorizeRole($request->user(), $role);
-        $rows = RoleRelationship::where($role.'_account_id', $request->user()->id)->whereNotNull($role.'_blocked_at')->orderByDesc('id')->paginate(30);
         $other = $role === 'user' ? 'therapist' : 'user';
+        $blockedAt = $role.'_blocked_at';
+        $rows = RoleRelationship::query()
+            ->where($role.'_account_id', $request->user()->id)
+            ->whereNotNull($blockedAt)
+            ->with($other.'Account.'.$other.'Profile')
+            ->orderByDesc($blockedAt)
+            ->orderByDesc('id')
+            ->paginate(30);
 
-        return response()->json(['data' => collect($rows->items())->map(fn ($r) => [
-            'public_id' => $r->public_id,
-            'counterparty' => app(ParticipantPresenter::class)->present($r->{$other === 'user' ? 'userAccount' : 'therapistAccount'}, $other),
-        ]), 'meta' => ['next_page' => $rows->hasMorePages() ? $rows->currentPage() + 1 : null]]);
+        $presenter = app(ParticipantPresenter::class);
+
+        return response()->json([
+            'data' => $rows->getCollection()->map(fn (RoleRelationship $row) => [
+                'public_id' => $row->public_id,
+                'blocked_at' => $row->getAttribute($blockedAt),
+                'counterparty' => $presenter->present($row->getRelation($other.'Account'), $other),
+            ]),
+            'meta' => [
+                'total' => $rows->total(),
+                'next_page' => $rows->hasMorePages() ? $rows->currentPage() + 1 : null,
+            ],
+        ]);
     }
 
     public function forBooking(Request $request, string $role, Booking $booking)

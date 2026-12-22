@@ -87,7 +87,11 @@ export function TherapistDashboardPage() {
                     ))}
                 </nav>
                 <BannerPlacementSection placement="dashboard" />
-                <div className="flex items-center justify-center gap-6 text-[13px] font-semibold text-slate-600">
+                <div className="flex flex-wrap items-center justify-center gap-x-4 text-[13px] font-semibold text-slate-600 sm:gap-x-6">
+                    <Link to="/therapist/blocks" className="flex min-h-11 items-center gap-1 hover:underline">
+                        <BookingIcon name="cancel" className="size-4" />
+                        ブロック管理
+                    </Link>
                     <Link to="/profile" className="flex min-h-11 items-center hover:underline">
                         アカウント設定
                     </Link>

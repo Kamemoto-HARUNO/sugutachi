@@ -2,12 +2,14 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { BookingIcon } from '../booking/BookingIcon';
 
-export function FavoritesLayout({
+export function DashboardListLayout({
     role,
+    title,
     action,
     children,
 }: {
     role: 'user' | 'therapist';
+    title: string;
     action?: ReactNode;
     children: ReactNode;
 }) {
@@ -29,9 +31,7 @@ export function FavoritesLayout({
                         <BookingIcon name="back" />
                         <span className="hidden min-[360px]:inline">マイページ</span>
                     </Link>
-                    <h1 className="text-base font-bold sm:text-lg">
-                        {role === 'user' ? 'お気に入り' : 'お気に入り登録者'}
-                    </h1>
+                    <h1 className="text-base font-bold sm:text-lg">{title}</h1>
                     {action}
                 </div>
             </header>
@@ -40,7 +40,7 @@ export function FavoritesLayout({
     );
 }
 
-export function FavoritesError({ retry }: { retry: () => void }) {
+export function ListLoadError({ retry }: { retry: () => void }) {
     return (
         <div role="alert" className="rounded-2xl border border-slate-200 bg-white p-5 text-center">
             <p>読み込めませんでした。通信状況をご確認ください。</p>

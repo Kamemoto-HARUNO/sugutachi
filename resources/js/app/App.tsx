@@ -107,7 +107,7 @@ import { UserBookingRefundPage } from './pages/UserBookingRefundPage';
 import { TherapistBookingReportPage, UserBookingReportPage } from './pages/UserBookingReportPage';
 import { UserBookingWaitingPage } from './pages/UserBookingWaitingPage';
 import { IdentityVerificationPage } from './pages/IdentityVerificationPage';
-import { UserBlocksPage } from './pages/UserBlocksPage';
+import { BlocksPage } from './pages/BlocksPage';
 import { UserCampaignOffersPage } from './pages/UserCampaignOffersPage';
 import { UserFavoriteTherapistsPage } from './pages/UserFavoriteTherapistsPage';
 import { UserProfilePage } from './pages/UserProfilePage';
@@ -197,6 +197,7 @@ function AppRoutes() {
                 <Route path="/user/profile" element={<UserProfilePage />} />
                 <Route path="/user/identity-verification" element={<IdentityVerificationPage role="user" />} />
                 <Route path="/user/service-addresses" element={<UserServiceAddressesPage />} />
+                <Route path="/user/blocks" element={<BlocksPage key="user" role="user" />} />
                 <Route path="/user/favorites" element={<UserFavoriteTherapistsPage />} />
                 <Route path="/user/notifications" element={<NotificationsPage />} />
                 <Route path="/user/bookings" element={<BookingsPage role="user" />} />
@@ -223,7 +224,6 @@ function AppRoutes() {
                     <Route path="bookings/:publicId/refund" element={<UserBookingRefundPage />} />
                     <Route path="bookings/:publicId/report" element={<UserBookingReportPage />} />
                     <Route path="reports" element={<UserReportsPage />} />
-                    <Route path="blocks" element={<UserBlocksPage />} />
                     <Route path="therapists/:publicId/travel-request" element={<UserTherapistTravelRequestPage />} />
                     {userPlaceholderRoutes
                         .filter(
@@ -242,7 +242,6 @@ function AppRoutes() {
                                 && route.path !== 'profile'
                                 && route.path !== 'favorites'
                                 && route.path !== 'reports'
-                                && route.path !== 'blocks'
                                 && route.path !== 'service-addresses'
                                 && route.path !== 'booking-request'
                                 && route.path !== 'booking-request/quote'
@@ -276,6 +275,7 @@ function AppRoutes() {
                 <Route path="/therapist/availability" element={<TherapistAvailabilityPage />} />
                 <Route path="/therapist/menus" element={<TherapistMenusPage />} />
                 <Route path="/therapist/pricing" element={<TherapistPricingPage />} />
+                <Route path="/therapist/blocks" element={<BlocksPage key="therapist" role="therapist" />} />
                 <Route path="/therapist/favorites" element={<TherapistFavoritesPage />} />
                 <Route path="/therapist/notifications" element={<NotificationsPage />} />
                 <Route path="/therapist/bookings" element={<BookingsPage role="therapist" />} />
