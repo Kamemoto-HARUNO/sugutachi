@@ -1,273 +1,211 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { LoadingScreen } from '../components/LoadingScreen';
-import { useAuth } from '../hooks/useAuth';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
+import { DashboardPanel } from '../components/account/DashboardPanel';
+import { BannerPlacementSection } from '../components/banners/BannerPlacementSection';
+import { BookingIcon } from '../components/booking/BookingIcon';
+import { useCampaignOffers, useDashboardData } from '../hooks/useDashboardData';
 import { usePageTitle } from '../hooks/usePageTitle';
-import { useToastOnMessage } from '../hooks/useToastOnMessage';
-import { ApiError, apiRequest, unwrapData } from '../lib/api';
+import { groupOffers, offerExpiry, offerTime } from '../lib/campaignOffers';
 import { formatCurrency } from '../lib/discovery';
-import { formatJstDateTime } from '../lib/datetime';
-import type {
-    ApiEnvelope,
-    CampaignOfferRecord,
-    PublicCampaignRecord,
-    ServiceMeta,
-} from '../lib/types';
+import type { CampaignOfferRecord, ServiceMeta } from '../lib/types';
 
-function statusTone(status: string): string {
-    switch (status) {
-        case 'available':
-            return 'bg-[#e9f4ea] text-[#24553a]';
-        case 'reserved':
-            return 'bg-[#edf4ff] text-[#34557f]';
-        case 'consumed':
-            return 'bg-[#f1efe8] text-[#48505a]';
-        case 'expired':
-            return 'bg-[#f7e7e3] text-[#8c4738]';
-        default:
-            return 'bg-[#f1efe8] text-[#48505a]';
-    }
+const container = 'mx-auto w-full max-w-2xl px-3 sm:px-4';
+
+function OfferCard({ offer }: { offer: CampaignOfferRecord }) {
+    const reserved = offer.status === 'reserved';
+    return (
+        <article
+            className={
+                'overflow-hidden rounded-2xl border bg-white ' + (reserved ? 'border-slate-200' : 'border-[#e2c797]')
+            }
+        >
+            <div className={'flex items-start gap-3 p-4 ' + (reserved ? 'bg-slate-50' : 'bg-[#fff8e9]')}>
+                <span
+                    className={
+                        'flex size-10 shrink-0 items-center justify-center rounded-xl ' +
+                        (reserved ? 'bg-sky-100 text-sky-800' : 'bg-[#f6e5c5] text-[#815721]')
+                    }
+                >
+                    <BookingIcon name={reserved ? 'calendar' : 'ticket'} className="size-6" />
+                </span>
+                <div>
+                    <p className={'text-xs font-bold ' + (reserved ? 'text-sky-800' : 'text-[#815721]')}>
+                        {offer.trigger_label || '予約特典'}
+                    </p>
+                    <h3 className="mt-1 text-base leading-6 font-bold text-balance">
+                        {offer.offer_text || offer.benefit_summary || '予約割引'}
+                    </h3>
+                </div>
+            </div>
+            {reserved ? (
+                <Link
+                    to={offer.booking_public_id ? '/user/bookings/' + offer.booking_public_id : '/user/bookings'}
+                    className="flex min-h-12 items-center justify-between gap-2 border-t border-slate-200 px-4 font-bold text-sky-800 hover:underline"
+                >
+                    {offer.booking_public_id ? '対象の予約を見る' : '予約一覧を見る'}
+                    <BookingIcon name="arrow" className="size-4" />
+                </Link>
+            ) : (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-[#e2c797] px-4 py-3 text-[13px]">
+                    {offer.benefit_summary && <strong className="text-[#815721]">{offer.benefit_summary}</strong>}
+                    <span className="inline-flex items-center gap-1.5 tabular-nums text-slate-700">
+                        <BookingIcon name="clock" className="size-4" />
+                        {offerExpiry(offer)}
+                    </span>
+                </div>
+            )}
+        </article>
+    );
 }
 
-function formatDateTime(value: string | null): string {
-    return formatJstDateTime(value, {
-        month: 'numeric',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-    }) ?? '未設定';
+function OfferHistory({ history }: { history: CampaignOfferRecord[] }) {
+    const consumed = history.filter((o) => o.status === 'consumed').length;
+    return (
+        <details className="group overflow-hidden rounded-2xl border border-slate-200 bg-white">
+            <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-2 px-4 font-bold [&::-webkit-details-marker]:hidden">
+                <span>
+                    利用済み {consumed}件<span className="mx-2 text-slate-300">/</span>期限切れ{' '}
+                    {history.length - consumed}件
+                </span>
+                <BookingIcon name="arrow" className="size-4 rotate-90 group-open:rotate-270" />
+            </summary>
+            <ul className="px-4">
+                {history.map((offer) => (
+                    <li key={offer.id} className="space-y-1.5 border-t border-slate-100 py-4">
+                        <div className="flex flex-wrap items-center justify-between gap-1 text-[13px] font-semibold text-slate-600">
+                            <span>{offer.status_label}</span>
+                            {offer.applied_amount > 0 && <span>適用額 {formatCurrency(offer.applied_amount)}</span>}
+                        </div>
+                        <p className="font-semibold">{offer.offer_text || offer.benefit_summary}</p>
+                        {offer.consumed_at && (
+                            <p className="text-[13px] text-slate-600">利用日時　{offerTime(offer.consumed_at)}</p>
+                        )}
+                        {offer.offer_expires_at && (
+                            <p className="text-[13px] text-slate-600">有効期限　{offerTime(offer.offer_expires_at)}</p>
+                        )}
+                    </li>
+                ))}
+            </ul>
+        </details>
+    );
+}
+
+function PersonalOffers({ offers }: { offers: CampaignOfferRecord[] }) {
+    const { available, reserved, history } = groupOffers(offers);
+    return (
+        <>
+            {(available.length > 0 || !reserved.length) && (
+                <section className="space-y-3">
+                    <h2 className="px-1 text-base font-bold">利用可能　{available.length}件</h2>
+                    {available.length > 0 ? (
+                        <>
+                            {available.map((offer) => (
+                                <OfferCard key={offer.id} offer={offer} />
+                            ))}
+                            <p className="px-1 text-[13px] leading-5 text-slate-600">
+                                対象の特典のうち、割引額が最も大きいものを自動で適用します。見積もりで割引額をご確認ください。
+                            </p>
+                            <Link
+                                to="/therapists"
+                                className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-[#815721] text-[15px] font-bold text-white hover:bg-[#684313]"
+                            >
+                                <BookingIcon name="search" />
+                                タチキャストを探す
+                            </Link>
+                        </>
+                    ) : (
+                        <div className="rounded-2xl border border-slate-200 bg-white px-4 py-6 text-center">
+                            <BookingIcon name="ticket" className="mx-auto mb-2 size-7 text-[#96661f]" />
+                            <p className="font-semibold">今使えるオファーはありません</p>
+                            <p className="mt-1 text-[13px] leading-5 text-slate-600">
+                                新しい特典が付与されるとここに表示されます。
+                            </p>
+                            <Link
+                                to="/therapists"
+                                className="mt-3 inline-flex min-h-11 items-center gap-2 rounded-full border border-[#dfcba6] bg-[#fff8e9] px-5 font-bold text-[#815721]"
+                            >
+                                <BookingIcon name="search" className="size-4" />
+                                タチキャストを探す
+                            </Link>
+                        </div>
+                    )}
+                </section>
+            )}
+            {reserved.length > 0 && (
+                <section className="space-y-3">
+                    <h2 className="px-1 text-base font-bold">予約に適用中　{reserved.length}件</h2>
+                    {reserved.map((offer) => (
+                        <OfferCard key={offer.id} offer={offer} />
+                    ))}
+                </section>
+            )}
+            {!!history.length && <OfferHistory history={history} />}
+        </>
+    );
+}
+
+function Campaigns({ meta }: { meta: ServiceMeta }) {
+    const campaigns = meta.campaigns.filter((c) => c.target_role === 'user');
+    if (!campaigns.length) return null;
+    return (
+        <section className="space-y-2">
+            <h2 className="px-1 text-base font-bold">開催中のキャンペーン</h2>
+            <p className="px-1 text-[13px] text-slate-600">条件を満たす方が対象です。</p>
+            <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white px-4">
+                {campaigns.map((c) => (
+                    <article key={c.id} className="space-y-1.5 py-4">
+                        <p className="flex flex-wrap justify-between gap-2 text-xs font-semibold text-[#815721]">
+                            <span>{c.trigger_label}</span>
+                            <span>{c.benefit_summary}</span>
+                        </p>
+                        <h3 className="text-[15px] font-bold">{c.offer_text}</h3>
+                        <p className="flex flex-wrap gap-x-1 text-xs leading-5 text-slate-600">
+                            {c.starts_at && <span>{offerTime(c.starts_at)} 〜 </span>}
+                            <span>{c.ends_at ? offerTime(c.ends_at) : '終了日未定'}</span>
+                        </p>
+                        {c.offer_valid_days != null && c.offer_valid_days > 0 && (
+                            <p className="text-xs text-slate-600">有効期限は付与から{c.offer_valid_days}日間です。</p>
+                        )}
+                    </article>
+                ))}
+            </div>
+        </section>
+    );
+}
+
+function Offers() {
+    usePageTitle('保有オファー');
+    const offers = useCampaignOffers();
+    const meta = useDashboardData<ServiceMeta>('/service-meta');
+    return (
+        <div className="min-h-[calc(100dvh-var(--mode-bar-height,0px))] bg-[#f5f6f7] text-sm text-[#17202b] [color-scheme:light] [overflow-wrap:anywhere]">
+            <header className="mode-sticky-header sticky z-20 border-b border-slate-200 bg-white">
+                <div className={container + ' grid min-h-15 grid-cols-[1fr_auto_1fr] items-center'}>
+                    <Link
+                        to="/user/dashboard"
+                        aria-label="マイページに戻る"
+                        className="flex min-h-11 min-w-11 items-center gap-1 justify-self-start text-[13px] font-semibold hover:underline"
+                    >
+                        <BookingIcon name="back" />
+                        <span className="hidden min-[360px]:inline">マイページ</span>
+                    </Link>
+                    <h1 className="text-base font-bold sm:text-lg">保有オファー</h1>
+                </div>
+            </header>
+            <main className={container + ' space-y-5 pt-4 pb-28'}>
+                <DashboardPanel label="保有オファー" result={offers}>
+                    {(data) => <PersonalOffers offers={data} />}
+                </DashboardPanel>
+                <DashboardPanel label="キャンペーン" result={meta}>
+                    {(data) => <Campaigns meta={data} />}
+                </DashboardPanel>
+                <BannerPlacementSection placement="dashboard" />
+            </main>
+        </div>
+    );
 }
 
 export function UserCampaignOffersPage() {
-    const { token } = useAuth();
-    const [offers, setOffers] = useState<CampaignOfferRecord[]>([]);
-    const [publicCampaigns, setPublicCampaigns] = useState<PublicCampaignRecord[]>([]);
-    const [error, setError] = useState<string | null>(null);
-    const [isLoading, setIsLoading] = useState(true);
-
-    usePageTitle('保有オファー');
-    useToastOnMessage(error, 'error');
-
-    useEffect(() => {
-        let isMounted = true;
-
-        async function load() {
-            if (!token) {
-                return;
-            }
-
-            try {
-                const [offersPayload, metaPayload] = await Promise.all([
-                    apiRequest<ApiEnvelope<CampaignOfferRecord[]>>('/me/campaign-offers', { token }),
-                    apiRequest<ApiEnvelope<ServiceMeta>>('/service-meta'),
-                ]);
-
-                if (!isMounted) {
-                    return;
-                }
-
-                setOffers(unwrapData(offersPayload));
-                setPublicCampaigns(
-                    unwrapData(metaPayload).campaigns.filter((campaign) => campaign.target_role === 'user'),
-                );
-                setError(null);
-            } catch (requestError) {
-                if (!isMounted) {
-                    return;
-                }
-
-                setError(
-                    requestError instanceof ApiError
-                        ? requestError.message
-                        : 'オファー情報の取得に失敗しました。',
-                );
-            } finally {
-                if (isMounted) {
-                    setIsLoading(false);
-                }
-            }
-        }
-
-        void load();
-
-        return () => {
-            isMounted = false;
-        };
-    }, [token]);
-
-    const summary = useMemo(() => ({
-        available: offers.filter((offer) => offer.status === 'available').length,
-        reserved: offers.filter((offer) => offer.status === 'reserved').length,
-        consumed: offers.filter((offer) => offer.status === 'consumed').length,
-        expired: offers.filter((offer) => offer.status === 'expired').length,
-    }), [offers]);
-
-    const currentOffers = useMemo(
-        () => offers.filter((offer) => offer.status === 'available' || offer.status === 'reserved'),
-        [offers],
-    );
-    const historyOffers = useMemo(
-        () => offers.filter((offer) => offer.status === 'consumed' || offer.status === 'expired'),
-        [offers],
-    );
-
-    if (isLoading) {
-        return <LoadingScreen title="オファーを読み込み中" message="保有中の割引オファーと公開中の特典を確認しています。" />;
-    }
-
-    return (
-        <div className="space-y-6">
-            <section className="rounded-[32px] bg-[linear-gradient(117deg,#17202b_0%,#243447_52%,#2b4158_100%)] p-7 text-white shadow-[0_24px_60px_rgba(15,23,42,0.22)]">
-                <div className="space-y-3">
-                    <p className="text-xs font-semibold tracking-wide text-[#d2b179]">YOUR OFFERS</p>
-                    <h1 className="text-3xl font-semibold">保有オファー</h1>
-                    <p className="max-w-3xl text-sm leading-7 text-slate-300">
-                        本人確認後に付与された初回予約オファーと、いま公開中の利用者向けキャンペーンをまとめて確認できます。
-                    </p>
-                </div>
-            </section>
-
-            <section className="grid gap-4 md:grid-cols-4">
-                {[
-                    ['保有中', summary.available],
-                    ['予約確保中', summary.reserved],
-                    ['利用済み', summary.consumed],
-                    ['期限切れ', summary.expired],
-                ].map(([label, count]) => (
-                    <article key={label} className="rounded-[24px] bg-white p-5 shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                        <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">{label}</p>
-                        <p className="mt-3 text-3xl font-semibold text-[#17202b]">{count}</p>
-                    </article>
-                ))}
-            </section>
-
-            <section className="rounded-[28px] bg-white p-6 shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-                    <div>
-                        <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">CURRENT OFFERS</p>
-                        <h2 className="mt-2 text-2xl font-semibold text-[#17202b]">いま使えるオファー</h2>
-                    </div>
-                    <Link
-                        to="/user/therapists"
-                        className="inline-flex min-h-11 items-center justify-center rounded-full border border-[#ddcfb4] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee]"
-                    >
-                        タチキャストを探す
-                    </Link>
-                </div>
-
-                {currentOffers.length > 0 ? (
-                    <div className="mt-5 grid gap-4 lg:grid-cols-2">
-                        {currentOffers.map((offer) => (
-                            <article key={offer.id} className="rounded-[24px] border border-[#e8dfd2] bg-[#fffdf8] p-5">
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <span className={`rounded-full px-3 py-1 text-xs font-semibold ${statusTone(offer.status)}`}>
-                                        {offer.status_label}
-                                    </span>
-                                    {offer.benefit_summary ? (
-                                        <span className="rounded-full bg-[#f5efe4] px-3 py-1 text-xs font-semibold text-[#7d6852]">
-                                            {offer.benefit_summary}
-                                        </span>
-                                    ) : null}
-                                </div>
-                                <p className="mt-4 text-lg font-semibold text-[#17202b]">{offer.offer_text ?? 'オファー内容を確認中'}</p>
-                                <div className="mt-4 space-y-2 text-sm text-[#68707a]">
-                                    <p>有効期限: {offer.offer_expires_at ? formatDateTime(offer.offer_expires_at) : '期限なし'}</p>
-                                    {offer.status === 'reserved' && offer.booking_public_id ? (
-                                        <p>紐づき中の予約: {offer.booking_public_id}</p>
-                                    ) : null}
-                                </div>
-                                <div className="mt-5">
-                                    {offer.status === 'reserved' && offer.booking_public_id ? (
-                                        <Link
-                                            to={`/user/bookings/${offer.booking_public_id}`}
-                                            className="inline-flex min-h-11 items-center justify-center rounded-full bg-[#17202b] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#243140]"
-                                        >
-                                            予約状況を見る
-                                        </Link>
-                                    ) : (
-                                        <Link
-                                            to="/user/therapists"
-                                            className="inline-flex min-h-11 items-center justify-center rounded-full bg-[#17202b] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#243140]"
-                                        >
-                                            このオファーを使う
-                                        </Link>
-                                    )}
-                                </div>
-                            </article>
-                        ))}
-                    </div>
-                ) : (
-                    <div className="mt-5 rounded-[24px] border border-dashed border-[#e4d7c2] bg-[#fffaf3] px-5 py-6">
-                        <p className="text-base font-semibold text-[#17202b]">現在保有しているオファーはありません。</p>
-                        <p className="mt-2 text-sm leading-7 text-[#68707a]">
-                            本人確認承認後に付与された初回予約オファーや、今後のキャンペーン対象オファーがここに表示されます。
-                        </p>
-                    </div>
-                )}
-            </section>
-
-            {historyOffers.length > 0 ? (
-                <section className="rounded-[28px] bg-white p-6 shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                    <div>
-                        <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">HISTORY</p>
-                        <h2 className="mt-2 text-2xl font-semibold text-[#17202b]">利用済み・期限切れ</h2>
-                    </div>
-
-                    <div className="mt-5 grid gap-4 lg:grid-cols-2">
-                        {historyOffers.map((offer) => (
-                            <article key={offer.id} className="rounded-[24px] border border-[#e8dfd2] bg-[#fffdf8] p-5">
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <span className={`rounded-full px-3 py-1 text-xs font-semibold ${statusTone(offer.status)}`}>
-                                        {offer.status_label}
-                                    </span>
-                                    {offer.benefit_summary ? (
-                                        <span className="rounded-full bg-[#f5efe4] px-3 py-1 text-xs font-semibold text-[#7d6852]">
-                                            {offer.benefit_summary}
-                                        </span>
-                                    ) : null}
-                                </div>
-                                <p className="mt-4 text-lg font-semibold text-[#17202b]">{offer.offer_text ?? 'オファー内容を確認中'}</p>
-                                <div className="mt-4 space-y-2 text-sm text-[#68707a]">
-                                    {offer.consumed_at ? <p>利用日時: {formatDateTime(offer.consumed_at)}</p> : null}
-                                    {offer.offer_expires_at ? <p>有効期限: {formatDateTime(offer.offer_expires_at)}</p> : null}
-                                    {offer.applied_amount > 0 ? <p>適用額: {formatCurrency(offer.applied_amount)}</p> : null}
-                                </div>
-                            </article>
-                        ))}
-                    </div>
-                </section>
-            ) : null}
-
-            {publicCampaigns.length > 0 ? (
-                <section className="rounded-[28px] bg-white p-6 shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                    <div>
-                        <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">PUBLIC CAMPAIGNS</p>
-                        <h2 className="mt-2 text-2xl font-semibold text-[#17202b]">公開中の利用者向けキャンペーン</h2>
-                    </div>
-
-                    <div className="mt-5 grid gap-4 lg:grid-cols-2">
-                        {publicCampaigns.map((campaign) => (
-                            <article key={campaign.id} className="rounded-[24px] border border-[#e8dfd2] bg-[#fffdf8] p-5">
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <span className="rounded-full bg-[#edf4ff] px-3 py-1 text-xs font-semibold text-[#34557f]">
-                                        {campaign.trigger_label}
-                                    </span>
-                                    <span className="rounded-full bg-[#f5efe4] px-3 py-1 text-xs font-semibold text-[#7d6852]">
-                                        {campaign.benefit_summary}
-                                    </span>
-                                </div>
-                                <p className="mt-4 text-lg font-semibold text-[#17202b]">{campaign.offer_text}</p>
-                                <div className="mt-4 space-y-2 text-sm text-[#68707a]">
-                                    <p>実施期間: {formatDateTime(campaign.starts_at)} から {campaign.ends_at ? formatDateTime(campaign.ends_at) : '終了未定'}</p>
-                                    {campaign.offer_valid_days ? (
-                                        <p>保有オファー期限: 付与後 {campaign.offer_valid_days} 日</p>
-                                    ) : null}
-                                </div>
-                            </article>
-                        ))}
-                    </div>
-                </section>
-            ) : null}
-        </div>
-    );
+    const [params] = useSearchParams();
+    if (params.get('support') === 'open') return <Navigate to="/user/messages?tab=support" replace />;
+    return <Offers />;
 }

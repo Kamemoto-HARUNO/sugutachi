@@ -260,7 +260,9 @@ export function ActiveUserBookingDock() {
     const isMessageScreen = /^\/(user|therapist)\/(?:messages(?:\/|$)|direct-messages(?:\/|$)|bookings\/[^/]+\/messages(?:\/|$))/.test(location.pathname);
     const isBookingScreen = /^\/(user|therapist)\/bookings(?:\/[^/]+)?\/?$/.test(location.pathname);
     const isSettingsScreen = /^\/user\/(?:service-addresses|profile|identity-verification)\/?$/.test(location.pathname) || /^\/therapist\/(?:menus|pricing)\/?$/.test(location.pathname);
-    const shouldShow = mode !== null && !isMessageScreen && !isBookingScreen && !isSettingsScreen;
+    // The user dashboard already refreshes and displays the active bookings.
+    const isUserDashboard = /^\/user\/dashboard\/?$/.test(location.pathname);
+    const shouldShow = mode !== null && !isUserDashboard && !isMessageScreen && !isBookingScreen && !isSettingsScreen;
 
     const loadItems = useCallback(async () => {
         if (!token || !shouldShow || !mode) {

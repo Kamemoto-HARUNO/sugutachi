@@ -1,4 +1,4 @@
-import { bookingTime } from './bookingTime';
+import { bookingStart, bookingTime } from './bookingTime';
 import { buildJstDateValue, formatJstDateValue } from './datetime';
 import type { BookingListRecord } from './types';
 
@@ -116,4 +116,34 @@ export function pendingReplies(bookings: BookingListRecord[], role: 'therapist' 
                 (role === 'therapist' ? !b.pending_adjustment_proposal : !!b.pending_adjustment_proposal),
         )
         .sort((a, b) => timestamp(a.request_expires_at) - timestamp(b.request_expires_at));
+}
+
+// Show time-sensitive confirmations separately from the nearest booking.
+export function dashboardBookings(bookings: BookingListRecord[]) {
+    const action: BookingListRecord[] = [];
+    const upcoming: BookingListRecord[] = [];
+    for (const booking of bookings) {
+        if (!matches(booking, 'active') && !matches(booking, 'requested')) continue;
+        if (
+            booking.pending_no_show_report?.reported_by_role === 'therapist' ||
+            booking.status === 'therapist_completed' ||
+            (booking.status === 'requested' && booking.pending_adjustment_proposal)
+        ) {
+            action.push(booking);
+        } else {
+            upcoming.push(booking);
+        }
+    }
+    const ongoing = (b: BookingListRecord) => ['in_progress', 'arrived', 'moving'].includes(b.status);
+    action.sort((a, b) => timestamp(a.request_expires_at) - timestamp(b.request_expires_at));
+    upcoming.sort(
+        (a, b) => Number(ongoing(b)) - Number(ongoing(a)) || timestamp(bookingStart(a)) - timestamp(bookingStart(b)),
+    );
+    const [next, ...remaining] = upcoming;
+    return {
+        action,
+        next,
+        activeCount: remaining.filter((b) => matches(b, 'active')).length,
+        requestCount: remaining.filter((b) => matches(b, 'requested')).length,
+    };
 }
