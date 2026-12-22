@@ -20,11 +20,40 @@ use App\Models\TherapistProfile;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class TherapistDiscoveryApiTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_favorites_show_the_first_approved_public_photo_with_a_working_file_url(): void
+    {
+        Storage::fake('local');
+        [$user, $address, $profile] = $this->createDiscoveryFixture();
+        $photo = $profile->photos()->sole();
+        $photo->update(['sort_order' => 2]);
+        Storage::disk('local')->put(Crypt::decryptString($photo->storage_key_encrypted), 'favorite-photo');
+        $photo->replicate()->fill(['sort_order' => 0, 'visibility' => ProfilePhoto::VISIBILITY_PRIVATE])->save();
+        $photo->replicate()->fill(['sort_order' => 1, 'status' => ProfilePhoto::STATUS_PENDING])->save();
+        $later = $photo->replicate()->fill(['sort_order' => 3]);
+        $later->save();
+
+        $this->withToken($user->createToken('api')->plainTextToken)
+            ->postJson("/api/therapists/{$profile->public_id}/favorite")->assertCreated();
+        $url = "/api/profile-photos/{$photo->id}/file";
+        $this->getJson("/api/therapists?service_address_id={$address->public_id}&menu_duration_minutes=60")
+            ->assertOk()->assertJsonPath('data.0.photos.0.url', $url);
+        $this->getJson('/api/me/favorite-therapists')
+            ->assertOk()->assertJsonPath('data.0.therapist.photo', ['sort_order' => 2, 'url' => $url]);
+        $this->assertSame('favorite-photo', $this->get($url)->assertOk()->streamedContent());
+
+        $photo->update(['visibility' => ProfilePhoto::VISIBILITY_PRIVATE]);
+        $later->update(['status' => ProfilePhoto::STATUS_REJECTED]);
+        $this->getJson('/api/me/favorite-therapists')
+            ->assertOk()->assertJsonPath('data.0.therapist.photo', null);
+        $this->get($url)->assertNotFound();
+    }
 
     public function test_user_can_immediately_undo_and_restore_a_favorite_without_repeat_notifications(): void
     {
