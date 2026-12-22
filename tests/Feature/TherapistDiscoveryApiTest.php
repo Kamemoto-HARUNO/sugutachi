@@ -10,9 +10,11 @@ use App\Models\FavoriteEventLog;
 use App\Models\IdentityVerification;
 use App\Models\ProfilePhoto;
 use App\Models\Review;
+use App\Models\RoleRelationship;
 use App\Models\ServiceAddress;
 use App\Models\TherapistAvailabilitySlot;
 use App\Models\TherapistBookingSetting;
+use App\Models\TherapistFavorite;
 use App\Models\TherapistLocation;
 use App\Models\TherapistMenu;
 use App\Models\TherapistPricingRule;
@@ -26,6 +28,63 @@ use Tests\TestCase;
 class TherapistDiscoveryApiTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_blocked_favorites_are_labelled_but_excluded_from_availability_and_online_notifications(): void
+    {
+        [$user, , $profile, , $cast] = $this->createDiscoveryFixture();
+        $cast->roleAssignments()->create(['role' => 'therapist', 'status' => 'active', 'granted_at' => now()]);
+        $profile->update(['is_online' => false]);
+        $profile->availabilitySlots()->create([
+            'public_id' => 'slot_block_test',
+            'start_at' => now()->addDay(),
+            'end_at' => now()->addDay()->addHour(),
+            'status' => TherapistAvailabilitySlot::STATUS_PUBLISHED,
+            'dispatch_base_type' => TherapistAvailabilitySlot::DISPATCH_BASE_TYPE_DEFAULT,
+        ]);
+        [$allowed, $userBlock, $oldCastBlock, $oldUserBlock, $inactive] = Account::factory()->count(5)->create()->all();
+        foreach ([$user, $allowed, $userBlock, $oldCastBlock, $oldUserBlock, $inactive] as $account) {
+            $account->userProfile()->updateOrCreate([], [
+                'profile_status' => 'active',
+                'favorite_notify_online' => true,
+                'favorite_notify_availability' => true,
+                'favorite_email_notifications_enabled' => true,
+            ]);
+            TherapistFavorite::create([
+                'user_account_id' => $account->id,
+                'therapist_account_id' => $cast->id,
+                'therapist_profile_id' => $profile->id,
+            ]);
+        }
+        $inactive->update(['status' => Account::STATUS_SUSPENDED]);
+        AccountBlock::create(['blocker_account_id' => $cast->id, 'blocked_account_id' => $oldCastBlock->id]);
+        AccountBlock::create(['blocker_account_id' => $oldUserBlock->id, 'blocked_account_id' => $cast->id]);
+        RoleRelationship::create(['public_id' => 'rel_user', 'user_account_id' => $userBlock->id, 'therapist_account_id' => $cast->id, 'user_blocked_at' => now()]);
+        // Blocking in the opposite pair of roles must not affect these notifications.
+        RoleRelationship::create(['public_id' => 'rel_reversed', 'user_account_id' => $cast->id, 'therapist_account_id' => $allowed->id, 'therapist_blocked_at' => now()]);
+        RoleRelationship::create(['public_id' => 'rel_cast', 'user_account_id' => $user->id, 'therapist_account_id' => $cast->id]);
+        $this->withToken($cast->createToken('api')->plainTextToken);
+        $base = '/api/me/therapist/availability-slots';
+        $block = '/api/therapist/relationships/rel_cast/block';
+        $this->getJson($base.'/favorite-notification-summary')->assertOk()->assertJsonPath('data.recipient_count', 2);
+        $this->postJson($block, ['confirm' => true])->assertOk();
+        $this->getJson($base.'/favorite-notification-summary')->assertOk()->assertJsonPath('data.recipient_count', 1);
+        $this->postJson($base.'/notify-favorites')->assertOk()->assertJsonPath('data.sent_count', 1);
+        $this->postJson('/api/me/therapist/online')->assertOk();
+        foreach (['favorite_therapist_online', 'favorite_therapist_availability'] as $type) {
+            $this->assertSame([$allowed->id], AppNotification::where('notification_type', $type)->pluck('account_id')->all());
+        }
+        $this->assertSame(2, FavoriteEventLog::where('user_account_id', $allowed->id)->count());
+        $this->assertSame(0, FavoriteEventLog::where('user_account_id', '!=', $allowed->id)->count());
+        $rows = collect($this->getJson('/api/me/therapist/favorites')->assertOk()->assertJsonCount(3, 'data')->json('data'))
+            ->keyBy('user.public_id');
+        $this->assertTrue($rows[$user->public_id]['blocked_by_me']);
+        $this->assertTrue($rows[$oldCastBlock->public_id]['blocked_by_me']);
+        $this->assertFalse($rows[$allowed->public_id]['blocked_by_me']);
+        $this->deleteJson($block)->assertOk();
+        $this->getJson($base.'/favorite-notification-summary')->assertOk()->assertJsonPath('data.recipient_count', 1);
+        $this->postJson($base.'/notify-favorites')->assertOk()->assertJsonPath('data.sent_count', 1);
+        $this->assertDatabaseHas('notifications', ['account_id' => $user->id, 'notification_type' => 'favorite_therapist_availability']);
+    }
 
     public function test_favorites_show_the_first_approved_public_photo_with_a_working_file_url(): void
     {

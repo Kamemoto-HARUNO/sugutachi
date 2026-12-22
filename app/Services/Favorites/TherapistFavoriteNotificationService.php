@@ -49,10 +49,9 @@ class TherapistFavoriteNotificationService
                     ->whereNull('last_online_notified_at')
                     ->orWhere('last_online_notified_at', '<=', now()->subMinutes(TherapistFavorite::ONLINE_NOTIFICATION_COOLDOWN_MINUTES));
             })
-            ->whereHas('userAccount.userProfile', fn (Builder $query) => $query->where('favorite_notify_online', true))
-            ->get();
+            ->whereHas('userAccount.userProfile', fn (Builder $query) => $query->where('favorite_notify_online', true));
 
-        foreach ($favorites as $favorite) {
+        foreach ($this->deliveryTargets($favorites) as $favorite) {
             $this->createNotification(
                 accountId: $favorite->user_account_id,
                 type: 'favorite_therapist_online',
@@ -82,9 +81,10 @@ class TherapistFavoriteNotificationService
             return 0;
         }
 
-        $favorites = $this->availabilityRecipients($profile)->get();
+        $favorites = $this->availabilityRecipients($profile);
+        $sent = 0;
 
-        foreach ($favorites as $favorite) {
+        foreach ($this->deliveryTargets($favorites) as $favorite) {
             $this->createNotification(
                 accountId: $favorite->user_account_id,
                 type: 'favorite_therapist_availability',
@@ -103,9 +103,10 @@ class TherapistFavoriteNotificationService
             $this->log($favorite, 'favorite_availability_notified', [
                 'availability_slot_public_id' => $slot->public_id,
             ]);
+            $sent++;
         }
 
-        return $favorites->count();
+        return $sent;
     }
 
     public function countAvailabilityRecipients(TherapistProfile $profile): int
@@ -142,14 +143,19 @@ class TherapistFavoriteNotificationService
     private function eligibleFavorites(TherapistProfile $profile): Builder
     {
         return TherapistFavorite::query()
-            ->where('therapist_profile_id', $profile->id)
-            ->whereHas('userAccount', fn (Builder $query) => $query
-                ->where('status', 'active')
-                ->whereDoesntHave('blockedAccounts', fn (Builder $blocked) => $blocked
-                    ->where('blocked_account_id', $profile->account_id))
-                ->whereDoesntHave('blockedByAccounts', fn (Builder $blockedBy) => $blockedBy
-                    ->where('blocker_account_id', $profile->account_id)))
+            ->registrantsFor($profile)
             ->whereHas('therapistProfile', fn (Builder $query) => $query->publiclyViewable());
+    }
+
+    private function deliveryTargets(Builder $recipients): iterable
+    {
+        // Email and push run synchronously. Recheck each recipient after earlier deliveries.
+        foreach ($recipients->pluck('therapist_favorites.id') as $id) {
+            $favorite = (clone $recipients)->find($id);
+            if ($favorite) {
+                yield $favorite;
+            }
+        }
     }
 
     private function createNotification(int $accountId, string $type, string $title, string $body, array $data): void

@@ -23,7 +23,7 @@ export function requestDeadline(value: string | null) {
     return formatJstDateTime(value, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
-function nextStep(booking: BookingListRecord, cast: boolean) {
+export function bookingNextStep(booking: BookingListRecord, cast: boolean) {
     if (booking.pending_no_show_report?.reported_by_role === 'therapist') {
         return cast ? '未着申告の返答を待っています' : '未着申告を確認する';
     }
@@ -61,7 +61,7 @@ export function BookingListItem({
     const detail = `/${role}/bookings/${booking.public_id}`;
     const request = booking.status === 'requested';
     const path = cast && request ? `/therapist/requests/${booking.public_id}${search}` : detail;
-    const step = nextStep(booking, cast);
+    const step = bookingNextStep(booking, cast);
     const deadline = request && requestDeadline(booking.request_expires_at);
     const inactive = ['completed', 'canceled', 'rejected', 'expired', 'payment_canceled', 'interrupted'].includes(
         booking.status,

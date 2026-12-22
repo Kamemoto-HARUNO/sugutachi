@@ -1,5 +1,6 @@
 import { FavoriteIcon } from '../components/discovery/FavoriteIcon';
 import { FavoritesError, FavoritesLayout } from '../components/discovery/FavoritesLayout';
+import { BlockedBadge } from '../components/messages/BlockedBadge';
 import { useFavoritesData } from '../hooks/useFavoritesData';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { formatJstDateTime } from '../lib/datetime';
@@ -42,7 +43,7 @@ export function TherapistFavoritesPage() {
                                 <span className="text-xs text-slate-600">追加日が新しい順</span>
                             </div>
                             <ul className="divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white px-4">
-                                {favorites.map(({ id, user, created_at }) => (
+                                {favorites.map(({ id, user, created_at, blocked_by_me }) => (
                                     <li key={id} className="flex items-center gap-3 py-4">
                                         <span
                                             aria-hidden="true"
@@ -50,9 +51,10 @@ export function TherapistFavoritesPage() {
                                         >
                                             {Array.from(user.display_name)[0]}
                                         </span>
-                                        <span className="min-w-0 flex-1 text-[15px] font-bold">
-                                            {user.display_name}
-                                        </span>
+                                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+                                            <span className="text-[15px] font-bold">{user.display_name}</span>
+                                            {blocked_by_me && <BlockedBadge />}
+                                        </div>
                                         <time
                                             dateTime={created_at}
                                             className="shrink-0 text-[13px] tabular-nums text-slate-600"
@@ -73,7 +75,7 @@ export function TherapistFavoritesPage() {
                         </p>
                     )}
                     <p className="px-1 text-xs leading-5 text-slate-600">
-                        ブロック関係にある利用者と停止中のアカウントは、人数と一覧に含まれません。
+                        ブロック済みの利用者も登録者数に含まれます。ブロック中は空き枠やオンライン受付開始の通知は届きません。
                     </p>
                 </>
             )}
