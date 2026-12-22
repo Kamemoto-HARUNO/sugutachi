@@ -1,5 +1,5 @@
 import { FavoriteIcon } from '../components/discovery/FavoriteIcon';
-import { FavoritesError, FavoritesLayout } from '../components/discovery/FavoritesLayout';
+import { ListLoadError, DashboardListLayout } from '../components/discovery/DashboardListLayout';
 import { BlockedBadge } from '../components/messages/BlockedBadge';
 import { useFavoritesData } from '../hooks/useFavoritesData';
 import { usePageTitle } from '../hooks/usePageTitle';
@@ -15,9 +15,9 @@ export function TherapistFavoritesPage() {
     } = useFavoritesData<TherapistFavoriteUserRecord[]>('/me/therapist/favorites');
 
     return (
-        <FavoritesLayout role="therapist">
+        <DashboardListLayout title="お気に入り登録者" role="therapist">
             {failed ? (
-                <FavoritesError retry={retry} />
+                <ListLoadError retry={retry} />
             ) : !favorites ? (
                 <p role="status" className="py-10 text-center text-slate-600">
                     読み込み中…
@@ -79,6 +79,6 @@ export function TherapistFavoritesPage() {
                     </p>
                 </>
             )}
-        </FavoritesLayout>
+        </DashboardListLayout>
     );
 }

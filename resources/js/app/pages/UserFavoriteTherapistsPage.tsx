@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { BookingIcon } from '../components/booking/BookingIcon';
 import { FavoriteIcon } from '../components/discovery/FavoriteIcon';
 import { FavoriteNotifications } from '../components/discovery/FavoriteNotifications';
-import { FavoritesError, FavoritesLayout } from '../components/discovery/FavoritesLayout';
+import { ListLoadError, DashboardListLayout } from '../components/discovery/DashboardListLayout';
 import { useAuth } from '../hooks/useAuth';
 import { useFavoritesData } from '../hooks/useFavoritesData';
 import { usePageTitle } from '../hooks/usePageTitle';
@@ -153,7 +153,7 @@ function FavoriteCard({ favorite, onChange }: { favorite: Favorite; onChange: (n
 
 function FavoriteList() {
     const { data, setData, failed, retry } = useFavoritesData<Favorite[]>('/me/favorite-therapists');
-    if (failed) return <FavoritesError retry={retry} />;
+    if (failed) return <ListLoadError retry={retry} />;
     if (!data)
         return (
             <p role="status" className="py-10 text-center text-slate-600">
@@ -220,7 +220,8 @@ export function UserFavoriteTherapistsPage() {
     }
 
     return (
-        <FavoritesLayout
+        <DashboardListLayout
+            title="お気に入り"
             role="user"
             action={
                 <button
@@ -239,6 +240,6 @@ export function UserFavoriteTherapistsPage() {
                 <FavoriteNotifications />
             </div>
             <FavoriteList />
-        </FavoritesLayout>
+        </DashboardListLayout>
     );
 }
