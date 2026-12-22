@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { LoadingScreen } from '../components/LoadingScreen';
 import { BookingIcon } from '../components/booking/BookingIcon';
 import { MenuEditor, MenuOrder } from '../components/therapist/MenuEditor';
@@ -14,6 +14,8 @@ const container = 'mx-auto w-full max-w-[720px] px-4 sm:px-6';
 
 export function TherapistMenusPage() {
     usePageTitle('メニュー');
+    const [params] = useSearchParams();
+    const fromOnboarding = params.get('from') === 'onboarding';
     const { token } = useAuth();
     const [profile, setProfile] = useState<TherapistProfileRecord | null>(null);
     const [editor, setEditor] = useState<'add' | 'order' | TherapistMenu | null>(null);
@@ -79,11 +81,11 @@ export function TherapistMenusPage() {
             <header className="shrink-0 border-b border-slate-200 bg-white">
                 <div className={container + ' grid min-h-15 grid-cols-[1fr_auto_1fr] items-center sm:min-h-17'}>
                     <Link
-                        to="/therapist/dashboard"
+                        to={fromOnboarding ? '/therapist/onboarding' : '/therapist/dashboard'}
                         className="flex min-h-11 items-center gap-1 justify-self-start text-[13px] font-semibold hover:underline sm:text-sm"
                     >
                         <BookingIcon name="back" />
-                        マイページ
+                        {fromOnboarding ? '公開準備' : 'マイページ'}
                     </Link>
                     <h1 className="text-base font-bold sm:text-lg">メニュー</h1>
                     {menus.length > 1 && (
