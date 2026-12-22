@@ -2,7 +2,6 @@
 
 namespace App\Http\Resources;
 
-use App\Models\DirectMessageThread;
 use App\Services\DirectMessages\ParticipantPresenter;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -20,8 +19,13 @@ class ReportResource extends JsonResource
 
         return [
             'public_id' => $this->public_id,
+            'reporter_role' => $reporterRole,
+            'blocked_by_me' => $this->whenHas('own_role_block', fn () => (bool) ($this->own_legacy_block || ($reporterRole && $this->own_role_block))),
+            'booking_start_at' => $this->booking?->is_on_demand
+                ? ($this->booking->accepted_at ?? $this->booking->created_at)
+                : ($this->booking?->scheduled_start_at ?? $this->booking?->requested_start_at),
             'booking_public_id' => $this->booking?->public_id,
-            'direct_message_thread_id' => $this->direct_message_thread_id ? DirectMessageThread::find($this->direct_message_thread_id)?->public_id : null,
+            'direct_message_thread_id' => $this->direct_message_thread_id ? $this->directMessageThread?->public_id : null,
             'source_booking_message' => $this->sourceBookingMessage ? [
                 'id' => $this->sourceBookingMessage->id,
                 'sender' => $this->sourceBookingMessage->sender && $this->booking ? $presenter->present($this->sourceBookingMessage->sender, $this->booking->messageParticipantRoleForAccountId($this->sourceBookingMessage->sender_account_id)) : null,

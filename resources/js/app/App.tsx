@@ -104,14 +104,14 @@ import { TherapistBookingReviewPage, UserBookingReviewPage } from './pages/UserB
 import { UserBookingQuotePage } from './pages/UserBookingQuotePage';
 import { UserBookingRequestPage } from './pages/UserBookingRequestPage';
 import { UserBookingRefundPage } from './pages/UserBookingRefundPage';
-import { TherapistBookingReportPage, UserBookingReportPage } from './pages/UserBookingReportPage';
+import { BookingReportPage } from './pages/BookingReportPage';
 import { UserBookingWaitingPage } from './pages/UserBookingWaitingPage';
 import { IdentityVerificationPage } from './pages/IdentityVerificationPage';
 import { BlocksPage } from './pages/BlocksPage';
 import { UserCampaignOffersPage } from './pages/UserCampaignOffersPage';
 import { UserFavoriteTherapistsPage } from './pages/UserFavoriteTherapistsPage';
 import { UserProfilePage } from './pages/UserProfilePage';
-import { UserReportsPage } from './pages/UserReportsPage';
+import { ReportsPage } from './pages/ReportsPage';
 import { UserServiceAddressesPage } from './pages/UserServiceAddressesPage';
 import { UserTherapistAvailabilityPage } from './pages/UserTherapistAvailabilityPage';
 import { UserTherapistDetailPage } from './pages/UserTherapistDetailPage';
@@ -197,6 +197,8 @@ function AppRoutes() {
                 <Route path="/user/profile" element={<UserProfilePage />} />
                 <Route path="/user/identity-verification" element={<IdentityVerificationPage role="user" />} />
                 <Route path="/user/service-addresses" element={<UserServiceAddressesPage />} />
+                <Route path="/user/reports" element={<ReportsPage key="user" role="user" />} />
+                <Route path="/user/bookings/:publicId/report" element={<BookingReportPage role="user" />} />
                 <Route path="/user/blocks" element={<BlocksPage key="user" role="user" />} />
                 <Route path="/user/favorites" element={<UserFavoriteTherapistsPage />} />
                 <Route path="/user/notifications" element={<NotificationsPage />} />
@@ -222,8 +224,6 @@ function AppRoutes() {
                     <Route path="bookings/:publicId/cancel" element={<UserBookingCancelPage />} />
                     <Route path="bookings/:publicId/no-show" element={<UserBookingNoShowPage />} />
                     <Route path="bookings/:publicId/refund" element={<UserBookingRefundPage />} />
-                    <Route path="bookings/:publicId/report" element={<UserBookingReportPage />} />
-                    <Route path="reports" element={<UserReportsPage />} />
                     <Route path="therapists/:publicId/travel-request" element={<UserTherapistTravelRequestPage />} />
                     {userPlaceholderRoutes
                         .filter(
@@ -275,6 +275,8 @@ function AppRoutes() {
                 <Route path="/therapist/availability" element={<TherapistAvailabilityPage />} />
                 <Route path="/therapist/menus" element={<TherapistMenusPage />} />
                 <Route path="/therapist/pricing" element={<TherapistPricingPage />} />
+                <Route path="/therapist/reports" element={<ReportsPage key="therapist" role="therapist" />} />
+                <Route path="/therapist/bookings/:publicId/report" element={<BookingReportPage role="therapist" />} />
                 <Route path="/therapist/blocks" element={<BlocksPage key="therapist" role="therapist" />} />
                 <Route path="/therapist/favorites" element={<TherapistFavoritesPage />} />
                 <Route path="/therapist/notifications" element={<NotificationsPage />} />
@@ -305,7 +307,6 @@ function AppRoutes() {
                     <Route path="bookings/:publicId/review" element={<TherapistBookingReviewPage />} />
                     <Route path="bookings/:publicId/interrupt" element={<TherapistBookingInterruptPage />} />
                     <Route path="bookings/:publicId/no-show" element={<TherapistBookingNoShowPage />} />
-                    <Route path="bookings/:publicId/report" element={<TherapistBookingReportPage />} />
                     <Route path="travel-requests" element={<TherapistTravelRequestsPage />} />
                     <Route path="travel-requests/:publicId" element={<TherapistTravelRequestsPage />} />
                     <Route path="payouts" element={<Navigate to="/therapist/balance" replace />} />

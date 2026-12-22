@@ -301,6 +301,7 @@ export interface UserProfileRecord {
 }
 
 export interface ReportAccountSummary {
+    avatar_url?: string | null;
     public_id: string;
     display_name: string | null;
     status: string | null;
@@ -318,6 +319,9 @@ export interface ReportSourceBookingMessage {
 }
 
 export interface ReportRecord {
+    reporter_role?: 'user' | 'therapist' | null;
+    booking_start_at?: string | null;
+    blocked_by_me?: boolean;
     reporter_profile?: ReportAccountSummary | null;
     target_profile?: ReportAccountSummary | null;
     direct_message_thread_id?: string | null;
@@ -1161,6 +1165,7 @@ export interface BookingQuoteRecord {
 }
 
 export interface BookingCounterparty {
+    avatar_url?: string | null;
     role: string;
     public_id: string;
     display_name: string | null;
