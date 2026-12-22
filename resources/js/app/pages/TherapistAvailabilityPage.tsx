@@ -942,6 +942,82 @@ const times = Array.from(
 );
 const dateOf = (value: string) => value.slice(0, 10);
 const shiftDate = (value: string, days: number) => addDaysToDateKey(dateOf(value), days) + value.slice(10);
+const earlyMorningTimes = times.filter((time) => time <= '06:00');
+
+function SlotDateTimeFields({
+    label,
+    value,
+    minDate,
+    start,
+    onChange,
+}: {
+    label: '開始' | '終了';
+    value: string;
+    minDate: string;
+    start?: string;
+    onChange: (value: string) => void;
+}) {
+    const date = dateOf(value);
+    const firstDay = start ? dateOf(start) : date;
+    const nextDay = addDaysToDateKey(firstDay, 1);
+    const earliest = start ? addMinutesToLocalValue(start, MIN_SLOT_DURATION_MINUTES) : '';
+    // Keep the date in each option so 00:00 and the following midnight are distinct.
+    const options = (day: string, choices: string[]) =>
+        choices.map((time) => {
+            const at = day + 'T' + time;
+            if (at < earliest && at !== value) return null;
+            return (
+                <option key={at} value={at}>
+                    {day === nextDay ? '翌 ' + time : time}
+                </option>
+            );
+        });
+
+    return (
+        <div className="grid grid-cols-2 gap-3">
+            <label className="min-w-0">
+                {label}日
+                <span className="relative mt-1.5 flex h-12 min-w-0 items-center justify-between gap-1 overflow-hidden rounded-xl border border-slate-300 bg-white px-2.5 text-base font-medium text-slate-900 focus-within:ring-2 focus-within:ring-emerald-700">
+                    <span aria-hidden="true" className="whitespace-nowrap tabular-nums">
+                        {date.replaceAll('-', '/')}
+                    </span>
+                    <BookingIcon name="calendar" className="size-4 text-slate-600" />
+                    <input
+                        type="date"
+                        aria-label={label + '日'}
+                        value={date}
+                        min={minDate}
+                        className="absolute inset-0 size-full min-w-0 max-w-full cursor-pointer bg-white opacity-0 focus-visible:opacity-100"
+                        onClick={(event) => {
+                            try {
+                                event.currentTarget.showPicker?.();
+                            } catch {
+                                // Browsers without showPicker still open their native date control.
+                            }
+                        }}
+                        onChange={(event) => {
+                            if (event.target.value) onChange(event.target.value + value.slice(10));
+                        }}
+                    />
+                </span>
+            </label>
+            <label className="min-w-0">
+                {label}時刻
+                <AvailabilitySelect aria-label={label + '時刻'} value={value} onChange={(e) => onChange(e.target.value)}>
+                    {date > nextDay ? (
+                        options(date, times)
+                    ) : (
+                        <>
+                            {options(firstDay, times)}
+                            {options(nextDay, start ? times : earlyMorningTimes)}
+                        </>
+                    )}
+                </AvailabilitySelect>
+            </label>
+        </div>
+    );
+}
+
 function period(draft: SlotDraft) {
     return (
         draft.start_at.slice(11) +
@@ -1748,17 +1824,15 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
                                     開始時刻から追加 <span className="font-normal">（あとで調整できます）</span>
                                 </p>
                                 <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
-                                    {quick
-                                        .filter((t) => t >= '09:00' || !quick.some((x) => x >= '09:00'))
-                                        .map((t) => (
-                                            <button
-                                                key={t}
-                                                onClick={() => begin(undefined, t)}
-                                                className="min-h-11 rounded-xl border border-[#c9e3d7] bg-[#f3faf6] text-sm font-bold text-[#21664e] tabular-nums hover:bg-emerald-100"
-                                            >
-                                                {t}
-                                            </button>
-                                        ))}
+                                    {quick.map((t) => (
+                                        <button
+                                            key={t}
+                                            onClick={() => begin(undefined, t)}
+                                            className="min-h-11 rounded-xl border border-[#c9e3d7] bg-[#f3faf6] text-sm font-bold text-[#21664e] tabular-nums hover:bg-emerald-100"
+                                        >
+                                            {t}
+                                        </button>
+                                    ))}
                                 </div>
                             </div>
                         )}
@@ -1881,45 +1955,24 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
                         </div>
                     }
                 >
-                    <div className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-3 text-sm font-bold">
-                        {(['開始', '終了'] as const).map((label, i) => {
-                            const value = i ? slotDraft.end_at : slotDraft.start_at;
-                            const change = (v: string) => {
-                                if (i) setSlotDraft({ ...slotDraft, end_at: v });
-                                else adjustStart(v);
-                            };
-                            return (
-                                <div key={label} className="contents">
-                                    <label className="min-w-0">
-                                        {label}日
-                                        <input
-                                            className={fieldClass}
-                                            type="date"
-                                            value={dateOf(value)}
-                                            min={i ? draftDate : today}
-                                            onChange={(e) => {
-                                                if (e.target.value) change(e.target.value + value.slice(10));
-                                            }}
-                                        />
-                                    </label>
-                                    <label className="min-w-0">
-                                        {label}時刻
-                                        <AvailabilitySelect
-                                            value={value.slice(11)}
-                                            onChange={(e) => change(dateOf(value) + 'T' + e.target.value)}
-                                        >
-                                            {times.map((t) => (
-                                                <option key={t}>{t}</option>
-                                            ))}
-                                        </AvailabilitySelect>
-                                    </label>
-                                </div>
-                            );
-                        })}
+                    <div className="space-y-3 text-sm font-bold">
+                        <SlotDateTimeFields
+                            label="開始"
+                            minDate={today}
+                            value={slotDraft.start_at}
+                            onChange={adjustStart}
+                        />
+                        <SlotDateTimeFields
+                            label="終了"
+                            minDate={draftDate}
+                            start={slotDraft.start_at}
+                            value={slotDraft.end_at}
+                            onChange={(end_at) => setSlotDraft({ ...slotDraft, end_at })}
+                        />
                     </div>
                     <div>
-                        <p className="mb-2 text-sm font-bold">
-                            枠の長さ　
+                        <p className="mb-2 flex flex-wrap items-center gap-2 text-sm font-bold">
+                            <span>枠の長さ</span>
                             <span className="text-[#21664e]">{minutes > 0 ? durationLabel(minutes) : '−'}</span>
                         </p>
                         <div className="grid grid-cols-4 gap-2">
@@ -1940,7 +1993,7 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
                             ))}
                         </div>
                         <p className="mt-2 text-xs text-slate-500">
-                            15分単位・最短60分。深夜は終了日を翌日に設定できます。
+                            15分単位・最短60分。「翌」を選ぶと日付も変わります。
                         </p>
                     </div>
                     {!existing && (
@@ -2053,11 +2106,13 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
                             </button>
                         </p>
                     )}
-                    <p className="rounded-xl bg-slate-50 p-3 text-xs leading-5 text-slate-600">
-                        公開エリア　
-                        {slotDraft.dispatch_base_type === 'default'
-                            ? normalizeAreaLabel(bookingSetting?.scheduled_base_location?.label, '基本拠点周辺')
-                            : normalizeAreaLabel(slotDraft.custom_dispatch_base_label, '枠専用拠点周辺')}
+                    <p className="flex flex-wrap gap-x-2 rounded-xl bg-slate-50 p-3 text-xs leading-5 text-slate-600">
+                        <span className="font-bold">公開エリア</span>
+                        <span>
+                            {slotDraft.dispatch_base_type === 'default'
+                                ? normalizeAreaLabel(bookingSetting?.scheduled_base_location?.label, '基本拠点周辺')
+                                : normalizeAreaLabel(slotDraft.custom_dispatch_base_label, '枠専用拠点周辺')}
+                        </span>
                     </p>
                 </Sheet>
             )}
