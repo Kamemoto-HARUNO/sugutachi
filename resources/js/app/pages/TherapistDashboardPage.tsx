@@ -19,7 +19,7 @@ const shortcuts = [
     ['menus', 'メニュー', 'menu'],
     ['pricing', '料金ルール', 'filter'],
     ['identity-verification', '本人確認', 'shield'],
-    ['favorites', 'お気に入り', 'bookmark'],
+    ['favorites', 'お気に入り登録者', 'bookmark'],
     ['settings', '各種設定', 'settings'],
 ] as const;
 
@@ -79,7 +79,7 @@ export function TherapistDashboardPage() {
                         <Link
                             key={path}
                             to={'/therapist/' + path}
-                            className="flex min-h-14 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-[13px] font-semibold hover:border-[#80b39f] sm:min-h-20 sm:flex-col sm:justify-center sm:text-sm"
+                            className="flex min-h-14 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-[13px] font-semibold hover:border-[#80b39f] max-[360px]:gap-1 max-[360px]:px-2 max-[360px]:text-xs sm:min-h-20 sm:flex-col sm:justify-center sm:text-sm"
                         >
                             <BookingIcon name={icon} className="size-5 text-[#21664e]" />
                             {label}

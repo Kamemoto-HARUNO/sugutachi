@@ -10,7 +10,7 @@ function category(type: string): Category {
     if (type === 'booking_message_received') return ['予約の連絡', 'message', 'bg-sky-50 text-sky-800'];
     if (type === 'direct_message_received' || type === 'dm_system_notice') return ['DM', 'message', 'bg-sky-50 text-sky-800'];
     if (type.startsWith('support_ticket_')) return ['サポート', 'support', 'bg-violet-50 text-violet-800'];
-    if (type.includes('favorite')) return ['お気に入り', 'bookmark', 'bg-amber-50 text-amber-800'];
+    if (type.includes('favorite')) return [type === 'therapist_favorite_added' ? 'お気に入り登録者' : 'お気に入り', 'bookmark', 'bg-amber-50 text-amber-800'];
     if (type.includes('refund') || type.startsWith('payout_')) return ['返金・出金', 'money', 'bg-amber-50 text-amber-800'];
     if (type.startsWith('booking_')) return ['予約', 'calendar', 'bg-emerald-50 text-emerald-800'];
     if (type.startsWith('travel_request_')) return ['出張リクエスト', 'pin', 'bg-teal-50 text-teal-800'];

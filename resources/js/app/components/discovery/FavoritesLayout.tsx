@@ -30,7 +30,7 @@ export function FavoritesLayout({
                         <span className="hidden min-[360px]:inline">マイページ</span>
                     </Link>
                     <h1 className="text-base font-bold sm:text-lg">
-                        {role === 'user' ? 'お気に入り' : 'お気に入り利用者'}
+                        {role === 'user' ? 'お気に入り' : 'お気に入り登録者'}
                     </h1>
                     {action}
                 </div>

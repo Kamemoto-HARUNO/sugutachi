@@ -6,7 +6,7 @@ import { formatJstDateTime } from '../lib/datetime';
 import type { TherapistFavoriteUserRecord } from '../lib/types';
 
 export function TherapistFavoritesPage() {
-    usePageTitle('お気に入り利用者');
+    usePageTitle('お気に入り登録者');
     const {
         data: favorites,
         failed,

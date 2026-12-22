@@ -26,7 +26,7 @@ export const therapistNavItems: NavItem[] = [
     { label: 'メニュー', to: '/therapist/menus' },
     { label: '料金', to: '/therapist/pricing' },
     { label: '空き枠', to: '/therapist/availability' },
-    { label: 'お気に入り', to: '/therapist/favorites' },
+    { label: 'お気に入り登録者', to: '/therapist/favorites' },
     { label: '拠点', to: '/therapist/bases' },
     { label: '予約管理', to: '/therapist/bookings' },
     { label: '売上', to: '/therapist/balance' },
