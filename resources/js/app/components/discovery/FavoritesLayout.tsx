@@ -1,0 +1,56 @@
+import type { ReactNode } from 'react';
+import { Link } from 'react-router-dom';
+import { BookingIcon } from '../booking/BookingIcon';
+
+export function FavoritesLayout({
+    role,
+    action,
+    children,
+}: {
+    role: 'user' | 'therapist';
+    action?: ReactNode;
+    children: ReactNode;
+}) {
+    const container = role === 'user' ? 'mx-auto max-w-3xl' : 'mx-auto max-w-2xl';
+    return (
+        <div className="min-h-[calc(100dvh-var(--mode-bar-height,0px))] bg-[#f5f6f7] text-sm text-[#17202b] [color-scheme:light] [overflow-wrap:anywhere]">
+            <header className="mode-sticky-header sticky z-20 border-b border-slate-200 bg-white">
+                <div
+                    className={
+                        container +
+                        ' grid min-h-15 grid-cols-[1fr_auto_1fr] items-center px-3 text-[13px] font-semibold sm:px-4 sm:text-sm'
+                    }
+                >
+                    <Link
+                        to={'/' + role + '/dashboard'}
+                        aria-label="マイページに戻る"
+                        className="flex min-h-11 min-w-11 items-center gap-1 justify-self-start hover:underline"
+                    >
+                        <BookingIcon name="back" />
+                        <span className="hidden min-[360px]:inline">マイページ</span>
+                    </Link>
+                    <h1 className="text-base font-bold sm:text-lg">
+                        {role === 'user' ? 'お気に入り' : 'お気に入り利用者'}
+                    </h1>
+                    {action}
+                </div>
+            </header>
+            <main className={container + ' space-y-4 px-3 pt-4 pb-28 sm:px-4'}>{children}</main>
+        </div>
+    );
+}
+
+export function FavoritesError({ retry }: { retry: () => void }) {
+    return (
+        <div role="alert" className="rounded-2xl border border-slate-200 bg-white p-5 text-center">
+            <p>読み込めませんでした。通信状況をご確認ください。</p>
+            <button
+                type="button"
+                onClick={retry}
+                className="mt-2 min-h-11 px-4 font-semibold underline underline-offset-4"
+            >
+                再読み込み
+            </button>
+        </div>
+    );
+}

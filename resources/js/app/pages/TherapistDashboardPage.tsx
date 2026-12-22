@@ -19,7 +19,7 @@ const shortcuts = [
     ['menus', 'メニュー', 'menu'],
     ['pricing', '料金ルール', 'filter'],
     ['identity-verification', '本人確認', 'shield'],
-    ['favorites', 'お気に入り', 'heart'],
+    ['favorites', 'お気に入り', 'bookmark'],
     ['settings', '各種設定', 'settings'],
 ] as const;
 

@@ -68,12 +68,29 @@ class TherapistFavoriteController extends Controller
 
     public function store(Request $request, TherapistProfile $therapistProfile): JsonResponse
     {
+        $request->validate(['undo_removal_id' => ['sometimes', 'integer', 'min:1']]);
+        $undoId = $request->integer('undo_removal_id');
         $profile = TherapistProfile::query()
             ->visibleTo($request->user())
             ->whereKey($therapistProfile->id)
             ->firstOrFail();
 
-        $favorite = DB::transaction(function () use ($request, $profile): TherapistFavorite {
+        $favorite = DB::transaction(function () use ($request, $profile, $undoId): TherapistFavorite {
+            $attributes = ['therapist_account_id' => $profile->account_id, 'last_action_at' => now()];
+            if ($undoId) {
+                // Only the latest removal for this user and profile can be undone.
+                $removal = FavoriteEventLog::query()
+                    ->where('user_account_id', $request->user()->id)
+                    ->where('therapist_profile_id', $profile->id)
+                    ->where('event_type', 'favorite_removed')
+                    ->latest('id')
+                    ->lockForUpdate()
+                    ->first();
+                abort_unless($removal?->id === $undoId && isset($removal->metadata_json['added_at']),
+                    409, 'お気に入りが変更されました。一覧を再読み込みしてください。');
+                $attributes['created_at'] = $removal->metadata_json['added_at'];
+            }
+
             $request->user()->roleAssignments()->firstOrCreate(
                 ['role' => 'user'],
                 ['status' => 'active', 'granted_at' => now()],
@@ -90,7 +107,7 @@ class TherapistFavoriteController extends Controller
 
             $favorite = TherapistFavorite::firstOrCreate(
                 ['user_account_id' => $request->user()->id, 'therapist_profile_id' => $profile->id],
-                ['therapist_account_id' => $profile->account_id, 'last_action_at' => now()],
+                $attributes,
             );
 
             if (! $favorite->wasRecentlyCreated) {
@@ -107,7 +124,7 @@ class TherapistFavoriteController extends Controller
             return $favorite;
         });
 
-        if ($favorite->wasRecentlyCreated) {
+        if ($favorite->wasRecentlyCreated && ! $undoId) {
             $this->notificationService->notifyFavoriteAdded($favorite);
         }
 
@@ -122,7 +139,7 @@ class TherapistFavoriteController extends Controller
 
     public function destroy(Request $request, TherapistProfile $therapistProfile): JsonResponse
     {
-        DB::transaction(function () use ($request, $therapistProfile): void {
+        $removalId = DB::transaction(function () use ($request, $therapistProfile): ?int {
             $favorite = TherapistFavorite::query()
                 ->where('user_account_id', $request->user()->id)
                 ->where('therapist_profile_id', $therapistProfile->id)
@@ -130,22 +147,26 @@ class TherapistFavoriteController extends Controller
                 ->first();
 
             if (! $favorite) {
-                return;
+                return null;
             }
 
-            FavoriteEventLog::create([
+            $removal = FavoriteEventLog::create([
                 'user_account_id' => $favorite->user_account_id,
                 'therapist_account_id' => $favorite->therapist_account_id,
                 'therapist_profile_id' => $favorite->therapist_profile_id,
                 'event_type' => 'favorite_removed',
+                'metadata_json' => ['added_at' => $favorite->getRawOriginal('created_at')],
             ]);
 
             $favorite->delete();
+
+            return $removal->id;
         });
 
         return response()->json([
             'data' => [
                 'is_favorited' => false,
+                'removal_id' => $removalId,
                 'favorite_count' => $therapistProfile->favorites()->count(),
                 'cooldown_until' => null,
             ],

@@ -195,6 +195,7 @@ function AppRoutes() {
                 <Route path="/user/profile" element={<UserProfilePage />} />
                 <Route path="/user/identity-verification" element={<IdentityVerificationPage role="user" />} />
                 <Route path="/user/service-addresses" element={<UserServiceAddressesPage />} />
+                <Route path="/user/favorites" element={<UserFavoriteTherapistsPage />} />
                 <Route path="/user/notifications" element={<NotificationsPage />} />
                 <Route path="/user/bookings" element={<BookingsPage role="user" />} />
                 <Route path="/user/bookings/:publicId" element={<BookingDetailRoute role="user" />} />
@@ -230,7 +231,6 @@ function AppRoutes() {
                         }
                     />
                     <Route path="offers" element={<UserCampaignOffersPage />} />
-                    <Route path="favorites" element={<UserFavoriteTherapistsPage />} />
                     <Route path="bookings/:publicId/review" element={<UserBookingReviewPage />} />
                     <Route path="bookings/:publicId/interrupt" element={<UserBookingInterruptPage />} />
                     <Route path="bookings/:publicId/cancel" element={<UserBookingCancelPage />} />
@@ -291,6 +291,7 @@ function AppRoutes() {
                 <Route path="/therapist/availability" element={<TherapistAvailabilityPage />} />
                 <Route path="/therapist/menus" element={<TherapistMenusPage />} />
                 <Route path="/therapist/pricing" element={<TherapistPricingPage />} />
+                <Route path="/therapist/favorites" element={<TherapistFavoritesPage />} />
                 <Route path="/therapist/notifications" element={<NotificationsPage />} />
                 <Route path="/therapist/bookings" element={<BookingsPage role="therapist" />} />
                 <Route path="/therapist/bookings/:publicId" element={<BookingDetailRoute role="therapist" />} />
@@ -313,7 +314,6 @@ function AppRoutes() {
                         index
                         element={<RoleEntryRedirect role="therapist" account={account} />}
                     />
-                    <Route path="favorites" element={<TherapistFavoritesPage />} />
                     <Route path="bases" element={<TherapistAvailabilityPage tab="bases" />} />
                     <Route path="requests" element={<Navigate to="/therapist/bookings?group=requested" replace />} />
                     <Route path="reviews" element={<TherapistReviewsPage />} />
@@ -327,7 +327,7 @@ function AppRoutes() {
                     <Route path="settings" element={<TherapistSettingsHubPage />} />
                     {therapistPlaceholderRoutes
                         .filter((route) => !['onboarding', 'identity-verification', 'stripe-connect', 'photos', 'profile', 'menus', 'pricing', 'availability', 'bases', 'requests', 'requests/:publicId', 'reviews', 'bookings', 'bookings/:publicId', 'bookings/:publicId/review', 'bookings/:publicId/interrupt', 'bookings/:publicId/no-show', 'bookings/:publicId/messages',
-                            'messages', 'direct-messages/new', 'direct-messages/:publicId', 'bookings/:publicId/report', 'travel-requests', 'travel-requests/:publicId', 'balance', 'payouts', 'settings'].includes(route.path))
+                            'messages', 'direct-messages/new', 'direct-messages/:publicId', 'bookings/:publicId/report', 'travel-requests', 'travel-requests/:publicId', 'balance', 'payouts', 'settings', 'favorites'].includes(route.path))
                         .map((route) => (
                         <Route
                             key={route.path}
