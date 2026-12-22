@@ -4,12 +4,14 @@ import {
     createContext,
     useCallback,
     useEffect,
+    useLayoutEffect,
     useMemo,
     useState,
     useRef,
     type PropsWithChildren,
 } from 'react';
-import { ApiError, apiRequest, unwrapData } from '../lib/api';
+import { SessionExpiredDialog } from '../components/account/SessionExpiredDialog';
+import { ApiError, apiRequest, onUnauthorized, unwrapData } from '../lib/api';
 import {
     getPreferredRole,
     hasActiveRole,
@@ -43,7 +45,7 @@ interface AuthContextValue {
     activeRole: RoleName | null;
     isAuthenticated: boolean;
     isBootstrapping: boolean;
-    login: (payload: LoginPayload) => Promise<Account>;
+    login: (payload: LoginPayload, targetRole?: RoleName) => Promise<void>;
     register: (payload: RegisterPayload) => Promise<Account>;
     addRole: (role: 'user' | 'therapist') => Promise<Account>;
     logout: () => Promise<void>;
@@ -78,22 +80,39 @@ export function AuthProvider({ children }: PropsWithChildren) {
     const [activeRole, setActiveRole] = useState<RoleName | null>(null);
     const [isBootstrapping, setIsBootstrapping] = useState(true);
     const selectedRoleRef = useRef<RoleName | null>(null);
+    const activeSession = useRef<{ token: string; accountId: string } | null>(null);
+    const [expiredFor, setExpiredFor] = useState<string | null>(null);
 
-    const clearSession = useCallback(() => {
+    const finishExpiry = useCallback(() => setExpiredFor(null), []);
+
+    const clearSession = useCallback((expectedToken?: string) => {
+        activeSession.current = null;
         clearDirectMessageDrafts();
         clearSupportDrafts();
         setToken(null);
         setAccount(null);
         setActiveRole(null);
         selectedRoleRef.current = null;
-        window.localStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
-        window.localStorage.removeItem(ACTIVE_ROLE_STORAGE_KEY);
+        // A different tab may already have saved a newer session.
+        if (!expectedToken || window.localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY) === expectedToken) {
+            window.localStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
+            window.localStorage.removeItem(ACTIVE_ROLE_STORAGE_KEY);
+        }
     }, []);
+
+    useLayoutEffect(() => onUnauthorized((requestToken) => {
+        // Only a previously authenticated session can expire. Ignore duplicates and late responses.
+        const current = activeSession.current;
+        if (!current || current.token !== requestToken) return;
+        clearSession(requestToken);
+        setExpiredFor(current.accountId);
+    }), [clearSession]);
 
     const applySession = useCallback(
         (nextToken: string, nextAccount: Account, preferredRole?: RoleName | null) => {
             const resolvedRole = resolveRole(nextAccount, preferredRole);
 
+            activeSession.current = { token: nextToken, accountId: nextAccount.public_id };
             setToken(nextToken);
             setAccount(nextAccount);
             setActiveRole(resolvedRole);
@@ -123,6 +142,8 @@ export function AuthProvider({ children }: PropsWithChildren) {
                 token: persistedToken,
             });
 
+            if (token && activeSession.current?.token !== token) return;
+            if (window.localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY) !== persistedToken) return;
             const nextAccount = unwrapData(payload);
             const legacyRole = window.localStorage.getItem(ACTIVE_ROLE_STORAGE_KEY);
             const hasScopedRole = window.localStorage.getItem(`${ACTIVE_ROLE_STORAGE_KEY}.${nextAccount.public_id}`);
@@ -130,7 +151,8 @@ export function AuthProvider({ children }: PropsWithChildren) {
             window.localStorage.removeItem(ACTIVE_ROLE_STORAGE_KEY);
         } catch (error) {
             if (error instanceof ApiError && error.status === 401) {
-                clearSession();
+                // Startup validation precedes the first authenticated render.
+                if (!token) clearSession(persistedToken);
                 return;
             }
 
@@ -139,6 +161,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
     }, [applySession, clearSession, token]);
 
     useEffect(() => {
+        if (!isBootstrapping) return;
         const persistedToken = window.localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY);
 
         if (!persistedToken) {
@@ -149,18 +172,21 @@ export function AuthProvider({ children }: PropsWithChildren) {
         void refreshAccount().finally(() => {
             setIsBootstrapping(false);
         });
-    }, [refreshAccount]);
+    }, [isBootstrapping, refreshAccount]);
 
     const login = useCallback(
-        async (payload: LoginPayload): Promise<Account> => {
+        async (payload: LoginPayload, targetRole?: RoleName): Promise<void> => {
             const response = await apiRequest<LoginResponse>('/auth/login', {
                 method: 'POST',
                 body: payload,
             });
 
-            applySession(response.access_token, response.account);
+            if (targetRole && !hasActiveRole(response.account, targetRole)) {
+                await apiRequest('/auth/logout', { method: 'POST', token: response.access_token });
+                throw new ApiError(403, 'このアカウントは指定された画面へアクセスできません。');
+            }
 
-            return response.account;
+            applySession(response.access_token, response.account, targetRole);
         },
         [applySession],
     );
@@ -182,6 +208,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
     const logout = useCallback(async () => {
         const currentToken = token ?? window.localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY);
         const currentAccountPublicId = account?.public_id ?? null;
+        activeSession.current = null;
 
         try {
             if (currentToken) {
@@ -191,8 +218,10 @@ export function AuthProvider({ children }: PropsWithChildren) {
                     token: currentToken,
                 });
             }
+        } catch (error) {
+            if (!(error instanceof ApiError && error.status === 401)) throw error;
         } finally {
-            clearSession();
+            clearSession(currentToken ?? undefined);
         }
     }, [account?.public_id, clearSession, token]);
 
@@ -210,6 +239,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
                 body: { role },
             });
 
+            if (activeSession.current?.token !== currentToken) throw new Error('ログイン状態が変わりました。');
             const nextAccount = unwrapData(payload);
 
             applySession(currentToken, nextAccount, role);
@@ -257,6 +287,10 @@ export function AuthProvider({ children }: PropsWithChildren) {
         }),
         [account, token, activeRole, isBootstrapping, login, register, addRole, logout, clearSession, refreshAccount, selectRole, hasRole],
     );
+
+    if (expiredFor) {
+        return <SessionExpiredDialog accountId={expiredFor} onLeave={finishExpiry} />;
+    }
 
     return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

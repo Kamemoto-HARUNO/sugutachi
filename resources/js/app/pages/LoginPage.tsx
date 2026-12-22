@@ -1,12 +1,11 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import { PasswordVisibilityToggleButton } from '../components/forms/PasswordVisibilityToggleButton';
 import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useToastOnMessage } from '../hooks/useToastOnMessage';
 import {
     getPostAuthPath,
-    hasActiveRole,
     sanitizeAppPath,
     type RoleName,
 } from '../lib/account';
@@ -18,6 +17,7 @@ interface LoginPageProps {
 
 interface LocationState {
     from?: string;
+    expiredFor?: string;
 }
 
 function resolveReturnTo(rawQueryValue: string | null, state: LocationState | null): string | null {
@@ -25,10 +25,9 @@ function resolveReturnTo(rawQueryValue: string | null, state: LocationState | nu
 }
 
 export function LoginPage({ targetRole }: LoginPageProps) {
-    const navigate = useNavigate();
     const location = useLocation();
     const [searchParams] = useSearchParams();
-    const { login, logout, selectRole } = useAuth();
+    const { account, activeRole, login } = useAuth();
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [isPasswordVisible, setIsPasswordVisible] = useState(false);
@@ -41,10 +40,18 @@ export function LoginPage({ targetRole }: LoginPageProps) {
         () => resolveReturnTo(searchParams.get('return_to'), locationState),
         [locationState, searchParams],
     );
-    const registerPath = returnTo ? `/register?return_to=${encodeURIComponent(returnTo)}` : '/register';
+    const registerPath = returnTo && !locationState?.expiredFor ? `/register?return_to=${encodeURIComponent(returnTo)}` : '/register';
 
     usePageTitle(title);
     useToastOnMessage(error, 'error');
+
+    if (account) {
+        const canReturn = locationState?.expiredFor
+            ? locationState.expiredFor === account.public_id
+            : targetRole !== 'admin';
+        const destination = (canReturn && returnTo) || getPostAuthPath(account, activeRole);
+        return <Navigate to={destination} replace />;
+    }
 
     const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
@@ -52,30 +59,7 @@ export function LoginPage({ targetRole }: LoginPageProps) {
         setIsSubmitting(true);
 
         try {
-            const account = await login({
-                email,
-                password,
-            });
-
-            if (targetRole && !hasActiveRole(account, targetRole)) {
-                await logout();
-                setError('このアカウントは指定された画面へアクセスできません。');
-                return;
-            }
-
-            const nextRole =
-                (targetRole && hasActiveRole(account, targetRole) ? targetRole : null);
-
-            if (nextRole) {
-                selectRole(nextRole);
-            }
-
-            navigate(
-                targetRole === 'admin'
-                    ? getPostAuthPath(account, targetRole)
-                    : (returnTo ?? getPostAuthPath(account, nextRole ?? targetRole)),
-                { replace: true },
-            );
+            await login({ email, password }, targetRole);
         } catch (requestError) {
             if (requestError instanceof ApiError) {
                 setError(getFieldError(requestError, 'email') ?? requestError.message);

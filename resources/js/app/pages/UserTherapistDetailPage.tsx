@@ -39,7 +39,7 @@ import {
     type BookingStartType,
     type DiscoverySort,
 } from '../lib/discovery';
-import { ApiError, apiRequest, unwrapData } from '../lib/api';
+import { ApiError, apiRequest, fetchWithSession, unwrapData } from '../lib/api';
 import { addDaysToJstDateValue, buildCurrentJstDateValue, formatJstDateTime } from '../lib/datetime';
 import type {
     ApiEnvelope,
@@ -185,12 +185,8 @@ async function fetchPrivatePhotoBlob(
     photoId: number,
     token: string,
 ): Promise<{ url: string; lockedUntil: string | null }> {
-    const response = await fetch(`/api/private-photo-sessions/${sessionToken}/photos/${photoId}/file`, {
-        headers: {
-            Accept: 'image/*',
-            Authorization: `Bearer ${token}`,
-        },
-        credentials: 'same-origin',
+    const response = await fetchWithSession(`/api/private-photo-sessions/${sessionToken}/photos/${photoId}/file`, token, {
+        headers: { Accept: 'image/*' },
     });
 
     if (!response.ok) {

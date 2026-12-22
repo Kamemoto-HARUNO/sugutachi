@@ -48,14 +48,32 @@ function firstErrorMessage(errors?: Record<string, string[]>): string | null {
     return null;
 }
 
+// Keep credentials inside the request layer and the auth provider, never in DOM events.
+type UnauthorizedHandler = (token: string) => void;
+let unauthorizedHandler: UnauthorizedHandler | undefined;
+
+export function onUnauthorized(handler: UnauthorizedHandler) {
+    unauthorizedHandler = handler;
+    return () => {
+        if (unauthorizedHandler === handler) unauthorizedHandler = undefined;
+    };
+}
+
+export async function fetchWithSession(url: string, token: string | null | undefined, init: RequestInit = {}) {
+    const headers = new Headers(init.headers);
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+
+    const response = await fetch(url, { ...init, headers, credentials: 'same-origin' });
+    if (response.status === 401 && token && !init.signal?.aborted) {
+        unauthorizedHandler?.(token);
+    }
+    return response;
+}
+
 export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
     const headers = new Headers({
         Accept: 'application/json',
     });
-
-    if (options.token) {
-        headers.set('Authorization', `Bearer ${options.token}`);
-    }
 
     let body: BodyInit | undefined;
 
@@ -68,12 +86,11 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
         }
     }
 
-    const response = await fetch(normalizeApiPath(path), {
+    const response = await fetchWithSession(normalizeApiPath(path), options.token, {
         method: options.method ?? 'GET',
         body,
         headers,
         signal: options.signal,
-        credentials: 'same-origin',
     });
 
     if (response.status === 204) {

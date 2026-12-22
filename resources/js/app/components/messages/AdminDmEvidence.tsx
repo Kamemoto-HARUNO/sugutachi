@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "../../hooks/useAuth";
-import { apiRequest } from "../../lib/api";
+import { apiRequest, fetchWithSession } from "../../lib/api";
 import { dmError } from "../../lib/directMessages";
 export function AdminDmEvidence({ reportId }: { reportId: string }) {
     const { token } = useAuth();
@@ -21,12 +21,10 @@ export function AdminDmEvidence({ reportId }: { reportId: string }) {
                 if (c.signal.aborted) return;
                 setBody(r.data.body);
                 if (r.data.has_image) {
-                    const res = await fetch(
+                    const res = await fetchWithSession(
                         `/api/admin/reports/${reportId}/dm-evidence?image=1`,
-                        {
-                            headers: { Authorization: `Bearer ${token}` },
-                            signal: c.signal,
-                        },
+                        token,
+                        { signal: c.signal },
                     );
                     if (!res.ok) throw new Error("画像を取得できません。");
                     const blob = await res.blob();
