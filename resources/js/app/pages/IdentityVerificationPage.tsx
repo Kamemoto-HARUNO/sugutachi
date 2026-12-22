@@ -306,12 +306,14 @@ export function IdentityVerificationPage({ role }: { role: 'user' | 'therapist' 
                                       : initialTitle}
                         </h2>
                         {rejected && record?.rejection_reason_code && (
-                            <p className="rounded-lg bg-amber-50 p-3 font-semibold text-amber-900">
-                                差し戻し理由　
-                                {record.rejection_reason_code === 'document_unclear'
-                                    ? '書類が不鮮明です。文字が読める写真を送ってください。'
-                                    : formatRejectionReason(record.rejection_reason_code)}
-                            </p>
+                            <div className="space-y-1.5 rounded-lg bg-amber-50 p-3 text-amber-900">
+                                <h3 className="font-bold">差し戻し理由</h3>
+                                <p className="font-normal leading-6">
+                                    {record.rejection_reason_code === 'document_unclear'
+                                        ? '書類が不鮮明です。文字が読める写真を送ってください。'
+                                        : formatRejectionReason(record.rejection_reason_code)}
+                                </p>
+                            </div>
                         )}
                         <p className="leading-6 text-slate-700">
                             {isCast && !record
