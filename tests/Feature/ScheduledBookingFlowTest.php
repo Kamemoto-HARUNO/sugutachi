@@ -71,6 +71,49 @@ class ScheduledBookingFlowTest extends TestCase
         ]);
     }
 
+    public function test_cast_can_publish_an_overnight_slot_and_a_user_can_book_after_midnight(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2030-01-05 10:00:00'));
+        [$user, $address] = $this->createUserWithServiceAddress('night');
+        [$profile, $menu] = $this->createScheduledTherapist($user, 'night');
+        $cast = $profile->account;
+        $cast->roleAssignments()->create(['role' => 'therapist', 'status' => 'active', 'granted_at' => now()]);
+        $start = CarbonImmutable::parse('2030-01-06 22:00', 'Asia/Tokyo')->utc();
+        $end = $start->addHours(5);
+        $slotId = $this->withToken($cast->createToken('api')->plainTextToken)
+            ->postJson('/api/me/therapist/availability-slots', [
+                'start_at' => $start->toJSON(),
+                'end_at' => $end->toJSON(),
+                'status' => 'published',
+                'dispatch_base_type' => 'default',
+            ])->assertCreated()->json('data.public_id');
+
+        $this->app['auth']->forgetGuards();
+        $token = $user->createToken('api')->plainTextToken;
+        $query = http_build_query([
+            'service_address_id' => $address->public_id,
+            'therapist_menu_id' => $menu->public_id,
+            'date' => '2030-01-07',
+            'calendar_days' => 1,
+            'calendar_timezone' => 'Asia/Tokyo',
+        ]);
+        $this->withToken($token)
+            ->getJson("/api/therapists/{$profile->public_id}/availability?{$query}")
+            ->assertOk()
+            ->assertJsonPath('data.calendar_dates.0.windows.0.availability_slot_id', $slotId)
+            ->assertJsonPath('data.calendar_dates.0.windows.0.is_bookable', true)
+            ->assertJsonPath('data.calendar_dates.0.windows.0.end_at', $end->toJSON());
+
+        $slot = TherapistAvailabilitySlot::where('public_id', $slotId)->firstOrFail();
+        $requested = $start->addHours(3);
+        $quoteId = $this->createScheduledQuote($token, $profile, $menu, $address, $slot, $requested);
+        $this->withToken($token)->postJson('/api/bookings', ['quote_id' => $quoteId])
+            ->assertCreated()
+            ->assertJsonPath('data.availability_slot_id', $slotId)
+            ->assertJsonPath('data.scheduled_start_at', fn (string $value) => CarbonImmutable::parse($value)->equalTo($requested))
+            ->assertJsonPath('data.scheduled_end_at', fn (string $value) => CarbonImmutable::parse($value)->equalTo($requested->addHour()));
+    }
+
     public function test_scheduled_booking_rejects_duplicate_pending_request_for_same_therapist(): void
     {
         $this->travelTo(CarbonImmutable::parse('2030-01-05 10:00:00'));
