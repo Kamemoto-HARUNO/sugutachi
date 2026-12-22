@@ -613,6 +613,7 @@ export interface TherapistSearchResult {
     walking_time_range: string | null;
     estimated_total_amount: number | null;
     favorite_count: number;
+    is_favorited: boolean;
     photos: PublicProfilePhoto[];
 }
 

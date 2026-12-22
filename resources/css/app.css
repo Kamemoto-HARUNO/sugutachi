@@ -232,3 +232,9 @@
 .mode-sticky-header { top: var(--mode-bar-height, 0px); }
 .mode-booking-header { top: calc(var(--mode-bar-height, 0px) + 1rem); }
 html { scroll-padding-top: calc(var(--mode-bar-height, 0px) + 1rem); }
+
+/* Keep the outer document from scrolling when the mobile toolbar makes 100vh taller than 100dvh. */
+body:has(.cast-detail-view),
+#app:has(.cast-detail-view) {
+    min-height: 0;
+}

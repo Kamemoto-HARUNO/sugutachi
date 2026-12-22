@@ -281,7 +281,7 @@ function ActivitySettings({ revision }: { revision: number }) {
                 <Setting
                     title="売上の受取設定"
                     icon="money"
-                    to="/therapist/stripe-connect"
+                    to="/therapist/stripe-connect?from=onboarding"
                     detail={payout && payoutSummary(payout)}
                 />
                 <Setting title="予定予約の空き枠" icon="calendar" to="/therapist/availability" detail={schedule} />

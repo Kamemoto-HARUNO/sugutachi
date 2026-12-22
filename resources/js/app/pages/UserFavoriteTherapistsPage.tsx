@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { FavoriteIcon } from '../components/discovery/FavoriteIcon';
 import { LoadingScreen } from '../components/LoadingScreen';
 import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
@@ -198,10 +199,8 @@ export function UserFavoriteTherapistsPage() {
                                 <p className="line-clamp-2 text-sm leading-6 text-[#68707a]">{favorite.therapist.bio_excerpt ?? 'プロフィール詳細を確認できます。'}</p>
                                 <p className="text-xs font-semibold text-[#48505a]">
                                     ★{favorite.therapist.rating_average.toFixed(1)}（{favorite.therapist.review_count}） / 
-                                    <span className="inline-flex items-center gap-1" aria-label={`保存${favorite.therapist.favorite_count}件`}>
-                                        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                            <path d="M6.5 4.75A2.25 2.25 0 0 1 8.75 2.5h6.5a2.25 2.25 0 0 1 2.25 2.25v16.1l-5.5-3.2-5.5 3.2V4.75Z" />
-                                        </svg>
+                                    <span className="inline-flex items-center gap-1" aria-label={`お気に入り${favorite.therapist.favorite_count}件`}>
+                                        <FavoriteIcon className="size-3.5" saved />
                                         {compactCount(favorite.therapist.favorite_count)}
                                     </span>
                                 </p>
