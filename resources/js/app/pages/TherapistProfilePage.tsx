@@ -111,7 +111,7 @@ function ProfileForm({
                     <span className="text-sm font-semibold">年齢</span>
                     {profile.age == null ? (
                         <Link
-                            to="/therapist/identity-verification"
+                            to="/therapist/identity-verification?from=profile"
                             className="flex min-h-11 items-center gap-1 font-semibold text-[#21664e]"
                         >
                             本人確認後に自動表示
@@ -182,6 +182,9 @@ function ProfileForm({
 export function TherapistProfilePage() {
     const { token } = useAuth();
     const { search, hash } = useLocation();
+    const fromOnboarding = new URLSearchParams(search).get('from') === 'onboarding';
+    const back = fromOnboarding ? '/therapist/onboarding' : '/therapist/dashboard';
+    const backLabel = fromOnboarding ? '公開準備へ戻る' : 'マイページへ';
     const photosOpen = hash === '#profile-photos';
     const [profile, setProfile] = useState<TherapistProfileRecord | null>(null);
     const [photos, setPhotos] = useState<SelfProfilePhotoSummary[]>([]);
@@ -210,7 +213,7 @@ export function TherapistProfilePage() {
 
     if (!profile || !token) {
         return (
-            <BookingFlowLayout title="プロフィール編集" back="/therapist/dashboard" backLabel="マイページへ">
+            <BookingFlowLayout title="プロフィール編集" back={back} backLabel={backLabel}>
                 {failed ? (
                     <div className="space-y-3 rounded-2xl bg-white p-4">
                         <p role="alert">プロフィールを取得できませんでした。</p>
@@ -254,8 +257,8 @@ export function TherapistProfilePage() {
     return (
         <BookingFlowLayout
             title="プロフィール編集"
-            back="/therapist/dashboard"
-            backLabel="マイページへ"
+            back={back}
+            backLabel={backLabel}
             extra={
                 profile.public_id && (
                     <Link

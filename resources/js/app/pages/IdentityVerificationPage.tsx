@@ -214,14 +214,22 @@ function VerificationForm({
     );
 }
 
-export function UserIdentityVerificationPage() {
+export function IdentityVerificationPage({ role }: { role: 'user' | 'therapist' }) {
+    const isCast = role === 'therapist';
     const { token, account, refreshAccount } = useAuth();
     const [params] = useSearchParams();
     const [record, setRecord] = useState<IdentityVerificationRecord | null>(null);
     const [loading, setLoading] = useState(true);
     const [failed, setFailed] = useState(false);
     const id = params.get('therapist_id');
-    const target = useMemo(() => account && verificationTarget(account.public_id, id), [account?.public_id, id]);
+    const accountId = account?.public_id;
+    const target = useMemo(
+        () => (!isCast && accountId ? verificationTarget(accountId, id) : null),
+        [isCast, accountId, id],
+    );
+    const backToSetup = isCast && params.get('from') !== 'profile';
+    const back = backToSetup ? '/therapist/onboarding' : id && target ? target.path : `/${role}/profile`;
+    const backLabel = backToSetup ? '公開準備へ戻る' : id && target ? 'キャストに戻る' : 'プロフィールへ戻る';
     usePageTitle('本人確認・年齢確認');
 
     useEffect(() => {
@@ -268,13 +276,10 @@ export function UserIdentityVerificationPage() {
         if (outOfSync) void refreshAccount().catch(() => {});
     }, [outOfSync, refreshAccount, record]);
 
+    const initialTitle = isCast ? '公開前の本人確認' : '予約前の本人確認';
     if (loading) return <LoadingScreen title="本人確認" message="審査状況を確認しています。" />;
     return (
-        <BookingFlowLayout
-            title="本人確認・年齢確認"
-            back={id && target ? target.path : '/user/profile'}
-            backLabel={id && target ? 'キャストに戻る' : 'プロフィールへ戻る'}
-        >
+        <BookingFlowLayout title="本人確認・年齢確認" back={back} backLabel={backLabel}>
             {failed ? (
                 <section className={panel}>
                     <p role="alert">審査状況を取得できませんでした。</p>
@@ -298,23 +303,39 @@ export function UserIdentityVerificationPage() {
                                     ? '再提出が必要です'
                                     : record
                                       ? '審査状況の確認'
-                                      : '予約前の本人確認'}
+                                      : initialTitle}
                         </h2>
                         {rejected && record?.rejection_reason_code && (
-                            <p className="rounded-lg bg-amber-50 p-3 font-semibold text-amber-900">
-                                差し戻し理由　
-                                {record.rejection_reason_code === 'document_unclear'
-                                    ? '書類が不鮮明です。文字が読める写真を送ってください。'
-                                    : formatRejectionReason(record.rejection_reason_code)}
-                            </p>
+                            <div className="space-y-1.5 rounded-lg bg-amber-50 p-3 text-amber-900">
+                                <h3 className="font-bold">差し戻し理由</h3>
+                                <p className="font-normal leading-6">
+                                    {record.rejection_reason_code === 'document_unclear'
+                                        ? '書類が不鮮明です。文字が読める写真を送ってください。'
+                                        : formatRejectionReason(record.rejection_reason_code)}
+                                </p>
+                            </div>
                         )}
-                        <p className="leading-6 text-slate-700">{message}</p>
+                        <p className="leading-6 text-slate-700">
+                            {isCast && !record
+                                ? 'プロフィールの公開には18歳以上の確認が必要です。本人確認書類と顔写真をご用意ください。'
+                                : isCast && approved
+                                  ? '公開名とメニューの設定状況を確認しましょう。'
+                                  : message}
+                        </p>
                         {(!record || rejected) && (
                             <p className="text-[13px] leading-5 text-slate-600">
-                                入力情報と写真は本人確認・年齢確認の審査にだけ使用します。提出後に運営が確認します。
+                                {isCast
+                                    ? '書類と顔写真は運営が確認します。プロフィールに画像は掲載されません。'
+                                    : '入力情報と写真は本人確認・年齢確認の審査にだけ使用します。提出後に運営が確認します。'}
                             </p>
                         )}
-                        {approved && (
+                        {isCast && (pending || approved) && (
+                            <Link className={primaryButton + ' mt-2 w-full'} to="/therapist/onboarding">
+                                {pending ? '審査中に公開準備を進める' : '公開準備を確認する'}
+                                <BookingIcon name="arrow" className="size-4" />
+                            </Link>
+                        )}
+                        {!isCast && approved && (
                             <Link
                                 className={primaryButton + ' mt-2 w-full'}
                                 to={target?.path ?? '/user/therapists'}
@@ -332,7 +353,7 @@ export function UserIdentityVerificationPage() {
                             </button>
                         )}
                         {record && !approved && !pending && !rejected && (
-                            <Link className={secondaryButton} to="/user/messages?tab=support">
+                            <Link className={secondaryButton} to={`/${role}/messages?tab=support`}>
                                 運営に問い合わせる
                             </Link>
                         )}
@@ -355,11 +376,11 @@ export function UserIdentityVerificationPage() {
                         </details>
                     )}
                     <div className="flex flex-wrap justify-center gap-x-6 font-semibold text-slate-600">
-                        <Link className="py-3" to="/user/profile">
+                        <Link className="py-3" to={`/${role}/profile`}>
                             プロフィールへ
                         </Link>
-                        <Link className="py-3" to="/user/bookings">
-                            予約一覧へ
+                        <Link className="py-3" to={isCast ? '/therapist/menus' : '/user/bookings'}>
+                            {isCast ? 'メニュー設定へ' : '予約一覧へ'}
                         </Link>
                     </div>
                 </>
