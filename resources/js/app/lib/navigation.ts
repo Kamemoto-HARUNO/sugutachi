@@ -17,7 +17,7 @@ export const userNavItems: NavItem[] = [
     { label: '予約', to: '/user/bookings' },
     { label: 'プロフィール', to: '/user/profile' },
     { label: '住所', to: '/user/service-addresses' },
-    { label: '通報', to: '/user/reports' },
+    { label: '通報履歴', to: '/user/reports' },
 ];
 
 export const therapistNavItems: NavItem[] = [
@@ -30,6 +30,7 @@ export const therapistNavItems: NavItem[] = [
     { label: '拠点', to: '/therapist/bases' },
     { label: '予約管理', to: '/therapist/bookings' },
     { label: '売上', to: '/therapist/balance' },
+    { label: '通報履歴', to: '/therapist/reports' },
     { label: '設定', to: '/therapist/settings' },
 ];
 

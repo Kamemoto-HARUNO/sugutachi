@@ -86,12 +86,27 @@ export function TherapistDashboardPage() {
                         </Link>
                     ))}
                 </nav>
-                <BannerPlacementSection placement="dashboard" />
-                <div className="flex flex-wrap items-center justify-center gap-x-4 text-[13px] font-semibold text-slate-600 sm:gap-x-6">
-                    <Link to="/therapist/blocks" className="flex min-h-11 items-center gap-1 hover:underline">
-                        <BookingIcon name="cancel" className="size-4" />
+                <nav
+                    aria-label="安全に関する設定"
+                    className="grid grid-cols-2 divide-x divide-slate-200 rounded-xl border border-slate-200 bg-white text-[13px] font-semibold"
+                >
+                    <Link
+                        to="/therapist/blocks"
+                        className="flex min-h-12 items-center justify-center gap-2 hover:underline"
+                    >
+                        <BookingIcon name="cancel" className="size-4 text-[#21664e]" />
                         ブロック管理
                     </Link>
+                    <Link
+                        to="/therapist/reports"
+                        className="flex min-h-12 items-center justify-center gap-2 hover:underline"
+                    >
+                        <BookingIcon name="flag" className="size-4 text-[#21664e]" />
+                        通報履歴
+                    </Link>
+                </nav>
+                <BannerPlacementSection placement="dashboard" />
+                <div className="flex items-center justify-center gap-6 text-[13px] font-semibold text-slate-600">
                     <Link to="/profile" className="flex min-h-11 items-center hover:underline">
                         アカウント設定
                     </Link>

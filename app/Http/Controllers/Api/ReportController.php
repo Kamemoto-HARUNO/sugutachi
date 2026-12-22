@@ -5,9 +5,13 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\ReportResource;
 use App\Models\Account;
+use App\Models\AccountBlock;
 use App\Models\Booking;
 use App\Models\Report;
+use App\Models\RoleRelationship;
+use App\Services\DirectMessages\RelationshipPolicy;
 use App\Services\Notifications\AdminNotificationService;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -17,6 +21,42 @@ use Illuminate\Validation\Rule;
 
 class ReportController extends Controller
 {
+    private function history(Request $request): Builder
+    {
+        $role = $request->validate(['role' => ['sometimes', 'required', 'in:user,therapist']])['role'] ?? null;
+        $actor = $request->user();
+        $query = Report::query()->where('reporter_account_id', $actor->id)
+            ->with(['booking', 'directMessageThread:id,public_id', 'sourceBookingMessage.sender', 'reporter', 'target']);
+        if (! $role) {
+            return $query; // Older clients load the account's entire history.
+        }
+
+        app(RelationshipPolicy::class)->authorizeRole($actor, $role);
+
+        // Older booking reports (including interruptions) have no explicit role.
+        // Keep unassigned pre-role reports in the original user history only.
+        $query->where(function (Builder $history) use ($role, $actor) {
+            $history->where('reporter_role', $role)
+                ->orWhere(fn (Builder $legacy) => $legacy->whereNull('reporter_role')
+                    ->whereHas('booking', fn (Builder $booking) => $booking->where($role.'_account_id', $actor->id)));
+            if ($role === 'user') {
+                $history->orWhere(fn (Builder $legacy) => $legacy->whereNull('reporter_role')->whereNull('booking_id'));
+            }
+        });
+
+        $other = $role === 'user' ? 'therapist' : 'user';
+
+        return $query->addSelect([
+            'own_role_block' => RoleRelationship::query()->select('id')
+                ->whereColumn($role.'_account_id', 'reports.reporter_account_id')
+                ->whereColumn($other.'_account_id', 'reports.target_account_id')
+                ->whereNotNull($role.'_blocked_at')->limit(1),
+            'own_legacy_block' => AccountBlock::query()->select('id')
+                ->whereColumn('blocker_account_id', 'reports.reporter_account_id')
+                ->whereColumn('blocked_account_id', 'reports.target_account_id')->limit(1),
+        ]);
+    }
+
     public function index(Request $request): AnonymousResourceCollection
     {
         $validated = $request->validate([
@@ -34,13 +74,12 @@ class ReportController extends Controller
             'direction' => ['nullable', Rule::in(['asc', 'desc'])],
         ]);
 
-        $actor = $request->user();
+        $history = $this->history($request);
+        $counts = (clone $history)->select('status')->selectRaw('count(*) as total')->groupBy('status')->pluck('total', 'status');
         $sort = $validated['sort'] ?? 'created_at';
         $direction = $validated['direction'] ?? 'desc';
 
-        $reports = Report::query()
-            ->with(['booking', 'sourceBookingMessage.sender', 'reporter', 'target'])
-            ->where('reporter_account_id', $actor->id)
+        $reports = $history
             ->when(
                 $validated['booking_id'] ?? null,
                 fn ($query, string $bookingPublicId) => $query->whereHas(
@@ -64,17 +103,9 @@ class ReportController extends Controller
 
         return ReportResource::collection($reports)->additional([
             'meta' => [
-                'total_count' => Report::query()
-                    ->where('reporter_account_id', $actor->id)
-                    ->count(),
-                'open_count' => Report::query()
-                    ->where('reporter_account_id', $actor->id)
-                    ->where('status', Report::STATUS_OPEN)
-                    ->count(),
-                'resolved_count' => Report::query()
-                    ->where('reporter_account_id', $actor->id)
-                    ->where('status', Report::STATUS_RESOLVED)
-                    ->count(),
+                'total_count' => $counts->sum(),
+                'open_count' => (int) ($counts[Report::STATUS_OPEN] ?? 0),
+                'resolved_count' => (int) ($counts[Report::STATUS_RESOLVED] ?? 0),
                 'filters' => [
                     'booking_id' => $validated['booking_id'] ?? null,
                     'target_account_id' => $validated['target_account_id'] ?? null,
@@ -93,6 +124,7 @@ class ReportController extends Controller
         $validated = $request->validate([
             'booking_id' => ['nullable', 'string', 'max:36'],
             'target_account_id' => ['nullable', 'string', 'max:36'],
+            'role' => ['sometimes', 'required', 'in:user,therapist'],
             'category' => ['required', 'string', 'max:100'],
             'severity' => ['nullable', 'string', 'in:low,medium,high,critical'],
             'detail' => ['nullable', 'string', 'max:2000'],
@@ -107,6 +139,10 @@ class ReportController extends Controller
 
         if ($booking) {
             $this->authorizeBookingParticipant($booking, $request->user());
+            if (isset($validated['role'])) {
+                app(RelationshipPolicy::class)->authorizeRole($request->user(), $validated['role']);
+                abort_unless($booking->messageParticipantRoleForAccountId($request->user()->id) === $validated['role'], 404);
+            }
             $this->assertReportTargetBelongsToBooking($booking, $target);
             $target ??= $booking->user_account_id === $request->user()->id ? $booking->therapistAccount : $booking->userAccount;
         }
@@ -147,9 +183,7 @@ class ReportController extends Controller
 
     public function show(Request $request, Report $report): ReportResource
     {
-        abort_unless($report->reporter_account_id === $request->user()->id, 404);
-
-        $report = $report->load(['booking', 'sourceBookingMessage.sender', 'reporter', 'target']);
+        $report = $this->history($request)->findOrFail($report->id);
         $report->setAttribute('include_detail', true);
 
         return new ReportResource($report);
