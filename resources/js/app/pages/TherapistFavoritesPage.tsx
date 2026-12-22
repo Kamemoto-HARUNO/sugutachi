@@ -1,5 +1,6 @@
 import { FavoriteIcon } from '../components/discovery/FavoriteIcon';
 import { FavoritesError, FavoritesLayout } from '../components/discovery/FavoritesLayout';
+import { BlockedBadge } from '../components/messages/BlockedBadge';
 import { useFavoritesData } from '../hooks/useFavoritesData';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { formatJstDateTime } from '../lib/datetime';
@@ -52,11 +53,7 @@ export function TherapistFavoritesPage() {
                                         </span>
                                         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
                                             <span className="text-[15px] font-bold">{user.display_name}</span>
-                                            {blocked_by_me && (
-                                                <span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700">
-                                                    ブロック済み
-                                                </span>
-                                            )}
+                                            {blocked_by_me && <BlockedBadge />}
                                         </div>
                                         <time
                                             dateTime={created_at}
