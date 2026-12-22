@@ -13,6 +13,16 @@ class TherapistFavoriteNotificationService
 {
     public function notifyFavoriteAdded(TherapistFavorite $favorite): void
     {
+        // Removing a favorite deletes its row. Only throttle the notification, using the last delivery.
+        if (FavoriteEventLog::query()
+            ->where('user_account_id', $favorite->user_account_id)
+            ->where('therapist_profile_id', $favorite->therapist_profile_id)
+            ->where('event_type', 'favorite_added')
+            ->where('created_at', '>', now()->subMinutes(TherapistFavorite::ADDED_NOTIFICATION_COOLDOWN_MINUTES))
+            ->exists()) {
+            return;
+        }
+
         $favorite->loadMissing('therapistProfile');
 
         $this->createNotification(

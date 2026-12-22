@@ -27,6 +27,7 @@ class PublicTherapistSearchResultResource extends JsonResource
             'walking_time_range' => data_get($this->resource, 'walking_time_range'),
             'estimated_total_amount' => data_get($this->resource, 'estimated_total_amount'),
             'favorite_count' => (int) data_get($this->resource, 'favorite_count', 0),
+            'is_favorited' => (bool) data_get($this->resource, 'is_favorited', false),
             'photos' => PublicProfilePhotoResource::collection(
                 Collection::make(data_get($this->resource, 'photos', []))
             ),

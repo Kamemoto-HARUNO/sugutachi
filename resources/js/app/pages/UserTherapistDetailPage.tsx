@@ -11,6 +11,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { BannerPlacementSection } from '../components/banners/BannerPlacementSection';
 import { BookingIcon } from '../components/booking/BookingIcon';
 import { AvailabilitySelect, primaryButton, secondaryButton } from '../components/booking/AvailabilityWeek';
+import { FavoriteIcon } from '../components/discovery/FavoriteIcon';
 import { AddressEditor } from '../components/location/AddressEditor';
 import { AddressPrivacyNotice } from '../components/location/AddressPrivacyNotice';
 import { BrandMark } from '../components/brand/BrandMark';
@@ -215,6 +216,12 @@ export function UserTherapistDetailPage() {
     const [isBootstrapping, setIsBootstrapping] = useState(true);
     const [isLoadingDetail, setIsLoadingDetail] = useState(false);
     const [isTogglingFavorite, setIsTogglingFavorite] = useState(false);
+    const [favoriteNotice, setFavoriteNotice] = useState('');
+    useEffect(() => {
+        if (!favoriteNotice) return;
+        const id = window.setTimeout(() => setFavoriteNotice(''), 2200);
+        return () => window.clearTimeout(id);
+    }, [favoriteNotice]);
     const [activePhotoIndex, setActivePhotoIndex] = useState(0);
     const [isPhotoModalOpen, setIsPhotoModalOpen] = useState(false);
     const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
@@ -900,6 +907,7 @@ export function UserTherapistDetailPage() {
         }
 
         setIsTogglingFavorite(true);
+        setFavoriteNotice('');
 
         try {
             const payload = await apiRequest<ApiEnvelope<{ is_favorited: boolean; favorite_count: number }>>(
@@ -920,7 +928,7 @@ export function UserTherapistDetailPage() {
                       }
                     : current,
             );
-            showSuccess(next.is_favorited ? 'お気に入りに追加しました。' : 'お気に入りから外しました。');
+            setFavoriteNotice(next.is_favorited ? 'お気に入りに追加しました' : 'お気に入りから外しました');
         } catch (requestError) {
             showError(requestError instanceof ApiError ? requestError.message : 'お気に入りの更新に失敗しました。');
         } finally {
@@ -1010,7 +1018,7 @@ export function UserTherapistDetailPage() {
     const linkClass = 'inline-flex min-h-11 items-center gap-1 text-sm font-bold text-[#21664e]';
     const registerPath = '/register?return_to=' + encodeURIComponent(detailReturnPath);
     const header = (
-        <header className="mode-sticky-header sticky z-30 border-b border-[#eae5dc] bg-white">
+        <header className="shrink-0 border-b border-[#eae5dc] bg-white">
             <div className={container + ' grid min-h-14 grid-cols-[1fr_auto_1fr] items-center text-[13px] font-bold'}>
                 <Link to={listPath} className="inline-flex min-h-11 items-center gap-1 justify-self-start">
                     <BookingIcon name="back" />
@@ -1181,7 +1189,7 @@ export function UserTherapistDetailPage() {
                         )}
                     </button>
                     <span className="flex items-center gap-1" aria-label={`お気に入り${profile.favorite_count}件`}>
-                        <BookingIcon name="heart" className="size-4" />
+                        <FavoriteIcon saved={profile.is_favorited} />
                         {formatFavoriteCount(profile.favorite_count)}
                     </span>
                     <span>キャンセル {profile.therapist_cancellation_count}回</span>
@@ -1365,13 +1373,13 @@ export function UserTherapistDetailPage() {
                         aria-pressed={profile.is_favorited}
                         aria-label={profile.is_favorited ? 'お気に入りから外す' : 'お気に入りに追加'}
                     >
-                        <BookingIcon
-                            name="heart"
-                            className={'size-5 ' + (profile.is_favorited ? 'fill-rose-500 text-rose-500' : '')}
-                        />
+                        <FavoriteIcon className="size-5" saved={profile.is_favorited} />
                     </button>
                 )}
             </div>
+            <span role="status" className="pointer-events-none absolute top-16 right-2.5 rounded-full bg-[#17202b]/90 px-3 py-2 text-xs font-semibold text-white empty:hidden">
+                {favoriteNotice}
+            </span>
             {photoCount > 1 && (
                 <>
                     {([-1, 1] as const).map((dir) => (
@@ -1477,97 +1485,108 @@ export function UserTherapistDetailPage() {
             </section>
             {!isSelfPreview && (
                 <p className="flex items-start gap-2 px-2 text-xs leading-5 text-slate-600">
-                    <BookingIcon name="heart" className="mt-0.5 size-4" />
-                    お気に入りに追加すると、オンラインになったときや空き枠が公開されたときに通知を受け取れます。
+                    <FavoriteIcon className="mt-0.5 size-4" saved={profile.is_favorited} />
+                    {profile.is_favorited ? (
+                        <Link className="font-semibold underline underline-offset-2" to="/user/favorites">
+                            お気に入りの通知設定を確認する
+                        </Link>
+                    ) : (
+                        'お気に入りに追加すると、オンラインになったときや空き枠が公開されたときに通知を受け取れます。'
+                    )}
                 </p>
             )}
         </div>
     );
     return (
-        <div className="min-h-screen bg-[#f7f5f0] pb-[calc(9rem+env(safe-area-inset-bottom))] text-[#17202b] [color-scheme:light] [overflow-wrap:anywhere]">
+        <div className="cast-detail-view flex h-[calc(100dvh-var(--mode-bar-height,0px))] flex-col overflow-hidden bg-[#f7f5f0] text-[#17202b] [color-scheme:light] [overflow-wrap:anywhere]">
             {header}
-            <main
-                className={
-                    container +
-                    ' flex max-w-[660px] flex-col gap-3 pt-3 lg:grid lg:max-w-[1040px] lg:grid-cols-[1fr_1fr] lg:items-start lg:gap-5 lg:pt-5'
-                }
+            <div
+                key={profile.public_id}
+                className={`min-h-0 flex-1 overscroll-y-contain pb-4 ${modalActive ? 'overflow-hidden' : 'overflow-y-auto'}`}
             >
-                <div className="contents lg:block lg:min-w-0 lg:space-y-4">
-                    {gallery}
-                    {profile.bio?.trim() && (
-                        <div className={panel + ' order-2'}>
-                            <ProfileIntro key={profile.public_id} bio={profile.bio} />
-                        </div>
-                    )}
-                    <div className="order-4">{about}</div>
-                </div>
-                <div className="contents lg:block lg:min-w-0">{aside}</div>
-            </main>
-            <BannerPlacementSection placement="therapist_detail" className="mt-6" />
-            <footer
-                className={
-                    container +
-                    ' mt-6 flex flex-wrap items-center justify-center gap-x-5 text-xs font-medium text-slate-600 [&_a]:inline-flex [&_a]:min-h-11 [&_a]:items-center'
-                }
-            >
-                {!isAuthenticated ? (
-                    <Link to={registerPath} className="font-bold text-[#21664e]">
-                        無料会員登録
-                    </Link>
-                ) : (
-                    <Link to="/role-select">利用モードを管理</Link>
-                )}
-                <Link to="/first-time">はじめての方へ</Link>
-                <Link to="/help">ヘルプ</Link>
-                <Link to="/privacy">プライバシーポリシー</Link>
-                <Link to="/terms">利用規約</Link>
-                <Link to="/commerce">特商法に基づく表記</Link>
-            </footer>
-            {!modalActive && (
-                <div className="fixed inset-x-0 bottom-0 z-30 border-t border-[#e8e4db] bg-white pt-2.5 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-[0_-4px_20px_#17202b08]">
-                    <div className={container + ' flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between'}>
-                        {shortNotice ? (
-                            <p className="text-center text-xs font-medium text-slate-700">{shortNotice}</p>
-                        ) : (
-                            selectedMenu && (
-                                <div
-                                    aria-live="polite"
-                                    className="flex min-w-0 items-center justify-between gap-3 px-0.5 text-xs sm:text-sm"
-                                >
-                                    <span className="truncate font-semibold">{selectedMenu.name}</span>
-                                    <span className="inline-flex shrink-0 items-baseline gap-2 text-slate-600">
-                                        最短{getMenuMinimumDurationMinutes(selectedMenu)}分
-                                        <strong className="text-sm text-[#18533f]">
-                                            {minimumMenuPrice(selectedMenu)}
-                                        </strong>
-                                    </span>
-                                </div>
-                            )
+                <main
+                    className={
+                        container +
+                        ' flex max-w-[660px] flex-col gap-3 pt-3 lg:grid lg:max-w-[1040px] lg:grid-cols-[1fr_1fr] lg:items-start lg:gap-5 lg:pt-5'
+                    }
+                >
+                    <div className="contents lg:block lg:min-w-0 lg:space-y-4">
+                        {gallery}
+                        {profile.bio?.trim() && (
+                            <div className={panel + ' order-2'}>
+                                <ProfileIntro key={profile.public_id} bio={profile.bio} />
+                            </div>
                         )}
-                        <div className="flex gap-2 lg:w-[46%] lg:shrink-0">
-                            {showDM && (
-                                <Link
-                                    className={secondaryButton + ' min-w-[24%] border-[#c7d9d0] text-[#21664e]'}
-                                    to={authPath(dmPath)}
-                                    aria-label={profile.existing_direct_message_id ? 'DMを開く' : '予約前に質問する'}
-                                    onClick={
-                                        needsUserMode
-                                            ? (e) => {
-                                                  e.preventDefault();
-                                                  requestUserMode('DM', dmPath);
-                                              }
-                                            : undefined
-                                    }
-                                >
-                                    <BookingIcon name="message" className="size-[18px]" />
-                                    {profile.existing_direct_message_id ? 'DM' : '質問する'}
-                                </Link>
-                            )}
-                            {mainAction()}
-                        </div>
+                        <div className="order-4">{about}</div>
+                    </div>
+                    <div className="contents lg:block lg:min-w-0">{aside}</div>
+                </main>
+                <BannerPlacementSection placement="therapist_detail" className="mt-6" />
+                <footer
+                    className={
+                        container +
+                        ' mt-6 flex flex-wrap items-center justify-center gap-x-5 text-xs font-medium text-slate-600 [&_a]:inline-flex [&_a]:min-h-11 [&_a]:items-center'
+                    }
+                >
+                    {!isAuthenticated ? (
+                        <Link to={registerPath} className="font-bold text-[#21664e]">
+                            無料会員登録
+                        </Link>
+                    ) : (
+                        <Link to="/role-select">利用モードを管理</Link>
+                    )}
+                    <Link to="/first-time">はじめての方へ</Link>
+                    <Link to="/help">ヘルプ</Link>
+                    <Link to="/privacy">プライバシーポリシー</Link>
+                    <Link to="/terms">利用規約</Link>
+                    <Link to="/commerce">特商法に基づく表記</Link>
+                </footer>
+            </div>
+            <div
+                className={`shrink-0 border-t border-[#e8e4db] bg-white pt-2.5 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-[0_-4px_20px_#17202b08] ${modalActive ? 'invisible' : ''}`}
+            >
+                <div className={container + ' flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between'}>
+                    {shortNotice ? (
+                        <p className="text-center text-xs font-medium text-slate-700">{shortNotice}</p>
+                    ) : (
+                        selectedMenu && (
+                            <div
+                                aria-live="polite"
+                                className="flex min-w-0 items-center justify-between gap-3 px-0.5 text-xs sm:text-sm"
+                            >
+                                <span className="truncate font-semibold">{selectedMenu.name}</span>
+                                <span className="inline-flex shrink-0 items-baseline gap-2 text-slate-600">
+                                    最短{getMenuMinimumDurationMinutes(selectedMenu)}分
+                                    <strong className="text-sm text-[#18533f]">
+                                        {minimumMenuPrice(selectedMenu)}
+                                    </strong>
+                                </span>
+                            </div>
+                        )
+                    )}
+                    <div className="flex gap-2 lg:w-[46%] lg:shrink-0">
+                        {showDM && (
+                            <Link
+                                className={secondaryButton + ' min-w-[24%] border-[#c7d9d0] text-[#21664e]'}
+                                to={authPath(dmPath)}
+                                aria-label={profile.existing_direct_message_id ? 'DMを開く' : '予約前に質問する'}
+                                onClick={
+                                    needsUserMode
+                                        ? (e) => {
+                                              e.preventDefault();
+                                              requestUserMode('DM', dmPath);
+                                          }
+                                        : undefined
+                                }
+                            >
+                                <BookingIcon name="message" className="size-[18px]" />
+                                {profile.existing_direct_message_id ? 'DM' : '質問する'}
+                            </Link>
+                        )}
+                        {mainAction()}
                     </div>
                 </div>
-            )}
+            </div>
             {editor === 'notice' && canUseUserFlows && (
                 <AddressPrivacyNotice cancel={() => setEditor(null)} proceed={() => setEditor('add')} />
             )}

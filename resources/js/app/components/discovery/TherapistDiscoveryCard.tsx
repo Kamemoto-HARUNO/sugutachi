@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { FavoriteIcon } from './FavoriteIcon';
 import { buildEstimatedPriceLabel, formatTravelTimeEstimate } from '../../lib/discovery';
 
 interface TherapistDiscoveryCardProps {
@@ -108,10 +109,8 @@ function CardBody({
 
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-[#68707a]">
                             <span>{buildMetaLine(reviewCount, ratingAverage)}</span>
-                            <span className="inline-flex items-center gap-1 font-semibold text-[#17202b]" aria-label={`保存${favoriteCount}件`}>
-                                <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                    <path d="M6.5 4.75A2.25 2.25 0 0 1 8.75 2.5h6.5a2.25 2.25 0 0 1 2.25 2.25v16.1l-5.5-3.2-5.5 3.2V4.75Z" />
-                                </svg>
+                            <span className="inline-flex items-center gap-1 font-semibold text-[#17202b]" aria-label={`お気に入り${favoriteCount}件`}>
+                                <FavoriteIcon />
                                 {formatFavoriteCount(favoriteCount)}
                             </span>
                             {shouldShowTravelTime ? (

@@ -73,14 +73,7 @@ class TherapistFavoriteController extends Controller
             ->whereKey($therapistProfile->id)
             ->firstOrFail();
 
-        $existing = TherapistFavorite::query()
-            ->where('user_account_id', $request->user()->id)
-            ->where('therapist_profile_id', $profile->id)
-            ->first();
-
-        $this->abortIfCoolingDown($request->user()->id, $profile->id, $existing);
-
-        $favorite = DB::transaction(function () use ($request, $profile, $existing): TherapistFavorite {
+        $favorite = DB::transaction(function () use ($request, $profile): TherapistFavorite {
             $request->user()->roleAssignments()->firstOrCreate(
                 ['role' => 'user'],
                 ['status' => 'active', 'granted_at' => now()],
@@ -95,13 +88,14 @@ class TherapistFavoriteController extends Controller
                 ],
             );
 
-            $favorite = $existing ?? new TherapistFavorite([
-                'user_account_id' => $request->user()->id,
-                'therapist_account_id' => $profile->account_id,
-                'therapist_profile_id' => $profile->id,
-            ]);
+            $favorite = TherapistFavorite::firstOrCreate(
+                ['user_account_id' => $request->user()->id, 'therapist_profile_id' => $profile->id],
+                ['therapist_account_id' => $profile->account_id, 'last_action_at' => now()],
+            );
 
-            $favorite->forceFill(['last_action_at' => now()])->save();
+            if (! $favorite->wasRecentlyCreated) {
+                return $favorite;
+            }
 
             FavoriteEventLog::create([
                 'user_account_id' => $favorite->user_account_id,
@@ -110,10 +104,10 @@ class TherapistFavoriteController extends Controller
                 'event_type' => 'favorite_created',
             ]);
 
-            return $favorite->refresh();
+            return $favorite;
         });
 
-        if (! $existing) {
+        if ($favorite->wasRecentlyCreated) {
             $this->notificationService->notifyFavoriteAdded($favorite);
         }
 
@@ -121,21 +115,24 @@ class TherapistFavoriteController extends Controller
             'data' => [
                 'is_favorited' => true,
                 'favorite_count' => $profile->favorites()->count(),
-                'cooldown_until' => $favorite->last_action_at?->copy()->addMinutes(TherapistFavorite::ACTION_COOLDOWN_MINUTES)?->toJSON(),
+                'cooldown_until' => null,
             ],
         ], 201);
     }
 
     public function destroy(Request $request, TherapistProfile $therapistProfile): JsonResponse
     {
-        $favorite = TherapistFavorite::query()
-            ->where('user_account_id', $request->user()->id)
-            ->where('therapist_profile_id', $therapistProfile->id)
-            ->first();
+        DB::transaction(function () use ($request, $therapistProfile): void {
+            $favorite = TherapistFavorite::query()
+                ->where('user_account_id', $request->user()->id)
+                ->where('therapist_profile_id', $therapistProfile->id)
+                ->lockForUpdate()
+                ->first();
 
-        $this->abortIfCoolingDown($request->user()->id, $therapistProfile->id, $favorite);
+            if (! $favorite) {
+                return;
+            }
 
-        if ($favorite) {
             FavoriteEventLog::create([
                 'user_account_id' => $favorite->user_account_id,
                 'therapist_account_id' => $favorite->therapist_account_id,
@@ -144,38 +141,14 @@ class TherapistFavoriteController extends Controller
             ]);
 
             $favorite->delete();
-        }
+        });
 
         return response()->json([
             'data' => [
                 'is_favorited' => false,
                 'favorite_count' => $therapistProfile->favorites()->count(),
-                'cooldown_until' => now()->addMinutes(TherapistFavorite::ACTION_COOLDOWN_MINUTES)->toJSON(),
+                'cooldown_until' => null,
             ],
         ]);
-    }
-
-    private function abortIfCoolingDown(int $userAccountId, int $therapistProfileId, ?TherapistFavorite $favorite): void
-    {
-        $lastActionAt = $favorite?->last_action_at
-            ?? FavoriteEventLog::query()
-                ->where('user_account_id', $userAccountId)
-                ->where('therapist_profile_id', $therapistProfileId)
-                ->whereIn('event_type', ['favorite_created', 'favorite_removed'])
-                ->latest()
-                ->value('created_at');
-
-        if (! $lastActionAt) {
-            return;
-        }
-
-        $cooldownUntil = \Illuminate\Support\Carbon::parse($lastActionAt)
-            ->addMinutes(TherapistFavorite::ACTION_COOLDOWN_MINUTES);
-
-        abort_if(
-            $cooldownUntil->isFuture(),
-            429,
-            'お気に入りの追加・解除は少し時間をおいてから実行してください。'
-        );
     }
 }
