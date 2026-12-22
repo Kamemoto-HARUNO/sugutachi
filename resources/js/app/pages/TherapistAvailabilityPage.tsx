@@ -1473,12 +1473,12 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
 
             await reload();
             setPublished(false);
-            showSuccess(`${result.sent_count}件のお気に入り利用者に空き枠通知を送信しました。`);
+            showSuccess(`お気に入り登録者${result.sent_count}人に空き枠通知を送信しました。`);
         } catch (requestError) {
             const message =
                 requestError instanceof ApiError
                     ? requestError.message
-                    : 'お気に入り利用者への通知送信に失敗しました。';
+                    : 'お気に入り登録者への通知送信に失敗しました。';
 
             showError(message);
         } finally {

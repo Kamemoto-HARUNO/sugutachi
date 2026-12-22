@@ -1,214 +1,244 @@
-import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { BookingIcon } from '../components/booking/BookingIcon';
 import { FavoriteIcon } from '../components/discovery/FavoriteIcon';
-import { LoadingScreen } from '../components/LoadingScreen';
+import { FavoriteNotifications } from '../components/discovery/FavoriteNotifications';
+import { FavoritesError, FavoritesLayout } from '../components/discovery/FavoritesLayout';
 import { useAuth } from '../hooks/useAuth';
+import { useFavoritesData } from '../hooks/useFavoritesData';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useToast } from '../hooks/useToast';
 import { ApiError, apiRequest, unwrapData } from '../lib/api';
-import type { ApiEnvelope, FavoriteTherapistRecord, UserProfileRecord } from '../lib/types';
+import type { ApiEnvelope, FavoriteTherapistRecord } from '../lib/types';
 
-function compactCount(value: number): string {
-    return value >= 1000 ? `${Math.floor(value / 100) / 10}k` : String(value);
-}
+type Favorite = FavoriteTherapistRecord & { removalId?: number };
+type Result = { is_favorited: boolean; favorite_count: number; removal_id?: number | null };
 
-interface FavoriteNotificationSwitchProps {
-    checked: boolean;
-    description: string;
-    disabled: boolean;
-    label: string;
-    onChange: (checked: boolean) => void;
-}
+function FavoriteCard({ favorite, onChange }: { favorite: Favorite; onChange: (next: Favorite | null) => void }) {
+    const { token } = useAuth();
+    const { showError } = useToast();
+    const [pending, setPending] = useState(false);
+    const [photoFailed, setPhotoFailed] = useState(false);
+    const { therapist, removalId } = favorite;
+    const { public_name: name, public_id: id, is_online: online, photo } = therapist;
 
-function FavoriteNotificationSwitch({
-    checked,
-    description,
-    disabled,
-    label,
-    onChange,
-}: FavoriteNotificationSwitchProps) {
+    async function toggle() {
+        if (!token || pending) return;
+        setPending(true);
+        try {
+            const response = await apiRequest<ApiEnvelope<Result>>('/therapists/' + id + '/favorite', {
+                token,
+                method: removalId ? 'POST' : 'DELETE',
+                body: removalId ? { undo_removal_id: removalId } : undefined,
+            });
+            const result = unwrapData(response);
+            if (result.is_favorited) {
+                onChange({
+                    ...favorite,
+                    removalId: undefined,
+                    therapist: { ...therapist, favorite_count: result.favorite_count },
+                });
+            } else {
+                onChange(result.removal_id ? { ...favorite, removalId: result.removal_id } : null);
+            }
+        } catch (error) {
+            showError(error instanceof ApiError ? error.message : 'お気に入りの更新に失敗しました。');
+        } finally {
+            setPending(false);
+        }
+    }
+
     return (
-        <label className="flex items-center justify-between gap-4 py-3">
-            <span className="min-w-0">
-                <span className="block text-sm font-semibold text-[#17202b]">{label}</span>
-                <span className="mt-1 block text-xs leading-5 text-[#68707a]">{description}</span>
-            </span>
-            <span className="relative inline-flex shrink-0 items-center">
-                <input
-                    type="checkbox"
-                    checked={checked}
-                    disabled={disabled}
-                    onChange={(event) => onChange(event.target.checked)}
-                    className="peer sr-only"
-                />
-                <span className="h-7 w-12 rounded-full bg-[#ded4c5] transition peer-checked:bg-[#17202b] peer-disabled:opacity-50" />
-                <span className="pointer-events-none absolute left-1 h-5 w-5 rounded-full bg-white shadow-[0_2px_8px_rgba(23,32,43,0.22)] transition peer-checked:translate-x-5" />
-            </span>
-        </label>
+        <li
+            aria-busy={pending}
+            className="relative flex min-w-0 flex-col overflow-hidden rounded-2xl border border-[#e9e4db] bg-white shadow-[0_3px_10px_#17202b08]"
+        >
+            {removalId ? (
+                <div className="flex flex-1 flex-col items-center justify-center px-2 pt-5 pb-2 text-center">
+                    <p role="status" className="text-xs leading-5 text-slate-600">
+                        <strong className="block text-sm text-[#17202b]">{name}</strong>お気に入りから外しました
+                    </p>
+                    <button
+                        type="button"
+                        disabled={pending}
+                        onClick={toggle}
+                        className="mt-3 min-h-11 rounded-full bg-[#17202b] px-4 text-[13px] font-bold text-white disabled:opacity-50"
+                    >
+                        {pending ? '処理中…' : '元に戻す'}
+                    </button>
+                    <button
+                        type="button"
+                        disabled={pending}
+                        onClick={() => onChange(null)}
+                        className="min-h-11 px-3 text-xs font-semibold text-slate-600"
+                    >
+                        閉じる
+                    </button>
+                </div>
+            ) : (
+                <>
+                    <Link
+                        to={'/therapists/' + id}
+                        className="group flex-1 focus-visible:outline-2 focus-visible:-outline-offset-2"
+                    >
+                        <div className="relative flex aspect-square items-center justify-center overflow-hidden bg-linear-to-br from-[#f5e9d2] to-[#dbc49e]">
+                            {photo?.url && !photoFailed ? (
+                                <img
+                                    src={photo.url}
+                                    loading="lazy"
+                                    alt=""
+                                    onError={() => setPhotoFailed(true)}
+                                    className="size-full object-cover transition group-hover:scale-105"
+                                />
+                            ) : (
+                                <span aria-hidden="true" className="text-4xl font-bold text-[#735935]">
+                                    {Array.from(name)[0]}
+                                </span>
+                            )}
+                            <span
+                                className={
+                                    'absolute bottom-2 left-2 flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-bold text-white ' +
+                                    (online ? 'bg-[#126048]/95' : 'bg-[#344052]/90')
+                                }
+                            >
+                                <span
+                                    className={'size-1.5 rounded-full ' + (online ? 'bg-emerald-300' : 'bg-slate-300')}
+                                />
+                                {online ? 'オンライン' : 'オフライン'}
+                            </span>
+                        </div>
+                        <div className="space-y-1.5 p-2.5 min-[360px]:p-3">
+                            <h3 className="truncate text-base font-bold">{name}</h3>
+                            <div className="flex flex-wrap items-center gap-x-1 gap-y-1 text-[11px] text-slate-600 min-[360px]:gap-x-2 min-[360px]:text-xs">
+                                {therapist.review_count ? (
+                                    <span>
+                                        <span className="mr-1 text-[#ac721a]">★</span>
+                                        <strong className="text-[#17202b]">
+                                            {therapist.rating_average.toFixed(1)}
+                                        </strong>
+                                        （{therapist.review_count}件）
+                                    </span>
+                                ) : (
+                                    <span>レビューなし</span>
+                                )}
+                                <span
+                                    className="inline-flex items-center gap-1"
+                                    aria-label={'お気に入り' + therapist.favorite_count + '件'}
+                                >
+                                    <FavoriteIcon saved className="size-3.5" />
+                                    {therapist.favorite_count}
+                                </span>
+                            </div>
+                            <p className="line-clamp-2 text-[13px] leading-5 text-slate-600">
+                                {therapist.bio_excerpt || 'プロフィールを見る'}
+                            </p>
+                        </div>
+                    </Link>
+                    <button
+                        type="button"
+                        aria-label={name + 'をお気に入りから外す'}
+                        disabled={pending}
+                        onClick={toggle}
+                        className="absolute top-1 right-1 flex size-12 items-center justify-center rounded-full disabled:opacity-60"
+                    >
+                        <span className="flex size-9 items-center justify-center rounded-full bg-white/95 shadow-sm">
+                            <FavoriteIcon saved className="size-5" />
+                        </span>
+                    </button>
+                </>
+            )}
+        </li>
+    );
+}
+
+function FavoriteList() {
+    const { data, setData, failed, retry } = useFavoritesData<Favorite[]>('/me/favorite-therapists');
+    if (failed) return <FavoritesError retry={retry} />;
+    if (!data)
+        return (
+            <p role="status" className="py-10 text-center text-slate-600">
+                読み込み中…
+            </p>
+        );
+    const active = data.filter((item) => !item.removalId);
+    const online = active.filter((item) => item.therapist.is_online).length;
+
+    function change(id: number, next: Favorite | null) {
+        setData((current) =>
+            next ? current?.map((item) => (item.id === id ? next : item)) : current?.filter((item) => item.id !== id),
+        );
+    }
+
+    return (
+        <section aria-label="お気に入りタチキャスト">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 px-1">
+                <h2 aria-live="polite" className="text-base font-bold">
+                    タチキャスト <span className="ml-1">{active.length}人</span>
+                </h2>
+                <span className="flex items-center gap-1.5 text-xs font-semibold text-[#126048]">
+                    <span className="size-2 rounded-full bg-emerald-600" />
+                    オンライン {online}人
+                </span>
+            </div>
+            {data.length > 0 && (
+                <ul className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-4">
+                    {data.map((item) => (
+                        <FavoriteCard key={item.id} favorite={item} onChange={(next) => change(item.id, next)} />
+                    ))}
+                </ul>
+            )}
+            {!active.length && (
+                <div className="mt-3 rounded-2xl border border-slate-200 bg-white px-4 py-9 text-center">
+                    <FavoriteIcon className="mx-auto mb-3 size-8 text-[#a56610]" />
+                    <p className="font-bold">お気に入りはまだありません</p>
+                    <p className="mt-2 text-[13px] leading-5 text-slate-600">
+                        気になるタチキャストの詳細画面で、しおりを押すとここに追加されます。
+                    </p>
+                    <Link
+                        to="/therapists"
+                        className="mt-5 inline-flex min-h-11 items-center rounded-full bg-[#17202b] px-6 font-semibold text-white"
+                    >
+                        タチキャストを探す
+                    </Link>
+                </div>
+            )}
+        </section>
     );
 }
 
 export function UserFavoriteTherapistsPage() {
-    const { token } = useAuth();
-    const { showError, showSuccess } = useToast();
-    const [favorites, setFavorites] = useState<FavoriteTherapistRecord[]>([]);
-    const [profile, setProfile] = useState<UserProfileRecord | null>(null);
-    const [isLoading, setIsLoading] = useState(true);
-    const [isSaving, setIsSaving] = useState(false);
-
     usePageTitle('お気に入りタチキャスト');
+    const [params, setParams] = useSearchParams();
+    const open = params.get('settings') === 'notifications';
 
-    useEffect(() => {
-        let isMounted = true;
-
-        async function loadData() {
-            if (!token) {
-                return;
-            }
-
-            try {
-                const [favoritesPayload, profilePayload] = await Promise.all([
-                    apiRequest<ApiEnvelope<FavoriteTherapistRecord[]>>('/me/favorite-therapists', { token }),
-                    apiRequest<ApiEnvelope<UserProfileRecord | null>>('/me/user-profile', { token }),
-                ]);
-
-                if (!isMounted) {
-                    return;
-                }
-
-                setFavorites(unwrapData(favoritesPayload));
-                setProfile(unwrapData(profilePayload));
-            } catch (error) {
-                if (!isMounted) {
-                    return;
-                }
-
-                showError(error instanceof ApiError ? error.message : 'お気に入り情報の取得に失敗しました。');
-            } finally {
-                if (isMounted) {
-                    setIsLoading(false);
-                }
-            }
-        }
-
-        void loadData();
-
-        return () => {
-            isMounted = false;
-        };
-    }, [showError, token]);
-
-    async function updateSettings(nextProfile: UserProfileRecord) {
-        if (!token) {
-            return;
-        }
-
-        setIsSaving(true);
-
-        try {
-            const payload = await apiRequest<ApiEnvelope<UserProfileRecord>>('/me/user-profile/favorite-notifications', {
-                method: 'PATCH',
-                token,
-                body: {
-                    favorite_notify_online: nextProfile.favorite_notify_online,
-                    favorite_notify_availability: nextProfile.favorite_notify_availability,
-                    favorite_email_notifications_enabled: nextProfile.favorite_email_notifications_enabled,
-                },
-            });
-
-            setProfile(unwrapData(payload));
-            showSuccess('お気に入り通知設定を保存しました。');
-        } catch (error) {
-            showError(error instanceof ApiError ? error.message : '通知設定の保存に失敗しました。');
-        } finally {
-            setIsSaving(false);
-        }
-    }
-
-    const settings = profile ?? {
-        favorite_notify_online: true,
-        favorite_notify_availability: true,
-        favorite_email_notifications_enabled: true,
-    } as UserProfileRecord;
-
-    if (isLoading) {
-        return <LoadingScreen title="お気に入りを読み込み中" message="保存したタチキャストと通知設定を確認しています。" />;
+    function toggleSettings() {
+        const next = new URLSearchParams(params);
+        if (open) next.delete('settings');
+        else next.set('settings', 'notifications');
+        setParams(next, { replace: true });
+        if (!open) window.scrollTo({ top: 0, behavior: 'instant' });
     }
 
     return (
-        <div className="space-y-6">
-            <section className="rounded-[28px] bg-white p-6 shadow-[0_10px_24px_rgba(23,32,43,0.08)]">
-                <div className="space-y-6">
-                    <div>
-                        <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">FAVORITES</p>
-                        <h1 className="mt-2 text-2xl font-semibold text-[#17202b]">お気に入りタチキャスト</h1>
-                        <p className="mt-2 text-sm leading-6 text-[#68707a]">
-                            お気に入りに追加したタチキャストがオンラインになったとき、または空き枠を公開したときに通知を受け取れます。
-                        </p>
-                    </div>
-
-                    <div className="border-t border-[#efe5d7] pt-5">
-                        <h2 className="text-sm font-semibold text-[#17202b]">通知設定</h2>
-                        <div className="mt-2 divide-y divide-[#efe5d7]">
-                        {([
-                            ['favorite_notify_online', 'オンライン時の通知', 'お気に入りのタチキャストがオンライン受付を開始したときにアプリ内通知を受け取ります。'],
-                            ['favorite_notify_availability', '空き枠設定時の通知', 'お気に入りのタチキャストが新しい空き枠を公開したときにアプリ内通知を受け取ります。'],
-                            ['favorite_email_notifications_enabled', 'メール通知', 'お気に入り通知にあわせてメールも受け取ります。オフにしてもアプリ内通知は届きます。'],
-                        ] as const).map(([key, label, description]) => (
-                            <FavoriteNotificationSwitch
-                                key={key}
-                                checked={Boolean(settings[key])}
-                                description={description}
-                                disabled={isSaving}
-                                label={label}
-                                onChange={(checked) => updateSettings({ ...settings, [key]: checked })}
-                            />
-                        ))}
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-            {favorites.length === 0 ? (
-                <section className="rounded-[28px] bg-white p-8 text-center shadow-[0_10px_24px_rgba(23,32,43,0.08)]">
-                    <p className="text-sm text-[#68707a]">まだお気に入りに追加したタチキャストはいません。</p>
-                    <Link to="/user/therapists" className="mt-4 inline-flex rounded-full bg-[#17202b] px-5 py-3 text-sm font-semibold text-white">
-                        タチキャストを探す
-                    </Link>
-                </section>
-            ) : (
-                <div className="grid gap-4 lg:grid-cols-2">
-                    {favorites.map((favorite) => (
-                        <Link
-                            key={favorite.id}
-                            to={`/therapists/${favorite.therapist.public_id}`}
-                            className="flex gap-4 rounded-[24px] bg-white p-4 shadow-[0_10px_24px_rgba(23,32,43,0.08)] transition hover:-translate-y-0.5"
-                        >
-                            <div className="h-24 w-24 shrink-0 overflow-hidden rounded-[20px] bg-[#ede2cf]">
-                                {favorite.therapist.photo?.url ? (
-                                    <img src={favorite.therapist.photo.url} alt="" className="h-full w-full object-cover" />
-                                ) : null}
-                            </div>
-                            <div className="min-w-0 space-y-2">
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <h2 className="text-lg font-semibold text-[#17202b]">{favorite.therapist.public_name}</h2>
-                                    <span className={favorite.therapist.is_online ? 'rounded-full bg-[#e8f1eb] px-2 py-1 text-xs text-[#2d5b3d]' : 'rounded-full bg-[#f3eee4] px-2 py-1 text-xs text-[#68707a]'}>
-                                        {favorite.therapist.is_online ? 'オンライン' : 'オフライン'}
-                                    </span>
-                                </div>
-                                <p className="line-clamp-2 text-sm leading-6 text-[#68707a]">{favorite.therapist.bio_excerpt ?? 'プロフィール詳細を確認できます。'}</p>
-                                <p className="text-xs font-semibold text-[#48505a]">
-                                    ★{favorite.therapist.rating_average.toFixed(1)}（{favorite.therapist.review_count}） / 
-                                    <span className="inline-flex items-center gap-1" aria-label={`お気に入り${favorite.therapist.favorite_count}件`}>
-                                        <FavoriteIcon className="size-3.5" saved />
-                                        {compactCount(favorite.therapist.favorite_count)}
-                                    </span>
-                                </p>
-                            </div>
-                        </Link>
-                    ))}
-                </div>
-            )}
-        </div>
+        <FavoritesLayout
+            role="user"
+            action={
+                <button
+                    type="button"
+                    onClick={toggleSettings}
+                    aria-expanded={open}
+                    aria-controls="favorite-settings"
+                    className="flex min-h-11 items-center gap-1 justify-self-end rounded-lg px-1 text-[#815721] hover:underline aria-expanded:bg-[#f5ead6]"
+                >
+                    <BookingIcon name="bell" className="size-4" />
+                    通知設定
+                </button>
+            }
+        >
+            <div id="favorite-settings" hidden={!open}>
+                <FavoriteNotifications />
+            </div>
+            <FavoriteList />
+        </FavoritesLayout>
     );
 }

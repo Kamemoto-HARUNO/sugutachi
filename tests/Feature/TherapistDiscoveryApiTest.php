@@ -63,6 +63,31 @@ class TherapistDiscoveryApiTest extends TestCase
         $this->assertSame(2, $notifications());
     }
 
+    public function test_undo_from_favorites_preserves_the_original_date_and_does_not_notify_again(): void
+    {
+        [$user, , $profile, $other] = $this->createDiscoveryFixture();
+        $this->freezeTime();
+        $this->withToken($user->createToken('api')->plainTextToken);
+        $url = "/api/therapists/{$profile->public_id}/favorite";
+        $list = '/api/me/favorite-therapists';
+        $this->postJson($url)->assertCreated();
+        $addedAt = $this->getJson($list)->assertOk()->assertJsonCount(1, 'data')->json('data.0.created_at');
+        $this->assertNotNull($addedAt);
+
+        $this->travel(2)->days();
+        $undo = ['undo_removal_id' => $this->deleteJson($url)->assertOk()->json('data.removal_id')];
+        $this->getJson($list)->assertOk()->assertJsonCount(0, 'data');
+        $this->postJson("/api/therapists/{$other->public_id}/favorite", $undo)->assertConflict();
+        $this->postJson($url, $undo)->assertCreated()->assertJsonPath('data.favorite_count', 1);
+        $this->postJson($url, $undo)->assertSuccessful()->assertJsonPath('data.favorite_count', 1);
+        $this->getJson($list)->assertOk()->assertJsonPath('data.0.created_at', $addedAt);
+        $this->assertSame(1, AppNotification::where('notification_type', 'therapist_favorite_added')->count());
+
+        $this->deleteJson($url)->assertOk();
+        $this->postJson($url, $undo)->assertConflict();
+        $this->getJson($list)->assertOk()->assertJsonCount(0, 'data');
+    }
+
     public function test_favorite_status_and_notification_limit_are_scoped_to_each_user(): void
     {
         [$user, $address, $profile] = $this->createDiscoveryFixture();
@@ -77,13 +102,18 @@ class TherapistDiscoveryApiTest extends TestCase
             ->assertJsonPath('data.0.favorite_count', 1)
             ->assertJsonPath('data.0.is_favorited', false);
         $this->postJson($url)->assertCreated()->assertJsonPath('data.favorite_count', 2);
-        $this->deleteJson($url)->assertOk()->assertJsonPath('data.favorite_count', 1);
+        $removed = $this->deleteJson($url)->assertOk()->assertJsonPath('data.favorite_count', 1);
         $this->assertDatabaseHas('therapist_favorites', [
             'user_account_id' => $other->id,
             'therapist_profile_id' => $profile->id,
         ]);
         $this->assertSame(2, AppNotification::where('notification_type', 'therapist_favorite_added')
             ->where('account_id', $profile->account_id)->count());
+
+        $this->app['auth']->forgetGuards();
+        $this->withToken($other->createToken('api')->plainTextToken)
+            ->postJson($url, ['undo_removal_id' => $removed->json('data.removal_id')])
+            ->assertConflict();
     }
 
     public function test_user_can_search_discoverable_therapists_and_logs_search(): void
