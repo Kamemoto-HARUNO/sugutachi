@@ -5,7 +5,7 @@ import { BookingIcon } from '../components/booking/BookingIcon';
 import { AuthError, AuthField, AuthHeading } from '../components/forms/AuthFields';
 import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
-import { getPostAuthPath, inferRoleFromPath } from '../lib/account';
+import { formatRoleLabel, getPostAuthPath, inferRoleFromPath } from '../lib/account';
 import { trackSignUpComplete } from '../lib/analytics';
 import { apiRequest, getFieldError } from '../lib/api';
 import {
@@ -20,8 +20,8 @@ import { toE164PhoneNumber } from '../lib/phone';
 import type { ApiEnvelope, LegalDocumentSummary, PublicCampaignRecord, ServiceMeta } from '../lib/types';
 
 const modes = [
-    { role: 'user', title: '利用者', description: '予約する', image: '/images/register/uke-card.webp' },
-    { role: 'therapist', title: 'タチキャスト', description: '予約を受ける', image: '/images/register/tachi-card.webp' },
+    { role: 'user', description: '予約する', image: '/images/register/uke-card.webp' },
+    { role: 'therapist', description: '予約を受ける', image: '/images/register/tachi-card.webp' },
 ] as const;
 
 const consents = [
@@ -100,6 +100,7 @@ function RegisterForm({ defaultRole }: { defaultRole: InitialRole }) {
         return () => controller.abort();
     }, [revision]);
 
+    const campaign = campaigns.find((item) => item.target_role === role && item.offer_text?.trim());
     const terms = documents?.find((doc) => doc.document_type === 'terms');
     const privacy = documents?.find((doc) => doc.document_type === 'privacy');
 
@@ -223,26 +224,18 @@ function RegisterForm({ defaultRole }: { defaultRole: InitialRole }) {
                                     >
                                         {selected && <BookingIcon name="check" className="size-3.5 stroke-[3]" />}
                                     </span>
-                                    <span className="block pt-2 font-bold sm:text-[15px]">{mode.title}</span>
+                                    <span className="block pt-2 font-bold sm:text-[15px]">{formatRoleLabel(mode.role)}</span>
                                     <span className="mt-0.5 block pb-2 text-xs text-slate-600">{mode.description}</span>
                                 </label>
                             );
                         })}
                     </div>
-                    {modes.map((mode) => {
-                        const campaign = campaigns.find((item) => item.target_role === mode.role);
-                        return (
-                            campaign && (
-                                <p
-                                    key={mode.role}
-                                    className="mt-2 flex items-start gap-2 rounded-lg bg-amber-50 px-2.5 py-2 text-xs leading-5 text-amber-950"
-                                >
-                                    <span className="shrink-0 font-bold">{mode.title}特典</span>
-                                    <span>{campaign.offer_text}</span>
-                                </p>
-                            )
-                        );
-                    })}
+                    {campaign && (
+                        <p className="mt-2 flex items-start gap-2 rounded-lg bg-amber-50 px-2.5 py-2 text-xs leading-5 text-amber-950">
+                            <span className="shrink-0 font-bold">{formatRoleLabel(role)}特典</span>
+                            <span>{campaign.offer_text}</span>
+                        </p>
+                    )}
                     <p className="mt-2 text-xs leading-5 text-slate-600">登録後にもう一方のモードも追加できます。</p>
                 </fieldset>
 
@@ -364,7 +357,7 @@ function RegisterForm({ defaultRole }: { defaultRole: InitialRole }) {
                 </fieldset>
                 <AuthError message={errors.form} />
                 <button className={primaryButton + ' w-full'} type="submit" disabled={submitting || !terms || !privacy}>
-                    {submitting ? '登録中…' : (role === 'user' ? '利用者' : 'タチキャスト') + 'として登録する'}
+                    {submitting ? '登録中…' : formatRoleLabel(role) + 'として登録する'}
                 </button>
             </fieldset>
         </form>
