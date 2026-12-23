@@ -1,564 +1,399 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { LoadingScreen } from '../components/LoadingScreen';
+import { useState } from 'react';
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
+import { actionButton, card } from '../components/booking/BookingAction';
+import { BookingIcon } from '../components/booking/BookingIcon';
+import { DashboardListLayout, ListLoadError } from '../components/discovery/DashboardListLayout';
 import { useAuth } from '../hooks/useAuth';
+import { useDashboardData } from '../hooks/useDashboardData';
 import { usePageTitle } from '../hooks/usePageTitle';
-import { useToastOnMessage } from '../hooks/useToastOnMessage';
-import { ApiError, apiRequest, unwrapData } from '../lib/api';
-import { formatDateTime } from '../lib/therapist';
-import type { ApiEnvelope, TherapistTravelRequestRecord } from '../lib/types';
+import { ApiError, apiRequest } from '../lib/api';
+import { formatJstDateTime } from '../lib/datetime';
+import type { ApiEnvelope, TherapistTravelRequestRecord as TravelRequest } from '../lib/types';
 
-type StatusFilter = 'all' | 'unread' | 'read' | 'archived';
+const listPath = '/therapist/travel-requests';
+const endpoint = '/me' + listPath;
+const labels = { all: 'すべて', unread: '未読', read: '確認済み', archived: 'アーカイブ' };
+const filters = ['all', 'unread', 'read', 'archived'] as const;
+const colors = {
+    unread: 'bg-amber-100 text-amber-950',
+    read: 'bg-emerald-50 text-emerald-900',
+    archived: 'bg-slate-100 text-slate-700',
+};
+const primary = actionButton + ' gap-2 bg-[#21664e] text-white';
+const secondary = actionButton + ' gap-2 border border-slate-300 bg-white';
 
-function normalizeStatusFilter(value: string | null): StatusFilter {
-    if (value === 'unread' || value === 'read' || value === 'archived') {
-        return value;
-    }
-
-    return 'all';
-}
-
-function normalizeQuery(value: string | null): string {
-    return value?.trim() ?? '';
-}
-
-function statusLabel(status: TherapistTravelRequestRecord['status']): string {
-    switch (status) {
-        case 'unread':
-            return '未読';
-        case 'read':
-            return '確認済み';
-        case 'archived':
-            return 'アーカイブ済み';
-        default:
-            return status;
-    }
-}
-
-function statusTone(status: TherapistTravelRequestRecord['status']): string {
-    switch (status) {
-        case 'unread':
-            return 'bg-[#fff2dd] text-[#8b5a16]';
-        case 'read':
-            return 'bg-[#eaf2ff] text-[#30527a]';
-        case 'archived':
-            return 'bg-[#f1efe8] text-[#48505a]';
-        default:
-            return 'bg-[#f1efe8] text-[#48505a]';
-    }
-}
-
-function filterRequests(
-    requests: TherapistTravelRequestRecord[],
-    status: StatusFilter,
-    query: string,
-): TherapistTravelRequestRecord[] {
-    const normalizedQuery = query.trim().toLowerCase();
-
-    return requests.filter((request) => {
-        if (status !== 'all' && request.status !== status) {
-            return false;
-        }
-
-        if (!normalizedQuery) {
-            return true;
-        }
-
-        const haystack = [
-            request.prefecture,
-            request.message ?? '',
-            request.sender?.display_name ?? '',
-        ]
-            .join(' ')
-            .toLowerCase();
-
-        return haystack.includes(normalizedQuery);
-    });
-}
-
-function buildTravelRequestDetailPath(publicId: string, search: string): string {
-    return search ? `/therapist/travel-requests/${publicId}${search}` : `/therapist/travel-requests/${publicId}`;
-}
-
-export function TherapistTravelRequestsPage() {
-    const { token } = useAuth();
-    const { publicId } = useParams<{ publicId: string }>();
-    const location = useLocation();
-    const navigate = useNavigate();
-    const [searchParams, setSearchParams] = useSearchParams();
-    const [requests, setRequests] = useState<TherapistTravelRequestRecord[]>([]);
-    const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
-    const [error, setError] = useState<string | null>(null);
-    const [successMessage, setSuccessMessage] = useState<string | null>(null);
-    const [isLoading, setIsLoading] = useState(true);
-    const [isRefreshing, setIsRefreshing] = useState(false);
-    const [isMarkingRead, setIsMarkingRead] = useState(false);
-    const [isArchiving, setIsArchiving] = useState(false);
-
-    const statusFilter = normalizeStatusFilter(searchParams.get('status'));
-    const query = normalizeQuery(searchParams.get('q'));
-
-    usePageTitle('出張リクエスト一覧');
-    useToastOnMessage(error, 'error');
-    useToastOnMessage(successMessage, 'success');
-
-    async function loadRequests(nextIsRefresh = false) {
-        if (!token) {
-            return;
-        }
-
-        if (nextIsRefresh) {
-            setIsRefreshing(true);
-        } else {
-            setIsLoading(true);
-        }
-
-        try {
-            const payload = await apiRequest<ApiEnvelope<TherapistTravelRequestRecord[]>>('/me/therapist/travel-requests', {
-                token,
-            });
-
-            const nextRequests = unwrapData(payload);
-            setRequests(nextRequests);
-            setError(null);
-            setSelectedRequestId((current) => {
-                const preferredId = publicId ?? current;
-
-                if (preferredId && nextRequests.some((request) => request.public_id === preferredId)) {
-                    return preferredId;
-                }
-
-                return nextRequests[0]?.public_id ?? null;
-            });
-        } catch (requestError) {
-            const message =
-                requestError instanceof ApiError
-                    ? requestError.message
-                    : '出張リクエスト一覧の取得に失敗しました。';
-
-            setError(message);
-        } finally {
-            setIsLoading(false);
-            setIsRefreshing(false);
-        }
-    }
-
-    useEffect(() => {
-        void loadRequests();
-    }, [token]);
-
-    const filteredRequests = useMemo(
-        () => filterRequests(requests, statusFilter, query),
-        [query, requests, statusFilter],
-    );
-
-    useEffect(() => {
-        if (filteredRequests.length === 0) {
-            setSelectedRequestId(null);
-
-            if (publicId) {
-                navigate(location.search ? `/therapist/travel-requests${location.search}` : '/therapist/travel-requests', { replace: true });
-            }
-
-            return;
-        }
-
-        if (publicId) {
-            const matchedRequest = filteredRequests.find((request) => request.public_id === publicId);
-
-            if (matchedRequest) {
-                if (selectedRequestId !== matchedRequest.public_id) {
-                    setSelectedRequestId(matchedRequest.public_id);
-                }
-
-                return;
-            }
-
-            const fallbackId = filteredRequests[0].public_id;
-            setSelectedRequestId(fallbackId);
-            navigate(buildTravelRequestDetailPath(fallbackId, location.search), { replace: true });
-            return;
-        }
-
-        if (!selectedRequestId || !filteredRequests.some((request) => request.public_id === selectedRequestId)) {
-            setSelectedRequestId(filteredRequests[0].public_id);
-        }
-    }, [filteredRequests, location.search, navigate, publicId, selectedRequestId]);
-
-    const summary = useMemo(() => ({
-        total: requests.length,
-        unread: requests.filter((request) => request.status === 'unread').length,
-        read: requests.filter((request) => request.status === 'read').length,
-        archived: requests.filter((request) => request.status === 'archived').length,
-    }), [requests]);
-
-    const selectedRequest = useMemo(
-        () => requests.find((request) => request.public_id === selectedRequestId) ?? null,
-        [requests, selectedRequestId],
-    );
-
-    async function markAsRead() {
-        if (!token || !selectedRequest || selectedRequest.status !== 'unread' || isMarkingRead) {
-            return;
-        }
-
-        setIsMarkingRead(true);
-        setError(null);
-        setSuccessMessage(null);
-
-        try {
-            const payload = await apiRequest<ApiEnvelope<TherapistTravelRequestRecord>>(
-                `/me/therapist/travel-requests/${selectedRequest.public_id}/read`,
-                {
-                    method: 'POST',
-                    token,
-                },
-            );
-
-            const updated = unwrapData(payload);
-            setRequests((current) => current.map((request) => (
-                request.public_id === updated.public_id ? updated : request
-            )));
-            setSuccessMessage('既読に更新しました。需要メモとして一覧に残ります。');
-        } catch (requestError) {
-            const message =
-                requestError instanceof ApiError
-                    ? requestError.message
-                    : '既読化に失敗しました。';
-
-            setError(message);
-        } finally {
-            setIsMarkingRead(false);
-        }
-    }
-
-    async function archiveRequest() {
-        if (!token || !selectedRequest || isArchiving) {
-            return;
-        }
-
-        setIsArchiving(true);
-        setError(null);
-        setSuccessMessage(null);
-
-        try {
-            const payload = await apiRequest<ApiEnvelope<TherapistTravelRequestRecord>>(
-                `/me/therapist/travel-requests/${selectedRequest.public_id}/archive`,
-                {
-                    method: 'POST',
-                    token,
-                },
-            );
-
-            const updated = unwrapData(payload);
-            setRequests((current) => current.map((request) => (
-                request.public_id === updated.public_id ? updated : request
-            )));
-            setSuccessMessage('アーカイブしました。必要なときは一覧から確認できます。');
-        } catch (requestError) {
-            const message =
-                requestError instanceof ApiError
-                    ? requestError.message
-                    : 'アーカイブに失敗しました。';
-
-            setError(message);
-        } finally {
-            setIsArchiving(false);
-        }
-    }
-
-    if (isLoading) {
-        return <LoadingScreen title="出張リクエストを読み込み中" message="都道府県別の需要通知とメッセージをまとめています。" />;
-    }
-
+function Badge({ status }: { status: TravelRequest['status'] }) {
     return (
-        <div className="space-y-6">
-            <section className="rounded-[32px] bg-[linear-gradient(117deg,#17202b_0%,#243447_52%,#2b4158_100%)] p-7 text-white shadow-[0_24px_60px_rgba(15,23,42,0.22)]">
-                <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-                    <div className="space-y-3">
-                        <p className="text-xs font-semibold tracking-wide text-[#d2b179]">出張需要</p>
-                        <div className="space-y-2">
-                            <h1 className="text-3xl font-semibold">出張リクエスト一覧</h1>
-                            <p className="max-w-3xl text-sm leading-7 text-slate-300">
-                                予約にならなかった地域から届いた需要メッセージをまとめて確認します。
-                                返信機能は持たせず、どのエリアに声が集まっているかを判断するための受信箱として使います。
-                            </p>
-                        </div>
+        <span className={'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold ' + colors[status]}>
+            {status === 'unread' && <span className="size-1.5 rounded-full bg-amber-700" />}
+            {labels[status]}
+        </span>
+    );
+}
+
+function Sender({ item }: { item: TravelRequest }) {
+    const [failedPhoto, setFailedPhoto] = useState<string>();
+    const photo = item.sender?.avatar_url;
+    return (
+        <div className="flex min-w-0 items-center gap-2.5">
+            {photo && photo !== failedPhoto ? (
+                <img
+                    alt=""
+                    src={photo}
+                    onError={() => setFailedPhoto(photo)}
+                    className="size-10 shrink-0 rounded-full object-cover"
+                />
+            ) : (
+                <span className="grid size-10 shrink-0 place-items-center rounded-full bg-[#e6f2e9] text-[#21664e]">
+                    <BookingIcon name="person" />
+                </span>
+            )}
+            <div className="min-w-0">
+                <p className="truncate font-bold">{item.sender?.display_name || '利用者'}</p>
+                <time dateTime={item.created_at} className="text-xs tabular-nums text-slate-600">
+                    {formatJstDateTime(item.created_at)}
+                </time>
+            </div>
+        </div>
+    );
+}
+
+function AvailabilityLink({ item }: { item?: TravelRequest }) {
+    const { search, state } = useLocation();
+    return (
+        <Link
+            to="/therapist/availability"
+            state={
+                item
+                    ? {
+                          travelRequest: {
+                              id: item.public_id,
+                              prefecture: item.prefecture,
+                              search,
+                              query: state?.travelQuery,
+                          },
+                      }
+                    : undefined
+            }
+            className={primary}
+        >
+            <BookingIcon name="calendar" />
+            空き枠を設定する
+        </Link>
+    );
+}
+
+function RequestList() {
+    const { data, failed, retry } = useDashboardData<TravelRequest[]>(endpoint);
+    const [params, setParams] = useSearchParams();
+    const { search, state } = useLocation();
+    const [expanded, setExpanded] = useState(false);
+    const status = filters.find((f) => f === params.get('status')) ?? 'all';
+    const area = params.get('prefecture') ?? '';
+    // Free text can contain names and messages. Keep it out of URLs and page analytics.
+    const [query, setQuery] = useState<string>(state?.travelQuery ?? '');
+    const term = query.trim().toLowerCase();
+    function change(key: string, value: string) {
+        const next = new URLSearchParams(params);
+        next.delete('q');
+        if (key === 'q') setQuery(value);
+        else if (value) next.set(key, value);
+        else next.delete(key);
+        setParams(next, { replace: true, state: { travelQuery: key === 'q' ? value : query } });
+    }
+    const requests = data ?? [];
+    const areas = new Map<string, number>();
+    for (const item of requests) {
+        areas.set(item.prefecture, (areas.get(item.prefecture) ?? 0) + 1);
+    }
+    const ranked = Array.from(areas).sort((a, b) => b[1] - a[1]);
+    const matching = requests.filter(
+        (item) =>
+            (!area || item.prefecture === area) &&
+            (!term ||
+                [item.prefecture, item.sender?.display_name, item.message].some((value) =>
+                    value?.toLowerCase().includes(term),
+                )),
+    );
+    const counts = { all: matching.length, unread: 0, read: 0, archived: 0 };
+    for (const item of matching) counts[item.status]++;
+    const shown = status === 'all' ? matching : matching.filter((item) => item.status === status);
+    const selected = ranked.findIndex(([name]) => name === area);
+    const areaRows = expanded ? ranked : selected >= 3 ? [...ranked.slice(0, 2), ranked[selected]] : ranked.slice(0, 3);
+    return (
+        <DashboardListLayout
+            title="出張リクエスト"
+            role="therapist"
+            action={
+                <button
+                    type="button"
+                    aria-label="一覧を更新"
+                    onClick={retry}
+                    disabled={!failed && !data}
+                    className="grid size-11 place-items-center justify-self-end text-[#21664e]"
+                >
+                    <BookingIcon name="refresh" />
+                </button>
+            }
+        >
+            {failed ? (
+                <ListLoadError retry={retry} />
+            ) : !data ? (
+                <p role="status" className="py-10 text-center">
+                    読み込み中…
+                </p>
+            ) : !data.length ? (
+                <section className={card + ' py-10 text-center'}>
+                    <BookingIcon name="pin" className="mx-auto size-8 text-[#21664e]" />
+                    <h2 className="mt-3 text-base font-bold">リクエストはまだありません</h2>
+                    <p className="mt-2 text-[13px] leading-6 text-slate-600">
+                        利用者から出張の希望が届くと、ここでエリアやメッセージを確認できます。
+                    </p>
+                    <div className="mt-5">
+                        <AvailabilityLink />
                     </div>
-
-                    <div className="flex flex-wrap gap-3">
-                        <button
-                            type="button"
-                            onClick={() => {
-                                void loadRequests(true);
-                            }}
-                            disabled={isRefreshing}
-                            className="inline-flex items-center rounded-full border border-white/15 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/8 disabled:cursor-not-allowed disabled:opacity-60"
-                        >
-                            {isRefreshing ? '更新中...' : '更新'}
-                        </button>
-                        <Link
-                            to="/therapist/availability"
-                            className="inline-flex items-center rounded-full bg-[linear-gradient(168deg,#d2b179_0%,#b5894d_100%)] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:brightness-105"
-                        >
-                            空き枠を見直す
-                        </Link>
-                    </div>
-                </div>
-            </section>
-
-            <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-                {[
-                    { label: '受信総数', value: summary.total, hint: 'これまで届いた需要通知' },
-                    { label: '未読', value: summary.unread, hint: 'まだ確認していないもの' },
-                    { label: '確認済み', value: summary.read, hint: '需要メモとして保持中' },
-                    { label: 'アーカイブ', value: summary.archived, hint: '整理済みのメッセージ' },
-                ].map((item) => (
-                    <article
-                        key={item.label}
-                        className="rounded-[24px] border border-white/10 bg-white/5 p-5 shadow-[0_12px_28px_rgba(15,23,42,0.08)]"
-                    >
-                        <p className="text-xs font-semibold tracking-wide text-[#d2b179]">{item.label}</p>
-                        <p className="mt-3 text-3xl font-semibold text-white">{item.value}</p>
-                        <p className="mt-2 text-sm leading-6 text-slate-300">{item.hint}</p>
-                    </article>
-                ))}
-            </section>
-
-            <section className="rounded-[28px] bg-white p-5 shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                <div className="flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
-                    <div className="space-y-4">
-                        <div>
-                            <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">絞り込み</p>
-                            <h2 className="mt-2 text-2xl font-semibold text-[#17202b]">表示条件</h2>
-                        </div>
-
-                        <div className="flex flex-wrap gap-2">
-                            {[
-                                ['all', 'すべて'],
-                                ['unread', '未読'],
-                                ['read', '確認済み'],
-                                ['archived', 'アーカイブ'],
-                            ].map(([value, label]) => (
+                </section>
+            ) : (
+                <>
+                    <section className="rounded-2xl bg-[#185740] px-4 pb-4 pt-3 text-white">
+                        <div className="flex min-h-10 items-center justify-between gap-2">
+                            <h2 className="flex items-center gap-1.5 font-bold">
+                                <BookingIcon name="pin" className="size-4" />
+                                希望エリア別の件数
+                            </h2>
+                            {ranked.length > 3 ? (
                                 <button
-                                    key={value}
                                     type="button"
-                                    onClick={() => {
-                                        setSearchParams((previous) => {
-                                            const next = new URLSearchParams(previous);
-
-                                            if (value === 'all') {
-                                                next.delete('status');
-                                            } else {
-                                                next.set('status', value);
-                                            }
-
-                                            return next;
-                                        });
-                                    }}
-                                    className={[
-                                        'rounded-full px-4 py-2 text-sm font-semibold transition',
-                                        statusFilter === value
-                                            ? 'bg-[#17202b] text-white'
-                                            : 'bg-[#f5efe4] text-[#48505a] hover:bg-[#ebe2d3]',
-                                    ].join(' ')}
+                                    className="min-h-11 text-xs font-semibold underline underline-offset-4"
+                                    aria-expanded={expanded}
+                                    onClick={() => setExpanded(!expanded)}
                                 >
-                                    {label}
+                                    {expanded ? '閉じる' : 'すべて見る（' + ranked.length + '）'}
+                                </button>
+                            ) : (
+                                <span className="text-xs text-emerald-50">全{requests.length}件</span>
+                            )}
+                        </div>
+                        <div className="mt-1 grid grid-cols-3 gap-2">
+                            {areaRows.map(([name, count]) => (
+                                <button
+                                    key={name}
+                                    type="button"
+                                    aria-pressed={area === name}
+                                    onClick={() => change('prefecture', area === name ? '' : name)}
+                                    className={
+                                        'min-h-16 rounded-xl px-1 py-2 text-[13px] font-semibold ' +
+                                        (area === name ? 'bg-white text-[#185740]' : 'bg-white/10 hover:bg-white/20')
+                                    }
+                                >
+                                    {name}
+                                    <span className="mt-0.5 block text-xs">
+                                        <b className="mr-0.5 text-xl tabular-nums">{count}</b>件
+                                    </span>
                                 </button>
                             ))}
                         </div>
-                    </div>
-
-                    <div className="w-full max-w-md space-y-2">
-                        <label htmlFor="travel-request-query" className="text-sm font-semibold text-[#17202b]">
-                            エリア・送信者・本文で検索
-                        </label>
-                        <input
-                            id="travel-request-query"
-                            type="search"
-                            value={query}
-                            onChange={(event) => {
-                                setSearchParams((previous) => {
-                                    const next = new URLSearchParams(previous);
-
-                                    if (event.target.value.trim()) {
-                                        next.set('q', event.target.value);
-                                    } else {
-                                        next.delete('q');
+                        <p className="mt-3 text-xs text-emerald-50">エリアを選ぶと、下の一覧を絞り込めます。</p>
+                    </section>
+                    <section aria-label="絞り込み" className="space-y-3">
+                        <div className="grid grid-cols-[1fr_1fr_1.15fr_1.45fr] gap-1 rounded-xl border border-slate-200 bg-white p-1">
+                            {filters.map((f) => (
+                                <button
+                                    key={f}
+                                    aria-pressed={status === f}
+                                    onClick={() => change('status', f === 'all' ? '' : f)}
+                                    className={
+                                        'flex min-h-12 flex-col items-center justify-center rounded-lg text-xs font-bold ' +
+                                        (status === f ? 'bg-[#21664e] text-white' : 'text-slate-600 hover:bg-slate-50')
                                     }
-
-                                    return next;
-                                });
-                            }}
-                            placeholder="例: 北海道 / 札幌 / 出張"
-                            className="w-full rounded-[16px] border border-[#e4d7c2] bg-[#fffaf3] px-4 py-3 text-sm text-[#17202b] outline-none transition focus:border-[#c6a16a]"
-                        />
-                    </div>
-                </div>
-
-                <div className="mt-6 flex items-center justify-between gap-4 border-t border-[#efe5d7] pt-5">
-                    <p className="text-sm text-[#68707a]">{filteredRequests.length}件表示</p>
-                    <p className="text-sm text-[#68707a]">
-                        一方向の需要通知なので、必要なら既読やアーカイブで整理していきます。
-                    </p>
-                </div>
-            </section>
-
-            <section className="space-y-4">
-                {filteredRequests.length > 0 && filteredRequests.length > 1 ? (
-                    <section className="rounded-[28px] bg-white p-5 shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-                            <div className="space-y-2">
-                                <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">表示中のリクエスト</p>
-                                <h2 className="text-2xl font-semibold text-[#17202b]">確認する需要通知を選びます</h2>
-                                <p className="text-sm leading-7 text-[#68707a]">
-                                    同じ情報を左右に重ねず、ここで切り替えて内容を確認できるようにしています。
-                                </p>
-                            </div>
-
-                            <div className="w-full max-w-xl space-y-2">
-                                <label htmlFor="travel-request-selector" className="text-sm font-semibold text-[#17202b]">
-                                    表示する需要通知
-                                </label>
-                                <select
-                                    id="travel-request-selector"
-                                    value={selectedRequestId ?? ''}
-                                    onChange={(event) => {
-                                        const nextPublicId = event.target.value;
-                                        setSelectedRequestId(nextPublicId);
-                                        setSuccessMessage(null);
-                                        navigate(buildTravelRequestDetailPath(nextPublicId, location.search));
+                                >
+                                    {labels[f]}
+                                    <span className="mt-0.5 text-[13px] tabular-nums">{counts[f]}</span>
+                                </button>
+                            ))}
+                        </div>
+                        <label className="flex min-h-12 items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 focus-within:ring-2 focus-within:ring-[#21664e]">
+                            <BookingIcon name="search" className="size-5 text-slate-500" />
+                            <input
+                                type="search"
+                                className="min-w-0 flex-1 text-base outline-none"
+                                value={query}
+                                placeholder="エリア・利用者名・メッセージ"
+                                aria-label="リクエストを検索"
+                                onChange={(e) => change('q', e.target.value)}
+                            />
+                        </label>
+                    </section>
+                    <section aria-label="リクエスト一覧">
+                        <div className="mb-2 flex min-h-8 items-center justify-between gap-2 px-1">
+                            <h2 aria-live="polite" className="font-bold">
+                                {area || '受信一覧'}{' '}
+                                <span className="ml-1 text-[13px] text-slate-600">{shown.length}件</span>
+                            </h2>
+                            {area || query || status !== 'all' ? (
+                                <button
+                                    onClick={() => {
+                                        setQuery('');
+                                        setParams({}, { replace: true });
                                     }}
-                                    className="w-full rounded-[16px] border border-[#e4d7c2] bg-[#fffaf3] px-4 py-3 text-sm font-medium text-[#17202b] outline-none transition focus:border-[#c6a16a]"
+                                    className="min-h-11 shrink-0 text-[13px] font-semibold text-[#21664e]"
                                 >
-                                    {filteredRequests.map((request) => (
-                                        <option key={request.public_id} value={request.public_id}>
-                                            {`${request.sender?.display_name ?? '送信者情報を確認中'} / ${request.prefecture} / ${formatDateTime(request.created_at)}`}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
+                                    絞り込みを解除
+                                </button>
+                            ) : (
+                                <span className="text-xs text-slate-600">新しい順</span>
+                            )}
                         </div>
+                        {shown.length ? (
+                            <ul className="space-y-3">
+                                {shown.map((item) => (
+                                    <li key={item.public_id}>
+                                        <Link
+                                            to={listPath + '/' + item.public_id + search}
+                                            state={{ travelQuery: query }}
+                                            className={card + ' block transition hover:border-emerald-600'}
+                                        >
+                                            <div className="mb-3 flex items-center justify-between gap-2">
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    <h3 className="text-base font-bold text-[#185740]">
+                                                        {item.prefecture}
+                                                    </h3>
+                                                    <Badge status={item.status} />
+                                                </div>
+                                                <BookingIcon name="arrow" className="size-4 text-slate-500" />
+                                            </div>
+                                            <Sender item={item} />
+                                            <p className="mt-2 line-clamp-2 leading-6 text-slate-700">
+                                                {item.message ?? '本文を表示できません。'}
+                                            </p>
+                                        </Link>
+                                    </li>
+                                ))}
+                            </ul>
+                        ) : (
+                            <p className={card + ' text-center text-slate-600'}>条件に合うリクエストはありません。</p>
+                        )}
                     </section>
-                ) : null}
-
-                {filteredRequests.length > 0 ? (
-                    selectedRequest ? (
-                        <section className="space-y-5 rounded-[28px] border border-white/10 bg-white/5 p-6">
-                            <div className="flex flex-wrap items-start justify-between gap-4">
-                                <div className="space-y-3">
-                                    <div className="flex flex-wrap items-center gap-2">
-                                        <span className={`rounded-full px-3 py-1 text-xs font-semibold ${statusTone(selectedRequest.status)}`}>
-                                            {statusLabel(selectedRequest.status)}
-                                        </span>
-                                        <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-slate-100">
-                                            {selectedRequest.prefecture}
-                                        </span>
-                                    </div>
-                                    <div className="space-y-1">
-                                        <h2 className="text-2xl font-semibold text-white">
-                                            {selectedRequest.sender?.display_name ?? '送信者情報を確認中'}
-                                        </h2>
-                                        <p className="text-sm text-slate-300">
-                                            受信 {formatDateTime(selectedRequest.created_at)}
-                                        </p>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div className="grid gap-4 md:grid-cols-2">
-                                <div className="rounded-2xl border border-white/10 bg-[#17202b] px-5 py-4">
-                                    <p className="text-xs font-semibold tracking-wide text-slate-400">希望エリア</p>
-                                    <p className="mt-2 text-sm text-white">{selectedRequest.prefecture}</p>
-                                </div>
-                                <div className="rounded-2xl border border-white/10 bg-[#17202b] px-5 py-4">
-                                    <p className="text-xs font-semibold tracking-wide text-slate-400">状態</p>
-                                    <p className="mt-2 text-sm text-white">{statusLabel(selectedRequest.status)}</p>
-                                    <p className="mt-2 text-xs text-slate-400">
-                                        {selectedRequest.read_at ? `既読 ${formatDateTime(selectedRequest.read_at)}` : 'まだ既読にしていません'}
-                                    </p>
-                                </div>
-                            </div>
-
-                            <section className="rounded-[24px] border border-white/10 bg-[#17202b] px-5 py-5">
-                                <h3 className="text-lg font-semibold text-white">メッセージ</h3>
-                                <p className="mt-4 whitespace-pre-wrap text-sm leading-7 text-slate-200">
-                                    {selectedRequest.message ?? '本文を表示できませんでした。'}
-                                </p>
-                            </section>
-
-                            <section className="rounded-[24px] border border-[#f0d6a4] bg-[#fff7e8] px-5 py-5 text-[#17202b]">
-                                <h3 className="text-lg font-semibold">運用メモ</h3>
-                                <p className="mt-3 text-sm leading-7 text-[#475569]">
-                                    これは予約や返信ではなく、「このエリアで会いたい人がいる」という需要メモです。
-                                    空き枠や出動拠点を見直す材料として使い、整理できたものはアーカイブしていく運用を想定しています。
-                                </p>
-                            </section>
-
-                            <section className="flex flex-wrap gap-3">
-                                {selectedRequest.status === 'unread' ? (
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            void markAsRead();
-                                        }}
-                                        disabled={isMarkingRead || isArchiving}
-                                        className="inline-flex items-center rounded-full bg-[#f6e7cb] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#f3ddb2] disabled:cursor-not-allowed disabled:opacity-60"
-                                    >
-                                        {isMarkingRead ? '更新中...' : '既読にする'}
-                                    </button>
-                                ) : null}
-                                {selectedRequest.status !== 'archived' ? (
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            void archiveRequest();
-                                        }}
-                                        disabled={isArchiving || isMarkingRead}
-                                        className="inline-flex items-center rounded-full border border-white/10 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/6 disabled:cursor-not-allowed disabled:opacity-60"
-                                    >
-                                        {isArchiving ? '整理中...' : 'アーカイブする'}
-                                    </button>
-                                ) : null}
-                                <Link
-                                    to="/therapist/availability"
-                                    className="inline-flex items-center rounded-full border border-white/10 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/6"
-                                >
-                                    空き枠を開く
-                                </Link>
-                            </section>
-                        </section>
-                    ) : (
-                        <section className="rounded-[28px] border border-dashed border-white/10 bg-white/5 px-6 py-10 text-center">
-                            <p className="text-sm font-semibold text-white">確認する出張リクエストを選んでください。</p>
-                            <p className="mt-3 text-sm leading-7 text-slate-300">
-                                上の条件に合う通知がある場合は、自動で最新のリクエストを表示します。
-                            </p>
-                        </section>
-                    )
-                ) : (
-                    <section className="rounded-[28px] border border-dashed border-white/15 bg-white/5 p-8 text-center">
-                        <h2 className="text-2xl font-semibold text-white">条件に合う出張リクエストはありません</h2>
-                        <p className="mt-3 text-sm leading-7 text-slate-300">
-                            まだ受信がないか、検索条件が厳しめです。公開エリアや空き枠を整えておくと、需要が届いたときに動きやすくなります。
-                        </p>
-                        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-                            <Link
-                                to="/therapist/availability"
-                                className="inline-flex items-center rounded-full bg-[linear-gradient(168deg,#d2b179_0%,#b5894d_100%)] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:brightness-105"
-                            >
-                                空き枠を確認
-                            </Link>
-                            <Link
-                                to="/therapist/profile"
-                                className="inline-flex items-center rounded-full border border-white/10 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/6"
-                            >
-                                プロフィールを確認
-                            </Link>
-                        </div>
-                    </section>
-                )}
-            </section>
-        </div>
+                    <AvailabilityLink />
+                </>
+            )}
+        </DashboardListLayout>
     );
+}
+
+function RequestDetail({ id }: { id: string }) {
+    const { token } = useAuth();
+    const { search, state } = useLocation();
+    const path = endpoint + '/' + id;
+    const { data, failed, errorStatus, retry } = useDashboardData<TravelRequest>(path);
+    const [removed, setRemoved] = useState(false);
+    const [updated, setUpdated] = useState<TravelRequest>();
+    const [busy, setBusy] = useState<'read' | 'archive'>();
+    const [error, setError] = useState('');
+    const item = data?.status === 'archived' ? data : (updated ?? data);
+    async function apply(action: 'read' | 'archive') {
+        if (!token || busy || !item || item.status === 'archived' || (action === 'read' && item.status !== 'unread'))
+            return;
+        setBusy(action);
+        setError('');
+        try {
+            const result = await apiRequest<ApiEnvelope<TravelRequest>>(path + '/' + action, { method: 'POST', token });
+            setUpdated(result.data);
+        } catch (err) {
+            if (err instanceof ApiError && [403, 404].includes(err.status)) setRemoved(true);
+            else setError('更新できませんでした。通信状況をご確認ください。');
+        } finally {
+            setBusy(undefined);
+        }
+    }
+    return (
+        <DashboardListLayout
+            role="therapist"
+            title="リクエスト詳細"
+            back={{ to: listPath + search, label: '一覧', state: { travelQuery: state?.travelQuery } }}
+        >
+            {removed || errorStatus === 403 || errorStatus === 404 ? (
+                <section className={card + ' space-y-4 text-center'}>
+                    <p role="alert">この出張リクエストは現在表示できません。</p>
+                    <Link className={primary} to={listPath + search} state={{ travelQuery: state?.travelQuery }}>
+                        受信一覧を見る
+                    </Link>
+                </section>
+            ) : failed ? (
+                <ListLoadError retry={retry} />
+            ) : !item ? (
+                <p role="status" className="py-10 text-center">
+                    読み込み中…
+                </p>
+            ) : (
+                <>
+                    <article className={card + ' space-y-4'}>
+                        <div className="flex items-center justify-between gap-2">
+                            <h2 className="flex items-center gap-1.5 text-xl font-bold text-[#185740]">
+                                <BookingIcon name="pin" />
+                                {item.prefecture}
+                            </h2>
+                            <span className="shrink-0" role="status">
+                                <Badge status={item.status} />
+                            </span>
+                        </div>
+                        <Sender item={item} />
+                        <div className="rounded-xl bg-slate-50 p-4">
+                            <h3 className="text-xs font-semibold text-slate-600">希望メッセージ</h3>
+                            <p className="mt-2 whitespace-pre-wrap text-[15px] leading-7">
+                                {item.message ?? '本文を表示できません。'}
+                            </p>
+                        </div>
+                        {item.read_at && (
+                            <p className="text-xs text-slate-600">確認済み　{formatJstDateTime(item.read_at)}</p>
+                        )}
+                        {item.archived_at && (
+                            <p className="text-xs text-slate-600">アーカイブ　{formatJstDateTime(item.archived_at)}</p>
+                        )}
+                        {error && (
+                            <p role="alert" className="text-rose-800">
+                                {error}
+                            </p>
+                        )}
+                        {item.status !== 'archived' && (
+                            <div className="flex flex-wrap gap-2">
+                                {item.status === 'unread' && (
+                                    <button
+                                        className={
+                                            secondary + ' flex-1 whitespace-nowrap px-2 text-[13px] text-[#21664e]'
+                                        }
+                                        onClick={() => apply('read')}
+                                        disabled={!!busy}
+                                    >
+                                        <BookingIcon name="check" className="size-4" />
+                                        {busy === 'read' ? '更新中…' : '既読にする'}
+                                    </button>
+                                )}
+                                <button
+                                    className={secondary + ' flex-1 whitespace-nowrap px-2 text-[13px]'}
+                                    onClick={() => apply('archive')}
+                                    disabled={!!busy}
+                                >
+                                    {busy === 'archive' ? '更新中…' : 'アーカイブする'}
+                                </button>
+                            </div>
+                        )}
+                    </article>
+                    <section className={card}>
+                        <h2 className="font-bold">{item.prefecture}での出張を検討する</h2>
+                        <p className="my-3 text-[13px] leading-5 text-slate-600">
+                            このリクエストには返信できません。出張できる日が決まったら、空き枠と拠点を設定してください。
+                        </p>
+                        <AvailabilityLink item={item} />
+                    </section>
+                </>
+            )}
+        </DashboardListLayout>
+    );
+}
+
+export function TherapistTravelRequestsPage() {
+    const { publicId } = useParams();
+    usePageTitle(publicId ? 'リクエスト詳細' : '出張リクエスト');
+    return publicId ? <RequestDetail key={publicId} id={publicId} /> : <RequestList />;
 }

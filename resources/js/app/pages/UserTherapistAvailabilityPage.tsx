@@ -1,3 +1,4 @@
+import { isTravelPrefecture } from '../lib/travelRequests';
 import {
     AvailabilitySelect,
     AvailabilityWeek,
@@ -170,6 +171,8 @@ export function UserTherapistAvailabilityPage() {
     const anchor = normalizeDateValue(searchParams.get('week_start') ?? searchParams.get('date'));
     const selectedDate = normalizeDateValue(searchParams.get('date') ?? anchor);
     const weekStart = selectedDate < anchor || selectedDate > addDaysToDateValue(anchor, 6) ? selectedDate : anchor;
+    const requestedArea = searchParams.get('travel_prefecture');
+    const travelArea = isTravelPrefecture(requestedArea) ? requestedArea : null;
     const selectedAddressId = searchParams.get('service_address_id');
     const selectedMenuId = searchParams.get('therapist_menu_id');
     const availabilitySlotId = searchParams.get('availability_slot_id');
@@ -177,8 +180,11 @@ export function UserTherapistAvailabilityPage() {
     const rawDuration = Number(searchParams.get('menu_duration_minutes') ?? String(DEFAULT_MENU_DURATION));
 
     const selectedAddress = useMemo(
-        () => serviceAddresses.find((address) => address.public_id === selectedAddressId) ?? null,
-        [selectedAddressId, serviceAddresses],
+        () =>
+            serviceAddresses.find(
+                (address) => address.public_id === selectedAddressId && (!travelArea || address.prefecture === travelArea),
+            ) ?? null,
+        [selectedAddressId, serviceAddresses, travelArea],
     );
 
     const selectedMenu = useMemo(() => {
@@ -321,7 +327,9 @@ export function UserTherapistAvailabilityPage() {
             return;
         }
 
-        const fallbackAddress = selectedAddress ?? getDefaultServiceAddress(serviceAddresses);
+        // A travel request must never silently fall back to a different prefecture.
+        const candidates = travelArea ? serviceAddresses.filter((a) => a.prefecture === travelArea) : serviceAddresses;
+        const fallbackAddress = selectedAddress ?? getDefaultServiceAddress(candidates);
         const nextParams = new URLSearchParams(searchParams);
         let changed = false;
 
@@ -343,6 +351,16 @@ export function UserTherapistAvailabilityPage() {
         if ((!selectedAddressId || !selectedAddress) && fallbackAddress) {
             nextParams.set('service_address_id', fallbackAddress.public_id);
             changed = true;
+        }
+
+        if (travelArea && !isBootstrapping && !bootstrapError) {
+            if (fallbackAddress) {
+                nextParams.delete('travel_prefecture');
+                changed = true;
+            } else if (selectedAddressId) {
+                nextParams.delete('service_address_id');
+                changed = true;
+            }
         }
 
         if (selectedMenu && nextParams.get('therapist_menu_id') !== selectedMenu.public_id) {
@@ -367,6 +385,9 @@ export function UserTherapistAvailabilityPage() {
         selectedDuration,
         selectedMenu,
         serviceAddresses,
+        travelArea,
+        isBootstrapping,
+        bootstrapError,
         setSearchParams,
         weekStart,
     ]);
@@ -517,6 +538,7 @@ export function UserTherapistAvailabilityPage() {
         nextParams.delete('therapist_menu_id');
         nextParams.delete('menu_duration_minutes');
         nextParams.delete('date');
+        nextParams.delete('travel_prefecture');
         const query = nextParams.toString();
 
         return `/therapists/${therapistDetail.public_id}${query ? `?${query}` : ''}`;
@@ -530,6 +552,7 @@ export function UserTherapistAvailabilityPage() {
         nextParams.delete('therapist_menu_id');
         nextParams.delete('menu_duration_minutes');
         nextParams.delete('date');
+        nextParams.delete('travel_prefecture');
         const query = nextParams.toString();
 
         return `/user/therapists${query ? `?${query}` : ''}`;
@@ -547,10 +570,12 @@ export function UserTherapistAvailabilityPage() {
         nextParams.delete('therapist_menu_id');
         nextParams.delete('menu_duration_minutes');
         nextParams.delete('date');
+        nextParams.delete('travel_prefecture');
+        if (travelArea) nextParams.set('prefecture', travelArea);
         const query = nextParams.toString();
 
         return `/user/therapists/${therapistDetail.public_id}/travel-request${query ? `?${query}` : ''}`;
-    }, [searchParams, therapistDetail]);
+    }, [searchParams, therapistDetail, travelArea]);
 
     if (isBootstrapping) {
         return <LoadingScreen title="空き時間の準備中" message="待ち合わせ場所と公開情報を確認しています。" />;
@@ -574,7 +599,7 @@ export function UserTherapistAvailabilityPage() {
         try {
             const payload = await apiRequest<ApiEnvelope<ServiceAddress[]>>('/me/service-addresses', { token });
             setServiceAddresses(unwrapData(payload));
-            updateSearchParams({ service_address_id: id, ...clearTime }, true);
+            updateSearchParams({ service_address_id: id, travel_prefecture: null, ...clearTime }, true);
         } catch {
             setBootstrapError('住所を保存しました。再読み込みして待ち合わせ場所を選択してください。');
         }
@@ -656,15 +681,28 @@ export function UserTherapistAvailabilityPage() {
                                 ＋ 住所を追加
                             </button>
                         </div>
+                        {travelArea && !selectedAddress && !bootstrapError && (
+                            <p role="status" className="mt-2 rounded-xl bg-amber-50 p-3 leading-5 text-amber-950">
+                                {travelArea}の待ち合わせ場所を追加すると、このエリアの空き枠を確認できます。
+                            </p>
+                        )}
                         {serviceAddresses.length ? (
                             <label className="mt-1 block">
                                 待ち合わせ場所
                                 <AvailabilitySelect
-                                    value={selectedAddressId ?? ''}
+                                    value={selectedAddress?.public_id ?? ''}
                                     onChange={(e) =>
-                                        updateSearchParams({ service_address_id: e.target.value, ...clearTime }, true)
+                                        updateSearchParams(
+                                            { service_address_id: e.target.value, travel_prefecture: null, ...clearTime },
+                                            true,
+                                        )
                                     }
                                 >
+                                    {!selectedAddress && (
+                                        <option value="" disabled>
+                                            場所を選択してください
+                                        </option>
+                                    )}
                                     {serviceAddresses.map((a) => (
                                         <option key={a.public_id} value={a.public_id}>
                                             {getServiceAddressLabel(a)}
@@ -673,7 +711,7 @@ export function UserTherapistAvailabilityPage() {
                                 </AvailabilitySelect>
                             </label>
                         ) : (
-                            !bootstrapError && (
+                            !bootstrapError && !travelArea && (
                                 <p className="py-2 leading-5">
                                     待ち合わせ場所を追加すると、予約できる時間と料金の目安が表示されます。
                                 </p>
