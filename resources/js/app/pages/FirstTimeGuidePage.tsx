@@ -1,528 +1,365 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { actionButton, card } from '../components/booking/BookingAction';
+import { BookingIcon } from '../components/booking/BookingIcon';
+import { BrandMark } from '../components/brand/BrandMark';
 import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
-import { useToastOnMessage } from '../hooks/useToastOnMessage';
-import { ApiError, apiRequest, unwrapData } from '../lib/api';
-import type { ApiEnvelope, ServiceMeta } from '../lib/types';
+import { useSupportInfo } from '../hooks/useSupportInfo';
+import { formatRoleLabel, getMyPageEntryPath } from '../lib/account';
+import { publicNavItems } from '../lib/navigation';
+import { modes } from '../lib/registrationModes';
+import { userVerificationPath, verificationState } from '../lib/userVerification';
 
-interface GuideAction {
-    label: string;
-    to: string;
-}
+type GuideRole = (typeof modes)[number]['role'];
 
-function formatYen(amount: number): string {
-    return `${new Intl.NumberFormat('ja-JP').format(amount)}円`;
+const guides = {
+    user: {
+        selected: 'border-[#815721] bg-[#fcf4e6] text-[#754c1b] ring-1 ring-[#815721]',
+        button: 'bg-[#815721] hover:bg-[#684519]',
+        badge: 'bg-[#fcf4e6] text-[#754c1b]',
+        title: '予約の流れ',
+        steps: [
+            ['タチキャストを探す', '登録前でも、写真やメニュー、料金、レビューを見比べられます。'],
+            [
+                '会員登録と本人確認をする',
+                '本人確認書類と顔写真を提出します。本人確認と年齢確認が完了すると予約できます。',
+            ],
+            ['予約をリクエストする', '場所、日時、メニューを選び、総額とキャンセル規定を確認して送信します。'],
+            [
+                '承諾されたら予約確定',
+                '当日は予約詳細で到着や施術の進み具合を確認できます。終了後はレビューを投稿できます。',
+            ],
+        ],
+        options: [
+            ['clock', '今すぐ依頼', '現在受付中のタチキャストに依頼します。'],
+            ['calendar', '日時を指定', '公開中の空き枠から希望の時間を選びます。'],
+            ['pin', '出張リクエスト', '希望のエリアを伝える機能です。送信しても予約は確定しません。'],
+        ],
+    },
+    therapist: {
+        selected: 'border-[#21664e] bg-[#eaf6ef] text-[#19553f] ring-1 ring-[#21664e]',
+        button: 'bg-[#21664e] hover:bg-[#194e3c]',
+        badge: 'bg-[#eaf6ef] text-[#19553f]',
+        title: '予約を受けるまでの流れ',
+        steps: [
+            [
+                'タチキャストとして登録する',
+                '利用者として登録済みの方は、同じアカウントにタチキャストモードを追加できます。',
+            ],
+            ['本人確認と年齢確認を済ませる', '本人確認書類と顔写真を提出します。審査中も公開の準備を進められます。'],
+            [
+                '公開名とメニューを設定する',
+                '公開名を入力し、メニューを1件以上有効にします。本人確認の承認後、公開設定がオンならプロフィールが公開されます。',
+            ],
+            [
+                '予約を受け付ける',
+                '対応できる日時やエリアを設定します。届いた依頼の内容を確認し、承諾すると予約が確定します。',
+            ],
+        ],
+        options: [
+            ['person', 'プロフィール写真', '雰囲気が伝わる写真を選んで公開できます。'],
+            ['calendar', '空き枠と料金', '予定予約の空き枠や、時間帯に応じた料金ルールを設定できます。'],
+            ['bank', '受取口座', '売上の受け取りには口座登録が必要です。'],
+        ],
+    },
+} as const;
+
+function useGuideAction(role: GuideRole) {
+    const { account, activeRole, hasRole } = useAuth();
+    const name = formatRoleLabel(role);
+    const cast = role === 'therapist';
+    const start = cast ? '/therapist/onboarding' : '/user/therapists';
+    if (!account) {
+        return {
+            label: name + 'として無料登録',
+            to: cast ? '/register?return_to=' + encodeURIComponent(start) : '/register',
+        };
+    }
+    const verification = verificationState(account.latest_identity_verification);
+    const verify = !cast && !verification.ready;
+    const destination = verify ? userVerificationPath() : start;
+    if (activeRole !== role) {
+        const adding = !hasRole(role);
+        const query = new URLSearchParams({ return_to: destination });
+        if (adding) query.set('add_role', role);
+        return {
+            label: name + (adding ? 'モードを追加' : 'モードを選択'),
+            to: '/role-select?' + query.toString(),
+        };
+    }
+    if (cast) return { label: '公開準備状況を見る', to: start };
+    if (verify) return { label: verification.action, to: destination };
+    return { label: 'タチキャストを探す', to: '/therapists' };
 }
 
 export function FirstTimeGuidePage() {
-    const { hasRole, isAuthenticated } = useAuth();
-    const [serviceMeta, setServiceMeta] = useState<ServiceMeta | null>(null);
-    const [error, setError] = useState<string | null>(null);
-
     usePageTitle('はじめての方へ');
-    useToastOnMessage(error, 'error');
-
-    useEffect(() => {
-        let isMounted = true;
-
-        void apiRequest<ApiEnvelope<ServiceMeta>>('/service-meta')
-            .then((payload) => {
-                if (isMounted) {
-                    setServiceMeta(unwrapData(payload));
-                }
-            })
-            .catch((requestError: unknown) => {
-                if (!isMounted) {
-                    return;
-                }
-
-                const message = requestError instanceof ApiError ? requestError.message : 'ご案内情報の取得に失敗しました。';
-                setError(message);
-            });
-
-        return () => {
-            isMounted = false;
-        };
-    }, []);
-
-    const minimumAge = serviceMeta?.booking.minimum_age ?? 18;
-    const matchingFeeAmount = serviceMeta?.fees.matching_fee_amount ?? 300;
-    const supportEmail = serviceMeta?.support_email ?? null;
-
-    const primaryAction = useMemo<GuideAction>(() => {
-        if (hasRole('user')) {
-            return {
-                label: 'タチキャストを探す',
-                to: '/user/therapists',
-            };
-        }
-
-        if (isAuthenticated) {
-            return {
-                label: '利用者モードを追加',
-                to: '/role-select?add_role=user&return_to=%2Fuser%2Ftherapists',
-            };
-        }
-
-        return {
-            label: '無料登録してはじめる',
-            to: '/register',
-        };
-    }, [hasRole, isAuthenticated]);
-
-    const therapistAction = useMemo<GuideAction>(() => {
-        if (hasRole('therapist')) {
-            return {
-                label: '公開準備を進める',
-                to: '/therapist/onboarding',
-            };
-        }
-
-        if (isAuthenticated) {
-            return {
-                label: 'タチキャストモードを追加',
-                to: '/role-select?add_role=therapist&return_to=%2Ftherapist%2Fonboarding',
-            };
-        }
-
-        return {
-            label: 'タチキャスト登録はこちら',
-            to: '/register?return_to=%2Ftherapist%2Fonboarding',
-        };
-    }, [hasRole, isAuthenticated]);
-
-    const bookingWays = [
-        {
-            title: '今すぐ依頼する',
-            description: '近くで対応できるタチキャストに、その場で予約リクエストを送れます。急に時間が空いたときにも使いやすい導線です。',
-        },
-        {
-            title: '日時を決めて予約する',
-            description: '公開されている空き時間から、希望の開始時刻を選んで依頼できます。予定を先に決めておきたい方に向いています。',
-        },
-        {
-            title: '出張リクエストを送る',
-            description: '今は予約できない相手にも、「このエリアで会いたい」という希望を届けられます。予約確定ではなく需要を伝えるための機能です。',
-        },
-    ] as const;
-
-    const previewItems = [
-        '写真',
-        '自己紹介',
-        '提供メニュー',
-        '公開レビュー',
-        'タチキャスト都合キャンセル回数',
-        '公開エリア名',
-        '料金の目安',
-    ] as const;
-
-    const usageSteps = [
-        {
-            title: '公開プロフィールを見る',
-            description: '写真、自己紹介、メニュー、レビューを見ながら、自分に合いそうな相手を探します。',
-        },
-        {
-            title: '登録して本人確認をする',
-            description: '予約機能を使うには、会員登録と本人確認・年齢確認が必要です。',
-        },
-        {
-            title: '場所・日時・メニューを選ぶ',
-            description: '施術場所、希望時間、受けたい内容を選んで予約条件を決めます。',
-        },
-        {
-            title: '総額を確認して予約リクエスト',
-            description: '料金、手数料、必要に応じた交通費やキャンセル規定を確認して、カードで予約リクエストを送ります。',
-        },
-        {
-            title: '承諾されると予約確定',
-            description: 'タチキャストが内容を確認し、承諾すると予約が確定します。条件が合わない場合は拒否や時間調整になることもあります。',
-        },
-        {
-            title: '当日の進行をアプリで確認',
-            description: '移動開始、到着、施術開始、施術終了まで、予約の進行状況をアプリ内で確認できます。',
-        },
-        {
-            title: '終了後にレビュー',
-            description: '終了後は、マナーや安心感などについてレビューを残せます。',
-        },
-    ] as const;
-
-    const safetyCards = [
-        {
-            title: '本人確認・年齢確認',
-            body: '予約や主要機能の利用には、本人確認と年齢確認が必要です。',
-        },
-        {
-            title: '掲載前の確認',
-            body: '公開されるタチキャストは、本人確認や公開条件を満たした方に限られます。',
-        },
-        {
-            title: '位置情報は守られます',
-            body: '正確な住所や待機場所は公開されません。予約前は移動時間の目安だけを表示します。',
-        },
-        {
-            title: 'アプリ外の直接取引は禁止',
-            body: '現金払い、直接振込、外部連絡先の交換によるやり取りは禁止しています。',
-        },
-        {
-            title: '通報・ブロックに対応',
-            body: '困ったときは、通報、ブロック、中断、返金申請などの導線を用意しています。',
-        },
-        {
-            title: '緊急時の案内',
-            body: '身の危険や体調急変がある場合は、アプリ内通報よりも警察・救急への連絡を優先してください。',
-        },
-    ] as const;
-
-    const faqItems = [
-        '利用条件はありますか？',
-        '予約はどのように進みますか？',
-        '支払い方法は何ですか？',
-        '禁止されている行為はありますか？',
-        '困ったときはどこから相談できますか？',
-    ] as const;
+    const { account, activeRole } = useAuth();
+    const [params, setParams] = useSearchParams();
+    const requested = params.get('role');
+    const role =
+        requested === 'user' || requested === 'therapist'
+            ? requested
+            : activeRole === 'therapist'
+              ? 'therapist'
+              : 'user';
+    const guide = guides[role];
+    const cast = role === 'therapist';
+    const { label, to } = useGuideAction(role);
+    const { data, failed, retry } = useSupportInfo('/service-meta');
+    const age = data?.booking?.minimum_age;
+    const fee = data?.fees?.matching_fee_amount;
+    const rate = data?.fees?.platform_fee_rate;
+    const pricingTitle = cast ? '売上と出金' : '料金と支払い';
+    const amount = cast ? rate : fee;
+    const feeText =
+        amount == null
+            ? '確認できません'
+            : cast
+              ? amount.toLocaleString('ja-JP', { style: 'percent', maximumFractionDigits: 2 })
+              : amount.toLocaleString('ja-JP') + '円';
+    const action = (
+        <Link to={to} className={actionButton + ' gap-1.5 py-2 text-center text-white ' + guide.button}>
+            {label}
+            <BookingIcon name="arrow" className="size-4" />
+        </Link>
+    );
 
     return (
-        <div className="space-y-8">
-            <section className="relative overflow-hidden rounded-[32px] border border-white/10 bg-[radial-gradient(circle_at_top_left,_rgba(210,177,121,0.18),_transparent_36%),linear-gradient(135deg,#101826_0%,#182433_52%,#223047_100%)] p-6 shadow-[0_24px_70px_rgba(2,6,23,0.18)] md:rounded-[40px] md:p-8 lg:p-10">
+        <div className="@container min-h-[calc(100dvh-var(--mode-bar-height,0px))] bg-[#f5f6f7] text-sm text-[#17202b] [color-scheme:light] [overflow-wrap:anywhere]">
+            <header className="border-b border-slate-200 bg-white">
+                <div className="mx-auto flex min-h-[60px] max-w-5xl items-center justify-between gap-2 px-4 sm:min-h-17 sm:px-8">
+                    <BrandMark compact />
+                    <Link
+                        to={
+                            account
+                                ? getMyPageEntryPath(account, activeRole)
+                                : '/login?return_to=' + encodeURIComponent('/first-time?role=' + role)
+                        }
+                        className="flex min-h-11 items-center gap-1 font-bold text-slate-700 hover:underline"
+                    >
+                        <BookingIcon name="person" className="size-5 @max-[18rem]:hidden" />
+                        {account ? (activeRole === 'admin' ? '管理画面' : 'マイページ') : 'ログイン'}
+                    </Link>
+                </div>
+            </header>
+            <main className="mx-auto max-w-2xl space-y-4 px-[12px] pt-5 sm:px-6 sm:pt-8">
+                <div className="px-1 text-center mb-1">
+                    <h1 className="text-[24px] font-bold tracking-tight sm:text-[28px]">はじめての方へ</h1>
+                    <p className="mt-2 text-balance leading-6 text-slate-600">
+                        すぐタチは、リラクゼーションやボディケアを受けたい方とタチキャストをつなぐ予約サービスです。
+                    </p>
+                    <nav
+                        aria-label="ご利用前の確認"
+                        className="mt-1 flex flex-wrap items-center justify-center gap-x-5 text-xs font-bold text-slate-700 sm:text-sm"
+                    >
+                        <a href="#safety" className="inline-flex min-h-11 items-center gap-1 hover:underline">
+                            <BookingIcon name="shield" className="size-4" />
+                            {age != null ? age + '歳以上・本人確認あり' : '利用条件と安全対策'}
+                        </a>
+                        <a href="#pricing" className="inline-flex min-h-11 items-center gap-1 hover:underline">
+                            <BookingIcon name="money" className="size-4" />
+                            {pricingTitle}
+                        </a>
+                    </nav>
+                </div>
                 <div
-                    aria-hidden="true"
-                    className="absolute right-0 top-0 h-48 w-48 translate-x-12 -translate-y-10 rounded-full bg-[#d2b179]/10 blur-3xl"
-                />
-                <div className="relative grid gap-8 lg:grid-cols-[minmax(0,1.05fr)_360px] lg:items-start">
-                    <div className="space-y-6">
-                        <div className="space-y-4">
-                            <span className="inline-flex items-center rounded-full border border-[#e8d5b2]/30 bg-white/8 px-4 py-2 text-xs font-semibold tracking-[0.2em] text-[#e8d5b2]">
-                                FIRST GUIDE
-                            </span>
-                            <div className="space-y-4">
-                                <p className="text-sm font-semibold tracking-wide text-rose-100">はじめての方へ</p>
-                                <h1 className="max-w-4xl text-4xl font-semibold leading-tight text-white md:text-5xl">
-                                    近くで探せて、
-                                    <br className="hidden sm:block" />
-                                    落ち着いて予約できる。
-                                </h1>
-                                <p className="max-w-3xl text-sm leading-7 text-slate-300 md:text-base md:leading-8">
-                                    すぐタチは、リラクゼーション、ボディケア、もみほぐしを受けたい方と、
-                                    対応できるタチキャストをつなぐ予約サービスです。
-                                    「今すぐ会いたい」と「日時を決めて予約したい」の両方に対応しています。
-                                </p>
-                            </div>
-                        </div>
-
-                        <div className="rounded-[24px] border border-rose-200/15 bg-[rgba(15,23,42,0.55)] p-5">
-                            <p className="text-sm font-semibold text-rose-100">ご利用前の大切なお知らせ</p>
-                            <p className="mt-2 text-sm leading-7 text-slate-300">
-                                性的サービスや医療・治療を目的としたサービスではありません。
-                                リラクゼーション目的の予約サービスとしてご利用ください。
-                            </p>
-                        </div>
-
-                        <div className="flex flex-wrap gap-2">
-                            {[
-                                `${minimumAge}歳以上確認`,
-                                '本人確認あり',
-                                '位置情報は概算表示',
-                                '直接取引禁止',
-                            ].map((item) => (
+                    role="group"
+                    aria-label="読みたいガイドを選択"
+                    className="grid grid-cols-2 gap-3 px-px @max-[18rem]:grid-cols-1"
+                >
+                    {modes.map((mode) => {
+                        const selected = role === mode.role;
+                        return (
+                            <button
+                                key={mode.role}
+                                type="button"
+                                aria-pressed={selected}
+                                onClick={() => {
+                                    const next = new URLSearchParams(params);
+                                    next.set('role', mode.role);
+                                    setParams(next, { replace: true });
+                                }}
+                                className={
+                                    'relative overflow-hidden rounded-2xl border pb-3 text-center focus-visible:outline-2 focus-visible:outline-offset-4 ' +
+                                    (selected ? guide.selected : 'border-slate-300 bg-white hover:border-slate-500')
+                                }
+                            >
+                                <img
+                                    src={mode.image}
+                                    alt=""
+                                    width={640}
+                                    height={640}
+                                    className="mx-auto block aspect-[3/2] max-h-[144px] w-full max-w-[216px] object-cover object-top mix-blend-multiply"
+                                />
                                 <span
-                                    key={item}
-                                    className="inline-flex items-center rounded-full border border-white/10 bg-white/6 px-4 py-2 text-xs font-medium text-slate-100"
+                                    className={
+                                        'absolute right-2.5 top-2.5 grid size-5 place-items-center rounded-full ring-2 ring-white ' +
+                                        (selected ? guide.button + ' text-white' : 'border border-slate-300 bg-white')
+                                    }
                                 >
-                                    {item}
+                                    {selected && <BookingIcon name="check" className="size-3.5 stroke-[3]" />}
                                 </span>
-                            ))}
-                        </div>
-
-                        <div className="flex flex-wrap gap-3">
-                            <Link
-                                to={primaryAction.to}
-                                className="inline-flex items-center rounded-full bg-[linear-gradient(168deg,#d2b179_0%,#b5894d_100%)] px-5 py-3 text-sm font-bold text-[#1a2430] transition hover:brightness-105"
-                            >
-                                {primaryAction.label}
-                            </Link>
-                            <Link
-                                to="/"
-                                className="inline-flex items-center rounded-full border border-white/10 px-5 py-3 text-sm font-medium text-slate-100 transition hover:bg-white/8"
-                            >
-                                公開プロフィールを見る
-                            </Link>
-                        </div>
-
-                        <div className="flex flex-wrap gap-2 text-sm text-slate-300">
-                            <a href="#can-do" className="rounded-full border border-white/10 px-4 py-2 transition hover:bg-white/8">
-                                できること
-                            </a>
-                            <a href="#flow" className="rounded-full border border-white/10 px-4 py-2 transition hover:bg-white/8">
-                                利用の流れ
-                            </a>
-                            <a href="#safety" className="rounded-full border border-white/10 px-4 py-2 transition hover:bg-white/8">
-                                安心の仕組み
-                            </a>
-                            <a href="#pricing" className="rounded-full border border-white/10 px-4 py-2 transition hover:bg-white/8">
-                                料金と支払い
-                            </a>
-                        </div>
-                    </div>
-
-                    <aside className="rounded-[30px] bg-[#fff9f0] p-6 text-[#17202b] shadow-[0_18px_44px_rgba(15,23,42,0.22)]">
-                        <p className="text-xs font-semibold tracking-[0.2em] text-[#9a7a49]">3 WAYS TO START</p>
-                        <h2 className="mt-3 text-2xl font-semibold leading-tight">
-                            自分のタイミングに合わせて、
-                            予約の入り口を選べます。
-                        </h2>
-                        <div className="mt-6 space-y-4">
-                            {bookingWays.map((way, index) => (
-                                <article key={way.title} className="rounded-[22px] bg-[#f3eadb] p-4">
-                                    <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">0{index + 1}</p>
-                                    <h3 className="mt-2 text-lg font-semibold">{way.title}</h3>
-                                    <p className="mt-2 text-sm leading-7 text-[#4a5563]">{way.description}</p>
-                                </article>
-                            ))}
-                        </div>
-                    </aside>
+                                <span className="mt-2 block text-base font-bold">{formatRoleLabel(mode.role)}</span>
+                                <span className="mt-0.5 block text-xs">{mode.description}</span>
+                            </button>
+                        );
+                    })}
                 </div>
-            </section>
-
-            <section
-                id="can-do"
-                className="rounded-[30px] border border-white/10 bg-white/5 p-6 shadow-[0_16px_34px_rgba(2,6,23,0.14)] md:p-8"
-            >
-                <div className="space-y-2">
-                    <p className="text-xs font-semibold tracking-[0.2em] text-rose-100">WHAT YOU CAN DO</p>
-                    <h2 className="text-3xl font-semibold text-white">すぐタチでできること</h2>
-                    <p className="max-w-3xl text-sm leading-7 text-slate-300">
-                        その場で呼びたいときも、予定を決めておきたいときも、予約できない時間帯の希望を伝えたいときも、
-                        使い分けやすい3つの入口を用意しています。
-                    </p>
-                </div>
-
-                <div className="mt-6 grid gap-4 lg:grid-cols-3">
-                    {bookingWays.map((way, index) => (
-                        <article
-                            key={way.title}
-                            className="rounded-[24px] border border-white/10 bg-[#111923] p-6 transition hover:-translate-y-0.5 hover:bg-[#152030]"
+                <div className="text-center" aria-live="polite">
+                    {action}
+                    {!cast && to !== '/therapists' && (
+                        <Link
+                            to="/therapists"
+                            className="inline-flex min-h-11 items-center gap-1 font-semibold text-slate-700 hover:underline"
                         >
-                            <p className="text-xs font-semibold tracking-[0.2em] text-[#d2b179]">0{index + 1}</p>
-                            <h3 className="mt-3 text-2xl font-semibold text-white">{way.title}</h3>
-                            <p className="mt-4 text-sm leading-7 text-slate-300">{way.description}</p>
-                        </article>
-                    ))}
+                            <BookingIcon name="search" className="size-4" />
+                            {account ? 'タチキャストを探す' : '登録せずにタチキャストを見る'}
+                        </Link>
+                    )}
                 </div>
-            </section>
-
-            <section className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
-                <article className="rounded-[30px] border border-white/10 bg-white/5 p-6 shadow-[0_16px_34px_rgba(2,6,23,0.14)] md:p-8">
-                    <p className="text-xs font-semibold tracking-[0.2em] text-rose-100">BEFORE YOU BOOK</p>
-                    <h2 className="mt-2 text-3xl font-semibold text-white">予約前に確認できること</h2>
-                    <p className="mt-3 max-w-3xl text-sm leading-7 text-slate-300">
-                        予約前でも、相手の雰囲気や提供内容をできるだけ確認できるようにしています。
-                        条件を見比べてから、ログイン後に見積もりや予約へ進めます。
-                    </p>
-
-                    <div className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                        {previewItems.map((item) => (
-                            <div
-                                key={item}
-                                className="rounded-[20px] border border-white/10 bg-[#111923] px-4 py-4 text-sm font-medium text-slate-100"
-                            >
-                                {item}
-                            </div>
+                <section id="flow" className={card}>
+                    <h2 className="text-lg font-bold">{guide.title}</h2>
+                    <ol className="mt-4">
+                        {guide.steps.map(([title, body], index) => (
+                            <li key={title} className="relative flex gap-3 pb-5 last:pb-0">
+                                {index < guide.steps.length - 1 && (
+                                    <span
+                                        aria-hidden="true"
+                                        className="absolute bottom-0 left-[15px] top-8 border-l border-slate-200"
+                                    />
+                                )}
+                                <span
+                                    aria-hidden="true"
+                                    className={
+                                        'grid size-[32px] shrink-0 place-items-center rounded-full font-bold ' +
+                                        guide.badge
+                                    }
+                                >
+                                    {index + 1}
+                                </span>
+                                <div className="pt-1">
+                                    <h3 className="font-bold leading-6 sm:text-base">{title}</h3>
+                                    <p className="mt-1 leading-6 text-slate-600">{body}</p>
+                                </div>
+                            </li>
                         ))}
-                    </div>
-                </article>
-
-                <aside className="rounded-[30px] bg-[#fff9f0] p-6 text-[#17202b] shadow-[0_16px_34px_rgba(2,6,23,0.14)]">
-                    <p className="text-xs font-semibold tracking-[0.2em] text-[#9a7a49]">SAFETY NOTE</p>
-                    <h3 className="mt-3 text-2xl font-semibold">位置情報は必要なぶんだけ。</h3>
-                    <p className="mt-3 text-sm leading-7 text-[#4a5563]">
-                        正確な現在地や住所は、予約前には表示されません。
-                        位置情報は安全面を考慮して、移動時間の目安レンジで案内します。
-                    </p>
-                    <div className="mt-5 rounded-[22px] bg-[#f3eadb] p-4">
-                        <p className="text-sm font-semibold">ログイン後に使える機能</p>
-                        <p className="mt-2 text-sm leading-7 text-[#4a5563]">
-                            空き時間の確認、見積もり、予約リクエスト、出張リクエスト送信はログイン後に利用できます。
-                        </p>
-                    </div>
-                </aside>
-            </section>
-
-            <section
-                id="flow"
-                className="rounded-[30px] border border-white/10 bg-white/5 p-6 shadow-[0_16px_34px_rgba(2,6,23,0.14)] md:p-8"
-            >
-                <div className="space-y-2">
-                    <p className="text-xs font-semibold tracking-[0.2em] text-rose-100">HOW IT WORKS</p>
-                    <h2 className="text-3xl font-semibold text-white">はじめての利用の流れ</h2>
-                    <p className="max-w-3xl text-sm leading-7 text-slate-300">
-                        はじめての予約は、公開プロフィールの確認からレビュー投稿までこの流れで進みます。
-                    </p>
-                </div>
-
-                <div className="mt-6 grid gap-4 lg:grid-cols-2">
-                    {usageSteps.map((step, index) => (
-                        <article
-                            key={step.title}
-                            className="flex gap-4 rounded-[24px] border border-white/10 bg-[#101826] p-5"
-                        >
-                            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#d2b179] text-sm font-bold text-[#17202b]">
-                                {index + 1}
-                            </div>
-                            <div>
-                                <h3 className="text-lg font-semibold text-white">{step.title}</h3>
-                                <p className="mt-2 text-sm leading-7 text-slate-300">{step.description}</p>
-                            </div>
-                        </article>
-                    ))}
-                </div>
-            </section>
-
-            <section
-                id="safety"
-                className="rounded-[30px] border border-white/10 bg-white/5 p-6 shadow-[0_16px_34px_rgba(2,6,23,0.14)] md:p-8"
-            >
-                <div className="space-y-2">
-                    <p className="text-xs font-semibold tracking-[0.2em] text-rose-100">SAFETY</p>
-                    <h2 className="text-3xl font-semibold text-white">安心して利用するための仕組み</h2>
-                    <p className="max-w-3xl text-sm leading-7 text-slate-300">
-                        予約を取りやすくするだけでなく、トラブルを防ぎやすい導線もあわせて設計しています。
-                    </p>
-                </div>
-
-                <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                    {safetyCards.map((card) => (
-                        <article
-                            key={card.title}
-                            className="rounded-[24px] border border-white/10 bg-[#111923] p-5"
-                        >
-                            <h3 className="text-lg font-semibold text-white">{card.title}</h3>
-                            <p className="mt-3 text-sm leading-7 text-slate-300">{card.body}</p>
-                        </article>
-                    ))}
-                </div>
-            </section>
-
-            <section id="pricing" className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
-                <article className="rounded-[30px] border border-white/10 bg-white/5 p-6 shadow-[0_16px_34px_rgba(2,6,23,0.14)] md:p-8">
-                    <p className="text-xs font-semibold tracking-[0.2em] text-rose-100">PRICING</p>
-                    <h2 className="mt-2 text-3xl font-semibold text-white">料金と支払いについて</h2>
-                    <p className="mt-3 max-w-3xl text-sm leading-7 text-slate-300">
-                        予約前に、支払い総額を確認できます。内容に納得した場合のみ、次のステップへ進めます。
-                    </p>
-
-                    <div className="mt-6 grid gap-4 md:grid-cols-2">
-                        <div className="rounded-[24px] bg-[#fff9f0] p-5 text-[#17202b]">
-                            <p className="text-xs font-semibold tracking-[0.2em] text-[#9a7a49]">PRICE BREAKDOWN</p>
-                            <ul className="mt-4 space-y-3 text-sm leading-7">
-                                <li>施術料</li>
-                                <li>マッチング手数料 {formatYen(matchingFeeAmount)}</li>
-                                <li>必要に応じた交通費</li>
-                                <li>必要に応じた深夜料金</li>
-                            </ul>
-                        </div>
-
-                        <div className="rounded-[24px] border border-white/10 bg-[#111923] p-5">
-                            <p className="text-xs font-semibold tracking-[0.2em] text-[#d2b179]">PAYMENT RULES</p>
-                            <p className="mt-4 text-sm leading-7 text-slate-300">
-                                支払い方法はクレジットカード決済のみです。
-                                予約リクエスト時にカードの与信を確保し、施術完了時または規定のキャンセル時に金額が確定します。
-                            </p>
-                            <p className="mt-4 text-sm leading-7 text-slate-300">
-                                現金払い、直接振込、アプリ外決済には対応していません。
-                            </p>
-                        </div>
-                    </div>
-                </article>
-
-                <aside className="rounded-[30px] bg-[#fff9f0] p-6 text-[#17202b] shadow-[0_16px_34px_rgba(2,6,23,0.14)]">
-                    <p className="text-xs font-semibold tracking-[0.2em] text-[#9a7a49]">CANCEL / SUPPORT</p>
-                    <h3 className="mt-3 text-2xl font-semibold">困ったときの導線もまとめてあります。</h3>
-                    <div className="mt-5 space-y-3 text-sm leading-7 text-[#4a5563]">
-                        <p>承諾前のキャンセルは無料です。</p>
-                        <p>直前キャンセルや無断キャンセルは、規定の料金対象になる場合があります。</p>
-                        <p>タチキャスト都合のキャンセルは全額返金です。</p>
-                        <p>困ったときは、通報、返金申請、お問い合わせから対応できます。</p>
-                    </div>
-                </aside>
-            </section>
-
-            <section className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
-                <article className="rounded-[30px] border border-white/10 bg-white/5 p-6 shadow-[0_16px_34px_rgba(2,6,23,0.14)] md:p-8">
-                    <p className="text-xs font-semibold tracking-[0.2em] text-rose-100">FAQ</p>
-                    <h2 className="mt-2 text-3xl font-semibold text-white">よくある質問</h2>
-                    <div className="mt-6 grid gap-3">
-                        {faqItems.map((item) => (
-                            <div key={item} className="rounded-[20px] border border-white/10 bg-[#111923] px-4 py-4 text-sm text-slate-100">
-                                {item}
-                            </div>
+                    </ol>
+                </section>
+                <section id="can-do" className={card}>
+                    <h2 className="text-lg font-bold">
+                        {cast ? '公開後でも設定できること' : '予約方法と出張リクエスト'}
+                    </h2>
+                    <ul className="mt-1 divide-y divide-slate-100">
+                        {guide.options.map(([icon, title, body]) => (
+                            <li className="flex gap-3 py-3.5 last:pb-0" key={icon}>
+                                <span className={'grid size-9 shrink-0 place-items-center rounded-xl ' + guide.badge}>
+                                    <BookingIcon name={icon} />
+                                </span>
+                                <div>
+                                    <h3 className="font-bold leading-6">{title}</h3>
+                                    <p className="mt-0.5 leading-6 text-slate-600">{body}</p>
+                                </div>
+                            </li>
                         ))}
-                    </div>
-                    <div className="mt-6 flex flex-wrap gap-3">
-                        <Link
-                            to="/help"
-                            className="inline-flex items-center rounded-full bg-rose-300 px-4 py-2 text-sm font-medium text-slate-950 transition hover:bg-rose-200"
-                        >
-                            FAQをもっと見る
-                        </Link>
-                        <Link
-                            to="/contact"
-                            className="inline-flex items-center rounded-full border border-white/10 px-4 py-2 text-sm text-slate-200 transition hover:bg-white/5"
-                        >
-                            お問い合わせする
-                        </Link>
-                    </div>
-                </article>
-
-                <aside className="rounded-[30px] bg-[#111923] p-6 shadow-[0_16px_34px_rgba(2,6,23,0.14)]">
-                    <p className="text-xs font-semibold tracking-[0.2em] text-[#d2b179]">SUPPORT</p>
-                    <h3 className="mt-3 text-2xl font-semibold text-white">迷ったら、サポートへ。</h3>
-                    <p className="mt-3 text-sm leading-7 text-slate-300">
-                        予約前の不安、アカウントの困りごと、安全面の相談まで、お問い合わせフォームから受け付けています。
-                    </p>
-                    {supportEmail ? (
-                        <p className="mt-4 text-sm text-slate-300">
-                            連絡先:
-                            {' '}
-                            <a
-                                href={`mailto:${supportEmail}`}
-                                className="font-semibold text-white underline decoration-white/30 underline-offset-4"
+                    </ul>
+                </section>
+                <section id="pricing" className={card}>
+                    <h2 className="text-lg font-bold">{pricingTitle}</h2>
+                    {failed ? (
+                        <div role="alert" className="mt-3 rounded-xl bg-slate-50 px-3 pt-3 text-slate-700">
+                            手数料と対象年齢を取得できませんでした。
+                            <button
+                                type="button"
+                                onClick={retry}
+                                className="flex min-h-11 items-center gap-2 font-bold underline"
                             >
-                                {supportEmail}
-                            </a>
-                        </p>
-                    ) : null}
-                </aside>
-            </section>
-
-            <section className="rounded-[32px] bg-[#fff9f0] p-6 text-[#17202b] shadow-[0_18px_40px_rgba(2,6,23,0.16)] md:p-8">
-                <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
-                    <div className="max-w-3xl space-y-3">
-                        <p className="text-xs font-semibold tracking-[0.2em] text-[#9a7a49]">FOR THERAPISTS</p>
-                        <h2 className="text-3xl font-semibold">タチキャストとして参加したい方へ</h2>
-                        <p className="text-sm leading-7 text-[#4a5563]">
-                            提供側として利用したい方は、本人確認、受取口座設定、プロフィール登録、審査完了後に稼働を始められます。
-                            働き方や準備の流れは、提供者向けの導線から順番に進められます。
-                        </p>
-                    </div>
-
-                    <div className="flex flex-col gap-3 sm:flex-row lg:flex-col">
-                        <Link
-                            to={therapistAction.to}
-                            className="inline-flex items-center justify-center rounded-full bg-[linear-gradient(168deg,#d2b179_0%,#b5894d_100%)] px-5 py-3 text-sm font-bold text-[#1a2430] transition hover:brightness-105"
+                                <BookingIcon name="refresh" className="size-4" />
+                                再読み込み
+                            </button>
+                        </div>
+                    ) : (
+                        <p
+                            className={
+                                'mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl p-3 font-bold ' +
+                                guide.badge
+                            }
                         >
-                            {therapistAction.label}
+                            {cast ? 'プラットフォーム料金' : 'マッチング手数料'}
+                            <span className="text-base">{data ? feeText : '確認中…'}</span>
+                        </p>
+                    )}
+                    <div className="mt-3 space-y-3 leading-6 text-slate-600">
+                        {cast ? (
+                            <>
+                                <p>
+                                    有料予約では、施術料や交通費、深夜料金などの合計からプラットフォーム料金を引いた金額が売上になります。
+                                </p>
+                                <p>
+                                    予約が完了し、確認期間が終わると、「売上と出金」から登録口座への出金を申請できます。
+                                </p>
+                            </>
+                        ) : (
+                            <>
+                                <p>有料予約では施術料と手数料のほか、交通費や深夜料金などがかかる場合があります。</p>
+                                <p>
+                                    依頼の送信時に、予約料金と60分の延長料金をクレジットカードで仮押さえします。施術後、実際の利用時間に応じて料金が決まります。
+                                </p>
+                                <p>無料メニューは手数料もカード入力も不要です。</p>
+                                <p>承諾前のキャンセルは無料です。承諾後はキャンセル料がかかる場合があります。</p>
+                            </>
+                        )}
+                    </div>
+                </section>
+                <section id="safety" className={card}>
+                    <h2 className="flex items-center gap-2 text-lg font-bold">
+                        <BookingIcon name="shield" className="size-6 text-[#21664e]" />
+                        安心して利用するために
+                    </h2>
+                    <ul className="mt-3 list-disc space-y-2 pl-5 leading-6 text-slate-600 marker:text-slate-400">
+                        <li>
+                            {age != null && 'ご利用は' + age + '歳以上の方に限ります。'}
+                            性的サービスや医療・治療を目的とした利用は禁止です。
+                        </li>
+                        <li>公開プロフィールに正確な待機場所は表示されません。</li>
+                        <li>
+                            連絡や決済はアプリ内で行ってください。外部の連絡先の交換、現金払いや直接振込は禁止です。
+                        </li>
+                        <li>
+                            困ったときは通報やブロックができます。身の危険や体調の急変があるときは、警察や救急への連絡を優先してください。
+                        </li>
+                    </ul>
+                    <div className="mt-4 flex flex-wrap justify-around gap-x-3 border-t border-slate-200 pt-2 font-bold">
+                        <Link className="flex min-h-11 items-center gap-1 hover:underline" to="/help">
+                            よくある質問
+                            <BookingIcon name="arrow" className="size-4" />
                         </Link>
-                        <Link
-                            to="/contact"
-                            className="inline-flex items-center justify-center rounded-full border border-[#d2b179]/40 px-5 py-3 text-sm font-medium text-[#17202b] transition hover:bg-[#f3eadb]"
-                        >
-                            まずは相談する
+                        <Link className="flex min-h-11 items-center gap-1 hover:underline" to="/contact">
+                            お問い合わせ
+                            <BookingIcon name="arrow" className="size-4" />
                         </Link>
                     </div>
-                </div>
-            </section>
+                </section>
+                {action}
+            </main>
+            <footer className="mx-auto max-w-2xl px-4 pb-8 pt-4 text-slate-600">
+                <nav
+                    aria-label="関連ページ"
+                    className="mx-auto grid max-w-xs grid-cols-3 text-center text-xs @max-[18rem]:grid-cols-2 sm:flex sm:max-w-none sm:justify-center sm:gap-x-5"
+                >
+                    {publicNavItems
+                        .filter((item) => item.to !== '/first-time')
+                        .map((item) => (
+                            <Link
+                                key={item.to}
+                                to={item.to}
+                                className="flex min-h-11 items-center justify-center hover:underline"
+                            >
+                                {item.label}
+                            </Link>
+                        ))}
+                </nav>
+            </footer>
         </div>
     );
 }
