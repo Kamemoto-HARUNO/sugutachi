@@ -113,6 +113,7 @@ class TherapistTravelRequestApiTest extends TestCase
             ])
             ->assertConflict();
 
+        $this->getJson("/api/therapists/{$profile->public_id}/travel-request-limits")->assertConflict();
         AccountBlock::query()->delete();
 
         for ($i = 1; $i <= 5; $i++) {
@@ -137,6 +138,46 @@ class TherapistTravelRequestApiTest extends TestCase
             ->assertStatus(429);
     }
 
+    public function test_limits_are_private_and_match_the_submission_window_for_each_recipient(): void
+    {
+        $this->freezeSecond();
+        $sender = Account::factory()->create(['public_id' => 'acc_limit_sender']);
+        $other = Account::factory()->create(['public_id' => 'acc_limit_other']);
+        [$therapist, $profile] = $this->createTravelRequestableTherapist();
+        $url = "/api/therapists/{$profile->public_id}/travel-request-limits";
+        $this->getJson($url)->assertUnauthorized();
+        foreach (['東京都', '長野県', '北海道', '大阪府', '京都府', '福岡県'] as $i => $area) {
+            TherapistTravelRequest::create([
+                'public_id' => 'trv_scope_'.$i,
+                'user_account_id' => $sender->id,
+                'therapist_account_id' => $therapist->id,
+                'therapist_profile_id' => $profile->id,
+                'prefecture' => $area,
+                'message_encrypted' => Crypt::encryptString('test'),
+                'status' => TherapistTravelRequest::STATUS_ARCHIVED,
+                'created_at' => now()->subDays(8 - $i),
+            ]);
+        }
+        Sanctum::actingAs($sender);
+        $this->getJson($url)->assertOk()
+            ->assertJsonPath('data.remaining', 0)
+            ->assertJsonPath('data.quota_available_at', now()->addSecond()->toJSON())
+            ->assertJsonPath('data.area_available_at.長野県', now()->addSecond()->toJSON())
+            ->assertJsonMissingPath('data.area_available_at.東京都')
+            ->assertJsonCount(5, 'data.area_available_at');
+        $this->travel(2)->seconds();
+        $this->getJson($url)->assertOk()
+            ->assertJsonPath('data.remaining', 1)
+            ->assertJsonPath('data.quota_available_at', null)
+            ->assertJsonMissingPath('data.area_available_at.長野県');
+        [, $anotherProfile] = $this->createTravelRequestableTherapist();
+        $this->getJson("/api/therapists/{$anotherProfile->public_id}/travel-request-limits")
+            ->assertOk()->assertJsonPath('data.remaining', 1)->assertJsonCount(0, 'data.area_available_at');
+        Sanctum::actingAs($other);
+        $this->getJson($url)->assertOk()->assertJsonPath('data.remaining', 5)->assertJsonCount(0, 'data.area_available_at');
+        $this->assertDatabaseCount('therapist_travel_requests', 6);
+    }
+
     public function test_user_cannot_send_when_temporarily_restricted(): void
     {
         $user = Account::factory()->create([
@@ -155,6 +196,10 @@ class TherapistTravelRequestApiTest extends TestCase
             ->assertStatus(429)
             ->assertJsonPath('message', 'Travel request sending is temporarily restricted.')
             ->assertJsonPath('reason_code', 'policy_warning');
+        $this->getJson("/api/therapists/{$profile->public_id}/travel-request-limits")
+            ->assertOk()
+            ->assertJsonPath('data.restricted_until', $user->fresh()->travel_request_restricted_until->toJSON())
+            ->assertJsonMissingPath('data.reason_code');
     }
 
     public function test_therapist_can_list_show_read_and_archive_travel_requests(): void

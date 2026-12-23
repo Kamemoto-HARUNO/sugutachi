@@ -294,6 +294,7 @@ Route::middleware('auth:sanctum')->group(function (): void {
     Route::post('/admin/travel-requests/{travelRequest:public_id}/suspend-sender', [AdminTravelRequestController::class, 'suspendSender']);
     Route::get('/therapists', [TherapistDiscoveryController::class, 'index'])->middleware('throttle:therapist-search');
     Route::get('/therapists/{therapistProfile:public_id}/availability', [TherapistDiscoveryController::class, 'availability']);
+    Route::get('/therapists/{therapistProfile:public_id}/travel-request-limits', [TherapistTravelRequestController::class, 'limits']);
     Route::post('/therapists/{therapistProfile:public_id}/travel-requests', [TherapistTravelRequestController::class, 'store'])->middleware(RelationshipWriteGuard::class);
     Route::get('/me/reviews', [ReviewController::class, 'me']);
     Route::get('/me/favorite-therapists', [TherapistFavoriteController::class, 'index']);

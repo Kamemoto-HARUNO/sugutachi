@@ -938,6 +938,7 @@ export interface TherapistBookingRequestRecord {
 }
 
 export interface TherapistTravelRequestSenderSummary {
+    avatar_url?: string | null;
     public_id: string | null;
     display_name: string | null;
 }
