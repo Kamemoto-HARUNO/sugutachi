@@ -44,6 +44,8 @@ class BookingCancellationTest extends TestCase
         $this->withToken($user->createToken('api')->plainTextToken)
             ->postJson("/api/bookings/{$booking->public_id}/cancel", [
                 'reason_code' => 'user_schedule_changed',
+                'expected_cancel_fee_amount' => 0,
+                'expected_refund_amount' => 12300,
             ])
             ->assertOk()
             ->assertJsonPath('data.booking.status', Booking::STATUS_CANCELED)
@@ -74,6 +76,34 @@ class BookingCancellationTest extends TestCase
         $this->assertSame([$paymentIntent->stripe_payment_intent_id], $gatewayState->canceledStripeIds);
         $this->assertSame([], $gatewayState->capturedStripeIds);
         $this->assertSame([], $gatewayState->refundCalls);
+    }
+
+    public function test_cancellation_requires_reconfirmation_when_the_fee_changes_after_preview(): void
+    {
+        $gateway = $this->bindPaymentGateways();
+        [$user, , $booking] = $this->createBookingFixture(
+            status: Booking::STATUS_ACCEPTED,
+            scheduledStartAt: now()->addHours(4),
+            withPaymentIntent: true,
+        );
+        $this->withToken($user->createToken('api')->plainTextToken);
+        $path = "/api/bookings/{$booking->public_id}";
+        $preview = $this->postJson($path.'/cancel-preview')->assertOk()->json('data');
+        $this->travel(61)->minutes();
+        $this->postJson($path.'/cancel', [
+            'reason_code' => 'schedule_conflict',
+            'expected_cancel_fee_amount' => $preview['cancel_fee_amount'],
+            'expected_refund_amount' => $preview['refund_amount'],
+        ])->assertConflict();
+
+        $this->assertSame(Booking::STATUS_ACCEPTED, $booking->refresh()->status);
+        $this->assertSame([], $gateway->capturedStripeIds);
+        $this->assertSame([], $gateway->refundCalls);
+        $this->postJson($path.'/cancel', [
+            'reason_code' => 'schedule_conflict',
+            'expected_cancel_fee_amount' => 12300,
+            'expected_refund_amount' => 0,
+        ])->assertOk()->assertJsonPath('data.cancellation.cancel_fee_amount', 12300);
     }
 
     public function test_user_cancel_within_24_hours_calculates_half_service_fee_plus_matching_fee(): void
