@@ -31,6 +31,7 @@ export function useSupportInfo<Path extends keyof SupportInfo>(path: Path) {
         data,
         failed,
         retry: () => {
+            setData(undefined);
             setFailed(false);
             setRevision((v) => v + 1);
         },

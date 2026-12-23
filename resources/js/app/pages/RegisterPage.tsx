@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link, Navigate } from 'react-router-dom';
+import { Link, Navigate, parsePath } from 'react-router-dom';
 import { primaryButton } from '../components/booking/AvailabilityWeek';
 import { BookingIcon } from '../components/booking/BookingIcon';
 import { AuthError, AuthField, AuthHeading } from '../components/forms/AuthFields';
@@ -17,13 +17,13 @@ import {
     type FieldErrors,
 } from '../lib/authForm';
 import { toE164PhoneNumber } from '../lib/phone';
-import { modes } from '../lib/registrationModes';
+import { modes, registrationAge } from '../lib/registrationModes';
 import type { ApiEnvelope, LegalDocumentSummary, PublicCampaignRecord, ServiceMeta } from '../lib/types';
 
 const consents = [
     { name: 'accepted_terms_version', link: '/terms', title: '利用規約', text: 'に同意します' },
     { name: 'accepted_privacy_version', link: '/privacy', title: 'プライバシーポリシー', text: 'に同意します' },
-    { name: 'is_over_18', text: '18歳以上であることを確認しました' },
+    { name: 'is_over_18', text: registrationAge + '歳以上であることを確認しました' },
     {
         name: 'relaxation_purpose_agreed',
         text: 'リラクゼーション・ボディケア・もみほぐしを目的とするサービスであることに同意します',
@@ -35,7 +35,11 @@ type InitialRole = 'user' | 'therapist';
 export function RegisterPage() {
     const { account, activeRole } = useAuth();
     const { returnTo, loginPath } = useAuthReturn();
-    const returnRole = inferRoleFromPath(returnTo?.split(/[?#]/)[0]);
+    const { pathname, search } = parsePath(returnTo ?? '');
+    const returnRole = inferRoleFromPath(pathname);
+    // Login preserves the public guide as the return destination. Its selection is only a registration hint.
+    const guideRole = pathname === '/first-time' ? new URLSearchParams(search).get('role') : null;
+    const defaultRole = returnRole === 'therapist' || guideRole === 'therapist' ? 'therapist' : 'user';
     usePageTitle('会員登録');
 
     if (account) {
@@ -55,7 +59,7 @@ export function RegisterPage() {
                     </Link>
                 }
             />
-            <RegisterForm defaultRole={returnRole === 'therapist' ? 'therapist' : 'user'} />
+            <RegisterForm defaultRole={defaultRole} />
         </>
     );
 }
