@@ -183,7 +183,7 @@ class BookingNotificationService
             accountId: $booking->therapist_account_id,
             type: 'booking_no_show_disputed',
             title: '利用者が未着申告に異議を申し立てました',
-            body: '利用者が「現地にいた」と回答しました。予約は中断し、請求は確定していません。必要に応じて運営対応をご確認ください。',
+            body: '予約を中断し、運営に報告しました。異議申し立ての理由は予約詳細で確認できます。',
             data: [
                 'booking_public_id' => $booking->public_id,
                 'status' => $booking->status,

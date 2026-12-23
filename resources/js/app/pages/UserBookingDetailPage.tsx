@@ -1,4 +1,5 @@
-import { BookingIcon } from '../components/booking/BookingIcon';
+import { settlementOnHold } from '../lib/bookingTrouble';
+import { NoShowResponse } from '../components/booking/NoShowResponse';
 import { BookingDetailView, BookingPanel } from '../components/booking/BookingDetailView';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
@@ -122,8 +123,6 @@ export function UserBookingDetailPage() {
     const [isRefreshing, setIsRefreshing] = useState(false);
     const [isConfirmingCompletion, setIsConfirmingCompletion] = useState(false);
     const [isResolvingAdjustment, setIsResolvingAdjustment] = useState(false);
-    const [isResolvingNoShow, setIsResolvingNoShow] = useState(false);
-    const [noShowDisputeNote, setNoShowDisputeNote] = useState('');
 
     usePageTitle(booking ? `${booking.therapist_profile?.public_name ?? '予約'}の詳細` : '予約詳細');
     useToastOnMessage(error, 'error');
@@ -278,85 +277,6 @@ export function UserBookingDetailPage() {
         }
     }
 
-    async function handleConfirmPendingNoShow() {
-        if (!token || !booking || !pendingTherapistNoShowReport || isResolvingNoShow) {
-            return;
-        }
-
-        const confirmed = window.confirm('今回はタチキャストと会えなかったことを認めますか？ 確認すると予約は中断となり、利用者都合として処理されます。');
-
-        if (!confirmed) {
-            return;
-        }
-
-        setIsResolvingNoShow(true);
-        setError(null);
-        setSuccessMessage(null);
-
-        try {
-            const payload = await apiRequest<ApiEnvelope<{ booking: BookingDetailRecord }>>(
-                `/bookings/${booking.public_id}/no-show-confirm`,
-                {
-                    method: 'POST',
-                    token,
-                },
-            );
-
-            setBooking(unwrapData(payload).booking);
-            setSuccessMessage('未着確認を受け付けました。予約は中断となり、今回の処理を更新しています。');
-        } catch (requestError) {
-            const message =
-                requestError instanceof ApiError
-                    ? requestError.message
-                    : '未着確認の処理に失敗しました。';
-
-            setError(message);
-        } finally {
-            setIsResolvingNoShow(false);
-        }
-    }
-
-    async function handleDisputePendingNoShow() {
-        if (!token || !booking || !pendingTherapistNoShowReport || isResolvingNoShow) {
-            return;
-        }
-
-        if (noShowDisputeNote.trim().length === 0) {
-            setError('異議を申し立てる理由を入力してください。');
-            return;
-        }
-
-        setIsResolvingNoShow(true);
-        setError(null);
-        setSuccessMessage(null);
-
-        try {
-            const payload = await apiRequest<ApiEnvelope<{ booking: BookingDetailRecord }>>(
-                `/bookings/${booking.public_id}/no-show-dispute`,
-                {
-                    method: 'POST',
-                    token,
-                    body: {
-                        reason_note: noShowDisputeNote.trim(),
-                    },
-                },
-            );
-
-            setBooking(unwrapData(payload).booking);
-            setNoShowDisputeNote('');
-            setSuccessMessage('異議申し立てを受け付けました。予約は中断し、請求はまだ確定していません。');
-        } catch (requestError) {
-            const message =
-                requestError instanceof ApiError
-                    ? requestError.message
-                    : '異議申し立てに失敗しました。';
-
-            setError(message);
-        } finally {
-            setIsResolvingNoShow(false);
-        }
-    }
-
     if (isLoading) {
         return <LoadingScreen title="予約詳細を読み込み中" message="予約内容を確認しています。" />;
     }
@@ -450,13 +370,6 @@ export function UserBookingDetailPage() {
                     </BookingPanel>
                 </>
             }
-            cancellation={['payment_authorizing', 'requested', 'accepted', 'moving', 'arrived'].includes(booking.status) && !pendingTherapistNoShowReport && (
-                <Link to={`/user/bookings/${booking.public_id}/cancel`} className="flex min-h-14 items-center gap-3 border-b border-slate-100 px-4 text-sm font-semibold hover:bg-slate-50 sm:px-5">
-                    <BookingIcon name="cancel" className="size-5 text-slate-500" />
-                    キャンセル条件を確認
-                    <BookingIcon name="arrow" className="ml-auto size-4 text-slate-400" />
-                </Link>
-            )}
         >
             {booking.status === 'accepted' && !pendingTherapistNoShowReport && (
                 <section className="rounded-2xl border border-[#e9ddc7] bg-[#fffcf6] p-5 sm:p-6">
@@ -526,57 +439,18 @@ export function UserBookingDetailPage() {
                 </article>
             ) : null}
 
-            {pendingTherapistNoShowReport ? (
-                <article className="rounded-2xl border border-[#f0d6a4] bg-[#fff7e8] p-5 sm:p-6">
-                    <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">未着申告の確認</p>
-                    <h2 className="mt-2 text-lg font-bold text-[#17202b]">タチキャストから未着申告が届いています</h2>
-                    <p className="mt-2 text-sm leading-7 text-[#68707a]">
-                        タチキャストから「現地で待機したが会えなかった」という申告が届いています。請求はまだ確定していません。内容を確認して、今回は会えなかったか、または現地にいたかを選んでください。
-                    </p>
-                    <div className="mt-5 grid gap-4 md:grid-cols-2">
-                        <div className="rounded-[20px] bg-white px-4 py-4">
-                            <p className="text-xs font-semibold tracking-wide text-[#7d6852]">申告された時刻</p>
-                            <p className="mt-2 text-sm font-semibold text-[#17202b]">
-                                {formatDateTime(pendingTherapistNoShowReport.reported_at)}
-                            </p>
-                        </div>
-                        <div className="rounded-[20px] bg-white px-4 py-4">
-                            <p className="text-xs font-semibold tracking-wide text-[#7d6852]">タチキャストのメモ</p>
-                            <p className="mt-2 text-sm leading-7 text-[#17202b]">
-                                {pendingTherapistNoShowReport.reason_note || 'メモはありません。'}
-                            </p>
-                        </div>
-                    </div>
-                    <label className="mt-5 block space-y-2">
-                        <span className="text-sm font-semibold text-[#17202b]">異議がある場合のメモ</span>
-                        <textarea
-                            value={noShowDisputeNote}
-                            onChange={(event) => setNoShowDisputeNote(event.target.value)}
-                            rows={4}
-                            placeholder="例: 現地に到着しており、メッセージも送っていました。"
-                            className="w-full rounded-[18px] border border-[#d8c39b] bg-white px-4 py-3 text-sm leading-7 text-[#17202b] outline-none transition focus:border-[#b38a44]"
-                        />
-                    </label>
-                    <div className="mt-5 flex flex-col gap-3 sm:flex-row">
-                        <button
-                            type="button"
-                            onClick={() => void handleConfirmPendingNoShow()}
-                            disabled={isResolvingNoShow}
-                            className="inline-flex items-center justify-center rounded-full bg-[#17202b] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#243140] disabled:cursor-not-allowed disabled:opacity-60"
-                        >
-                            {isResolvingNoShow ? '確認中...' : '今回は会えなかった'}
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => void handleDisputePendingNoShow()}
-                            disabled={isResolvingNoShow}
-                            className="inline-flex items-center justify-center rounded-full border border-[#d9c9ae] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee] disabled:cursor-not-allowed disabled:opacity-60"
-                        >
-                            {isResolvingNoShow ? '送信中...' : '私は現地にいた・異議を申し立てる'}
-                        </button>
-                    </div>
-                </article>
-            ) : null}
+            {pendingTherapistNoShowReport && !settlementOnHold(booking) && (
+                <NoShowResponse
+                    key={booking.public_id}
+                    booking={booking}
+                    onConflict={() => void refreshBooking()}
+                    onResolved={(next, message) => {
+                        setError(null);
+                        setBooking(next);
+                        setSuccessMessage(message);
+                    }}
+                />
+            )}
 
             {booking.status === 'therapist_completed' ? (
                 <article className="rounded-2xl border border-[#ead8b8] bg-[#fff9ef] p-5 sm:p-6">
