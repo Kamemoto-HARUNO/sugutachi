@@ -52,10 +52,13 @@ class AccountWithdrawalTest extends TestCase
         [$therapistAccount, $therapistProfile] = $this->createAccountFixture();
         $this->createBookingForTherapist($therapistAccount, $therapistProfile, Booking::STATUS_ACCEPTED);
 
-        $this->withToken($therapistAccount->createToken('api')->plainTextToken)
-            ->postJson('/api/me/withdrawal', [
-                'reason_code' => Account::WITHDRAWAL_REASON_NOT_NEEDED,
-            ])
+        $balance = $this->withToken($therapistAccount->createToken('api')->plainTextToken)
+            ->getJson('/api/me/withdrawal')->assertOk()->json('data.balance');
+        $this->postJson('/api/me/withdrawal', [
+            'confirmed' => true,
+            'expected_balance' => $balance,
+            'reason_code' => Account::WITHDRAWAL_REASON_NOT_NEEDED,
+        ])
             ->assertConflict()
             ->assertJsonPath('message', '進行中または未完了の予約があるため、いまは退会できません。');
 
@@ -88,7 +91,57 @@ class AccountWithdrawalTest extends TestCase
             ->assertJsonPath('data.can_withdraw', false)
             ->assertJsonPath('data.has_processing_payout_request', true);
 
-        $this->assertTrue($profile->is_listed);
+        $this->postJson('/api/me/withdrawal', [
+            'confirmed' => true,
+            'expected_balance' => $this->getJson('/api/me/withdrawal')->json('data.balance'),
+            'reason_code' => Account::WITHDRAWAL_REASON_NOT_NEEDED,
+        ])->assertConflict()->assertJsonPath('message', '出金処理中の申請があるため、いまは退会できません。処理完了後にもう一度お試しください。');
+        $this->assertTrue($profile->fresh()->is_listed);
+    }
+
+    public function test_offsetting_refunds_do_not_hide_requested_or_held_payouts_and_changed_applications_require_review(): void
+    {
+        [$account, $profile] = $this->createAccountFixture();
+        $connectedAccount = $this->createConnectedAccount($account, $profile);
+        $this->withToken($account->createToken('api')->plainTextToken);
+        $path = '/api/me/withdrawal';
+
+        foreach ([PayoutRequest::STATUS_REQUESTED, PayoutRequest::STATUS_HELD] as $status) {
+            $payout = PayoutRequest::create([
+                'public_id' => 'pay_'.$status,
+                'therapist_account_id' => $account->id,
+                'stripe_connected_account_id' => $connectedAccount->id,
+                'status' => $status,
+                'requested_amount' => 10800,
+                'net_amount' => 10800,
+                'requested_at' => now(),
+                'scheduled_process_date' => now()->addDay(),
+            ]);
+            TherapistLedgerEntry::create([
+                'therapist_account_id' => $account->id,
+                'payout_request_id' => $payout->id,
+                'entry_type' => TherapistLedgerEntry::TYPE_BOOKING_SALE,
+                'amount_signed' => 10800,
+                'status' => $status === PayoutRequest::STATUS_HELD
+                    ? TherapistLedgerEntry::STATUS_HELD : TherapistLedgerEntry::STATUS_PAYOUT_REQUESTED,
+            ]);
+            TherapistLedgerEntry::create([
+                'therapist_account_id' => $account->id,
+                'entry_type' => TherapistLedgerEntry::TYPE_REFUND_ADJUSTMENT,
+                'amount_signed' => -10800,
+                'status' => TherapistLedgerEntry::STATUS_AVAILABLE,
+            ]);
+        }
+        $balance = $this->getJson($path)->assertOk()->assertJsonPath('data.remaining_balance_amount', 0)
+            ->assertJsonPath('data.balance.cancelable_payout_count', 2)
+            ->assertJsonPath('data.balance.cancelable_payout_amount', 21600)->json('data.balance');
+        $payload = ['reason_code' => Account::WITHDRAWAL_REASON_NOT_NEEDED, 'confirmed' => true, 'expected_balance' => $balance];
+        $payload['expected_balance']['cancelable_payout_count'] = 1;
+        $this->postJson($path, $payload)->assertConflict();
+        $this->assertNull($account->fresh()->withdrawn_at);
+        $payload['expected_balance'] = $balance;
+        $this->postJson($path, $payload)->assertOk();
+        $this->assertSame(2, $account->payoutRequests()->where('failure_reason', 'account_withdrawn')->count());
     }
 
     public function test_account_can_withdraw_and_revoke_current_session(): void
@@ -122,10 +175,12 @@ class AccountWithdrawalTest extends TestCase
             'status' => TherapistLedgerEntry::STATUS_AVAILABLE,
         ]);
 
-        $this->withToken($token)
-            ->postJson('/api/me/withdrawal', [
-                'reason_code' => Account::WITHDRAWAL_REASON_HARD_TO_USE,
-            ])
+        $balance = $this->withToken($token)->getJson('/api/me/withdrawal')->assertOk()->json('data.balance');
+        $this->postJson('/api/me/withdrawal', [
+            'confirmed' => true,
+            'expected_balance' => $balance,
+            'reason_code' => Account::WITHDRAWAL_REASON_HARD_TO_USE,
+        ])
             ->assertOk()
             ->assertJsonPath('message', '退会が完了しました。');
 
@@ -159,6 +214,47 @@ class AccountWithdrawalTest extends TestCase
         $this->withToken($token)
             ->getJson('/api/me')
             ->assertUnauthorized();
+    }
+
+    public function test_confirmation_and_complete_balance_are_required_before_withdrawal(): void
+    {
+        [$account] = $this->createAccountFixture();
+        $balance = $this->withToken($account->createToken('api')->plainTextToken)
+            ->getJson('/api/me/withdrawal')->assertOk()->json('data.balance');
+        $payload = ['reason_code' => Account::WITHDRAWAL_REASON_NOT_NEEDED];
+        $this->postJson('/api/me/withdrawal', $payload)->assertConflict();
+        $payload['expected_balance'] = $balance;
+        $this->postJson('/api/me/withdrawal', $payload)->assertUnprocessable()->assertJsonValidationErrors('confirmed');
+        $payload['confirmed'] = true;
+        unset($payload['expected_balance']['held_amount']);
+        $this->postJson('/api/me/withdrawal', $payload)->assertUnprocessable()->assertJsonValidationErrors('expected_balance.held_amount');
+        $this->assertSame(Account::STATUS_ACTIVE, $account->fresh()->status);
+    }
+
+    public function test_new_sales_and_balance_changes_after_confirmation_require_a_new_review(): void
+    {
+        [$account, $profile] = $this->createAccountFixture();
+        $this->withToken($account->createToken('api')->plainTextToken);
+        $payload = [
+            'reason_code' => Account::WITHDRAWAL_REASON_NOT_NEEDED,
+            'confirmed' => true,
+            'expected_balance' => $this->getJson('/api/me/withdrawal')->assertOk()->json('data.balance'),
+        ];
+        $entry = TherapistLedgerEntry::create([
+            'therapist_account_id' => $account->id,
+            'entry_type' => TherapistLedgerEntry::TYPE_BOOKING_SALE,
+            'amount_signed' => 9800,
+            'status' => TherapistLedgerEntry::STATUS_AVAILABLE,
+        ]);
+        $this->postJson('/api/me/withdrawal', $payload)->assertConflict();
+        $this->assertSame(TherapistLedgerEntry::STATUS_AVAILABLE, $entry->fresh()->status);
+        $payload['expected_balance'] = $this->getJson('/api/me/withdrawal')->assertOk()->json('data.balance');
+        $entry->update(['status' => TherapistLedgerEntry::STATUS_PAYOUT_REQUESTED]);
+        $this->postJson('/api/me/withdrawal', $payload)->assertConflict();
+        $this->assertSame(Account::STATUS_ACTIVE, $account->fresh()->status);
+        $this->assertTrue($profile->fresh()->is_listed);
+        $this->assertSame(1, $account->tokens()->count());
+        $this->assertSame(TherapistLedgerEntry::STATUS_PAYOUT_REQUESTED, $entry->fresh()->status);
     }
 
     private function createAccountFixture(): array

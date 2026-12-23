@@ -37,6 +37,8 @@ class StripeWebhookHandler
 
     public const EVENT_PAYMENT_INTENT_CANCELED = 'payment_intent.canceled';
 
+    public const EVENT_PAYOUT_CANCELED = 'payout.canceled';
+
     public const EVENT_PAYOUT_FAILED = 'payout.failed';
 
     public const EVENT_PAYOUT_PAID = 'payout.paid';
@@ -95,6 +97,7 @@ class StripeWebhookHandler
                         eventType: (string) $event->type,
                         eventId: (string) $event->id,
                     ),
+                    self::EVENT_PAYOUT_CANCELED,
                     self::EVENT_PAYOUT_FAILED,
                     self::EVENT_PAYOUT_PAID => $this->processPayoutEvent(
                         payload: $payload,
@@ -303,6 +306,27 @@ class StripeWebhookHandler
             ->where('stripe_payout_id', (string) $stripePayout['id'])
             ->lockForUpdate()
             ->first();
+
+        // An early webhook or a lost API response can leave the reserved payout without a Stripe ID.
+        $publicId = $stripePayout['metadata']['payout_request_public_id'] ?? null;
+        if (! $payoutRequest && filled($publicId) && filled($payload['account'] ?? null)) {
+            $reserved = PayoutRequest::query()
+                ->where('public_id', $publicId)
+                ->where('status', PayoutRequest::STATUS_PROCESSING)
+                ->whereNull('stripe_payout_id')
+                ->lockForUpdate()
+                ->first();
+
+            if ($reserved
+                && $reserved->stripeConnectedAccount?->stripe_account_id === $payload['account']
+                && (string) $reserved->therapist_account_id === ($stripePayout['metadata']['therapist_account_id'] ?? null)
+                && (int) $reserved->net_amount === ($stripePayout['amount'] ?? null)
+                && config('services.stripe.currency', 'jpy') === ($stripePayout['currency'] ?? null)
+            ) {
+                $payoutRequest = $reserved;
+                $payoutRequest->stripe_payout_id = (string) $stripePayout['id'];
+            }
+        }
 
         if (! $payoutRequest) {
             throw new RuntimeException("PayoutRequest for Stripe Payout [{$stripePayout['id']}] was not found.");

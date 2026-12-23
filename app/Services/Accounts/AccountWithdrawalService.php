@@ -29,14 +29,15 @@ class AccountWithdrawalService
      *     next_blocking_booking: array{public_id: string, role: string, status: string, scheduled_start_at: string|null}|null,
      *     has_processing_payout_request: bool,
      *     remaining_balance_amount: int,
-     *     balance: array{pending_amount: int, available_amount: int, payout_requested_amount: int, held_amount: int}
+     *     balance: array{pending_amount: int, available_amount: int, payout_requested_amount: int, held_amount: int, cancelable_payout_count: int, cancelable_payout_amount: int}
      * }
      */
     public function summary(Account $account): array
     {
         $nextBlockingBooking = $this->nextBlockingBooking($account);
-        $balance = $this->balanceSummary($account);
-        $hasProcessingPayoutRequest = $this->hasProcessingPayoutRequest($account);
+        $payouts = $this->openPayouts($account);
+        $balance = $this->balanceSummary($account, $payouts);
+        $hasProcessingPayoutRequest = $payouts->contains('status', PayoutRequest::STATUS_PROCESSING);
 
         return [
             'can_withdraw' => $nextBlockingBooking === null && ! $hasProcessingPayoutRequest,
@@ -58,15 +59,26 @@ class AccountWithdrawalService
         ];
     }
 
-    public function withdraw(Account $account, string $reasonCode): void
+    public function withdraw(Account $account, string $reasonCode, array $expectedBalance): void
     {
-        DB::transaction(function () use ($account, $reasonCode): void {
+        DB::transaction(function () use ($account, $reasonCode, $expectedBalance): void {
             $lockedAccount = Account::query()
                 ->whereKey($account->id)
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            $this->assertCanWithdraw($lockedAccount);
+            // Keep payout state and the displayed balance stable until withdrawal commits.
+            $payouts = $this->openPayouts($lockedAccount, lock: true);
+            $this->assertCanWithdraw($lockedAccount, $payouts->contains('status', PayoutRequest::STATUS_PROCESSING));
+            $cancelablePayoutRequestIds = $payouts->pluck('id');
+
+            foreach ($this->balanceSummary($lockedAccount, $payouts, lock: true) as $key => $amount) {
+                abort_if(
+                    $amount !== (int) $expectedBalance[$key],
+                    409,
+                    '残高または出金状況が変わりました。最新の内容を確認してから、もう一度お手続きください。'
+                );
+            }
 
             $lockedAccount->loadMissing('therapistProfile');
 
@@ -86,14 +98,6 @@ class AccountWithdrawalService
                     'is_listed' => false,
                 ])->save();
             }
-
-            $cancelablePayoutRequestIds = PayoutRequest::query()
-                ->where('therapist_account_id', $lockedAccount->id)
-                ->whereIn('status', [
-                    PayoutRequest::STATUS_REQUESTED,
-                    PayoutRequest::STATUS_HELD,
-                ])
-                ->pluck('id');
 
             if ($cancelablePayoutRequestIds->isNotEmpty()) {
                 PayoutRequest::query()
@@ -127,7 +131,7 @@ class AccountWithdrawalService
         });
     }
 
-    public function assertCanWithdraw(Account $account): void
+    private function assertCanWithdraw(Account $account, bool $processing): void
     {
         abort_if(
             $account->status === Account::STATUS_WITHDRAWN,
@@ -142,23 +146,28 @@ class AccountWithdrawalService
         );
 
         abort_if(
-            $this->hasProcessingPayoutRequest($account),
+            $processing,
             409,
             '出金処理中の申請があるため、いまは退会できません。処理完了後にもう一度お試しください。'
         );
     }
 
     /**
-     * @return array{pending_amount: int, available_amount: int, payout_requested_amount: int, held_amount: int}
+     * @return array{pending_amount: int, available_amount: int, payout_requested_amount: int, held_amount: int, cancelable_payout_count: int, cancelable_payout_amount: int}
      */
-    private function balanceSummary(Account $account): array
+    private function balanceSummary(Account $account, Collection $payouts, bool $lock = false): array
     {
-        $entries = $account->ledgerEntries()->get();
+        $cancelable = $payouts->whereIn('status', [PayoutRequest::STATUS_REQUESTED, PayoutRequest::STATUS_HELD]);
+        $entries = $account->ledgerEntries()
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->get(['status', 'amount_signed']);
 
         return [
             'pending_amount' => $this->sumLedgerEntries($entries, TherapistLedgerEntry::STATUS_PENDING),
             'available_amount' => $this->sumLedgerEntries($entries, TherapistLedgerEntry::STATUS_AVAILABLE),
             'payout_requested_amount' => $this->sumLedgerEntries($entries, TherapistLedgerEntry::STATUS_PAYOUT_REQUESTED),
+            'cancelable_payout_count' => $cancelable->count(),
+            'cancelable_payout_amount' => (int) $cancelable->sum('requested_amount'),
             'held_amount' => $this->sumLedgerEntries($entries, TherapistLedgerEntry::STATUS_HELD),
         ];
     }
@@ -204,11 +213,12 @@ class AccountWithdrawalService
         ];
     }
 
-    private function hasProcessingPayoutRequest(Account $account): bool
+    private function openPayouts(Account $account, bool $lock = false): Collection
     {
         return $account->payoutRequests()
-            ->where('status', PayoutRequest::STATUS_PROCESSING)
-            ->exists();
+            ->whereIn('status', [PayoutRequest::STATUS_REQUESTED, PayoutRequest::STATUS_HELD, PayoutRequest::STATUS_PROCESSING])
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->get(['id', 'status', 'requested_amount']);
     }
 
     private function sumLedgerEntries(Collection $entries, string $status): int
