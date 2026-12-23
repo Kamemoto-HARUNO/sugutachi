@@ -199,6 +199,8 @@ function AppRoutes() {
                 <Route path="/user/service-addresses" element={<UserServiceAddressesPage />} />
                 <Route path="/user/reports" element={<ReportsPage key="user" role="user" />} />
                 <Route path="/user/bookings/:publicId/report" element={<BookingReportPage role="user" />} />
+                <Route path="/user/bookings/:publicId/cancel" element={<UserBookingCancelPage />} />
+                <Route path="/user/bookings/:publicId/refund" element={<UserBookingRefundPage />} />
                 <Route path="/user/bookings/:publicId/review" element={<BookingReviewPage role="user" />} />
                 <Route path="/user/blocks" element={<BlocksPage key="user" role="user" />} />
                 <Route path="/user/favorites" element={<UserFavoriteTherapistsPage />} />
@@ -221,9 +223,7 @@ function AppRoutes() {
                         element={<RoleEntryRedirect role="user" account={account} />}
                     />
                     <Route path="bookings/:publicId/interrupt" element={<UserBookingInterruptPage />} />
-                    <Route path="bookings/:publicId/cancel" element={<UserBookingCancelPage />} />
                     <Route path="bookings/:publicId/no-show" element={<UserBookingNoShowPage />} />
-                    <Route path="bookings/:publicId/refund" element={<UserBookingRefundPage />} />
                     <Route path="therapists/:publicId/travel-request" element={<UserTherapistTravelRequestPage />} />
                     {userPlaceholderRoutes
                         .filter(
