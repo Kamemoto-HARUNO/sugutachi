@@ -1369,7 +1369,13 @@ export interface BookingHealthCheckRecord {
     created_at: string;
 }
 
+export type SubmittedReview = Pick<ReviewSummary,
+    'rating_overall' | 'rating_manners' | 'rating_skill' | 'rating_cleanliness' | 'rating_safety'
+    | 'public_comment' | 'status' | 'created_at'
+>;
+
 export interface BookingDetailRecord extends BookingListRecord {
+    my_review?: SubmittedReview | null;
     unread_status_notification_ids?: number[];
     cancel_reason_note: string | null;
     canceled_by_role: string | null;

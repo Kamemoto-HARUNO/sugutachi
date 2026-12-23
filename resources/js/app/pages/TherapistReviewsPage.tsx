@@ -1,525 +1,252 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { LoadingScreen } from '../components/LoadingScreen';
+import { BookingIcon } from '../components/booking/BookingIcon';
+import { DashboardListLayout, ListLoadError } from '../components/discovery/DashboardListLayout';
+import { aspects, RatingBreakdown, scores, Star, Stars } from '../components/reviews/ReviewRatings';
 import { useAuth } from '../hooks/useAuth';
+import { useDashboardData } from '../hooks/useDashboardData';
 import { usePageTitle } from '../hooks/usePageTitle';
-import { useToastOnMessage } from '../hooks/useToastOnMessage';
-import { ApiError, apiRequest, unwrapData } from '../lib/api';
-import { formatJstDate, formatJstDateTime } from '../lib/datetime';
-import type { ApiEnvelope, ReviewSummary, TherapistProfileRecord } from '../lib/types';
+import { formatJstDateTime } from '../lib/datetime';
+import type { ReviewSummary } from '../lib/types';
 
-type ReviewFilter = 'all' | 'with_comment' | 'high_rating';
-
-function normalizeFilter(value: string | null): ReviewFilter {
-    if (value === 'with_comment' || value === 'high_rating') {
-        return value;
-    }
-
-    return 'all';
+const card = 'rounded-2xl border border-slate-200 bg-white p-4 sm:px-5';
+const descending = [...scores].reverse();
+function average(values: (number | null)[]) {
+    const ratings = values.filter((v) => v !== null);
+    return ratings.length ? (ratings.reduce((sum, n) => sum + n, 0) / ratings.length).toFixed(2) : '—';
 }
 
-function formatDateTime(value: string | null): string {
-    return formatJstDateTime(value, {
-        year: 'numeric',
-        month: 'numeric',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-    }) ?? '未設定';
+function Summary({ reviews }: { reviews: ReviewSummary[] }) {
+    const overall = reviews.map((r) => r.rating_overall);
+    return (
+        <section className={card} aria-label="公開レビューの集計">
+            <div className="flex items-center gap-4 sm:gap-8">
+                <div className="shrink-0 text-center">
+                    <h2 className="text-xs font-semibold text-slate-600">平均評価</h2>
+                    <div className="my-2 flex items-center justify-center gap-1.5 text-3xl font-bold tabular-nums text-[#185740] sm:text-4xl">
+                        <Star className="size-6" />
+                        {average(overall)}
+                    </div>
+                    <p className="text-xs text-slate-600">公開中 {reviews.length}件</p>
+                </div>
+                <ol className="min-w-0 flex-1 text-xs tabular-nums" aria-label="星ごとの件数">
+                    {descending.map((score) => {
+                        const count = overall.filter((value) => value === score).length;
+                        return (
+                            <li key={score} className="flex min-h-6 items-center gap-2">
+                                <span className="flex items-center gap-1 font-semibold">
+                                    {score}
+                                    <Star className="size-3" />
+                                </span>
+                                <span className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
+                                    <span
+                                        className="block h-full rounded-full bg-[#278463]"
+                                        style={{ width: (100 * count) / reviews.length + '%' }}
+                                    />
+                                </span>
+                                <span className="min-w-7 text-right text-slate-600">{count}件</span>
+                            </li>
+                        );
+                    })}
+                </ol>
+            </div>
+            <details className="group mt-3 -mb-2 border-t border-slate-100">
+                <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-[13px] font-semibold [&::-webkit-details-marker]:hidden">
+                    項目別の平均評価
+                    <BookingIcon
+                        name="arrow"
+                        className="ml-auto size-4 rotate-90 text-slate-500 group-open:-rotate-90"
+                    />
+                </summary>
+                <dl className="mb-3 grid gap-2 text-[13px] sm:grid-cols-2 sm:gap-x-6">
+                    {aspects.map(([key, label]) => (
+                        <div key={key} className="flex items-center justify-between gap-1">
+                            <dt className="text-slate-600">{label}</dt>
+                            <dd className="flex items-center gap-1 font-semibold tabular-nums">
+                                <Star className="size-3.5" />
+                                {average(reviews.map((r) => r[key]))}
+                            </dd>
+                        </div>
+                    ))}
+                </dl>
+                <p className="mb-3 text-xs text-slate-500">評価が入力されたレビューのみ集計しています。</p>
+            </details>
+        </section>
+    );
 }
 
-function formatDate(value: string | null): string {
-    return formatJstDate(value, {
-        month: 'numeric',
-        day: 'numeric',
-    }) ?? '未設定';
+function ReviewCard({ review }: { review: ReviewSummary }) {
+    const hasRatings = aspects.some(([key]) => review[key] !== null);
+    return (
+        <li className={card}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <Stars value={review.rating_overall} />
+                <time dateTime={review.created_at} className="text-xs tabular-nums text-slate-600">
+                    {formatJstDateTime(review.created_at, { year: 'numeric', month: 'long', day: 'numeric' })}
+                </time>
+            </div>
+            {review.public_comment?.trim() ? (
+                <p className="my-3 whitespace-pre-wrap leading-6">{review.public_comment}</p>
+            ) : (
+                <p className="my-3 text-[13px] text-slate-500">コメントなし</p>
+            )}
+            <div className="relative -mb-2 min-h-11 border-t border-slate-100">
+                {hasRatings && (
+                    <details className="group">
+                        <summary className="flex min-h-11 w-fit cursor-pointer list-none items-center gap-1 text-[13px] font-semibold text-slate-700 [&::-webkit-details-marker]:hidden">
+                            項目別評価
+                            <BookingIcon name="arrow" className="size-4 rotate-90 group-open:-rotate-90" />
+                        </summary>
+                        <div className="pb-3">
+                            <RatingBreakdown review={review} />
+                        </div>
+                    </details>
+                )}
+                {review.booking_public_id && (
+                    <Link
+                        className="absolute top-0 right-0 flex min-h-11 items-center gap-1 text-[13px] font-semibold text-[#21664e]"
+                        to={'/therapist/bookings/' + review.booking_public_id}
+                    >
+                        予約詳細
+                        <BookingIcon name="arrow" className="size-4" />
+                    </Link>
+                )}
+            </div>
+        </li>
+    );
 }
 
-function renderStars(value: number): string {
-    return `${'★'.repeat(value)}${'☆'.repeat(5 - value)}`;
-}
-
-function averageLabel(value: number | string | null | undefined): string {
-    if (value === null || value === undefined) {
-        return '-';
+function ReviewList({ reviews }: { reviews: ReviewSummary[] }) {
+    const [params, setParams] = useSearchParams();
+    const filter = params.get('filter');
+    const comments = filter === 'with_comment' || params.get('comments') === '1';
+    const rating = filter === 'high_rating' ? 'high' : (params.get('rating') ?? 'all');
+    function change(nextRating: string, nextComments: boolean) {
+        const next = new URLSearchParams(params);
+        next.delete('filter');
+        if (nextRating === 'all') next.delete('rating');
+        else next.set('rating', nextRating);
+        if (nextComments) next.set('comments', '1');
+        else next.delete('comments');
+        setParams(next, { replace: true });
     }
-
-    const numericValue = typeof value === 'number' ? value : Number(value);
-
-    if (!Number.isFinite(numericValue)) {
-        return '-';
-    }
-
-    return numericValue.toFixed(1);
-}
-
-function scoreTone(value: number | null): string {
-    if (value === null) {
-        return 'bg-white/5 text-slate-400';
-    }
-
-    if (value >= 4.5) {
-        return 'bg-emerald-400/10 text-emerald-100';
-    }
-
-    if (value >= 3.5) {
-        return 'bg-[#e9f0ff] text-[#37527d]';
-    }
-
-    return 'bg-amber-300/10 text-amber-100';
-}
-
-function averageOf(values: Array<number | null | undefined>): number | null {
-    const filtered = values.filter((value): value is number => typeof value === 'number');
-
-    if (filtered.length === 0) {
-        return null;
-    }
-
-    return filtered.reduce((sum, value) => sum + value, 0) / filtered.length;
-}
-
-function insightLabel(values: Array<{ label: string; value: number | null }>, mode: 'highest' | 'lowest'): string | null {
-    const filtered = values.filter((item): item is { label: string; value: number } => typeof item.value === 'number');
-
-    if (filtered.length === 0) {
-        return null;
-    }
-
-    const sorted = [...filtered].sort((left, right) => (
-        mode === 'highest'
-            ? right.value - left.value
-            : left.value - right.value
-    ));
-
-    return sorted[0]?.label ?? null;
+    const filtered = reviews.filter(
+        (r) =>
+            (!comments || r.public_comment?.trim()) &&
+            (rating === 'all' || (rating === 'high' ? r.rating_overall >= 4 : r.rating_overall === Number(rating))),
+    );
+    if (!reviews.length)
+        return (
+            <section className={card + ' text-center'}>
+                <div className="px-2 py-7">
+                    <Star className="mx-auto mb-3 size-9" />
+                    <h2 className="font-bold">まだ公開レビューはありません</h2>
+                    <p className="mt-2 text-[13px] leading-5 text-slate-600">
+                        利用者から届いた評価とコメントがここに表示されます。
+                    </p>
+                </div>
+            </section>
+        );
+    return (
+        <>
+            <Summary reviews={reviews} />
+            <section aria-label="利用者からのレビュー">
+                <div className="mb-2 flex items-center justify-between px-1">
+                    <h2 className="font-bold">利用者からのレビュー</h2>
+                    <span className="text-xs text-slate-600">{filtered.length}件・新着順</span>
+                </div>
+                <div className="mb-3 grid grid-cols-2 gap-2">
+                    <label className="relative">
+                        <select
+                            aria-label="評価で絞り込み"
+                            className="min-h-11 w-full appearance-none rounded-xl border border-slate-200 bg-white pr-8 pl-3 text-[13px] font-semibold"
+                            value={rating}
+                            onChange={(e) => change(e.target.value, comments)}
+                        >
+                            <option value="all">すべての評価</option>
+                            <option value="high">星4以上</option>
+                            {descending.map((score) => (
+                                <option key={score} value={score}>
+                                    星{score}
+                                </option>
+                            ))}
+                        </select>
+                        <BookingIcon
+                            name="arrow"
+                            className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 rotate-90 text-slate-500"
+                        />
+                    </label>
+                    <button
+                        type="button"
+                        aria-pressed={comments}
+                        onClick={() => change(rating, !comments)}
+                        className="flex min-h-11 items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white text-[13px] font-semibold aria-pressed:border-[#21664e] aria-pressed:bg-[#21664e] aria-pressed:text-white"
+                    >
+                        <BookingIcon name={comments ? 'check' : 'message'} className="size-4" />
+                        コメントあり
+                    </button>
+                </div>
+                {filtered.length ? (
+                    <ul className="space-y-3">
+                        {filtered.map((review) => (
+                            <ReviewCard key={review.id} review={review} />
+                        ))}
+                    </ul>
+                ) : (
+                    <div className={card + ' text-center'}>
+                        <p className="mt-3">条件に合うレビューはありません。</p>
+                        <button
+                            type="button"
+                            className="mt-2 min-h-11 font-semibold text-[#21664e] underline"
+                            onClick={() => change('all', false)}
+                        >
+                            絞り込みを解除
+                        </button>
+                    </div>
+                )}
+            </section>
+        </>
+    );
 }
 
 export function TherapistReviewsPage() {
-    const { account, token } = useAuth();
-    const [searchParams, setSearchParams] = useSearchParams();
-    const [reviews, setReviews] = useState<ReviewSummary[]>([]);
-    const [profile, setProfile] = useState<TherapistProfileRecord | null>(null);
-    const [error, setError] = useState<string | null>(null);
-    const [isLoading, setIsLoading] = useState(true);
-    const [isRefreshing, setIsRefreshing] = useState(false);
-
-    const filter = normalizeFilter(searchParams.get('filter'));
-
-    usePageTitle('タチキャストレビュー');
-    useToastOnMessage(error, 'error');
-
-    const loadData = useCallback(async (refresh = false) => {
-        if (!token) {
-            return;
-        }
-
-        if (refresh) {
-            setIsRefreshing(true);
-        } else {
-            setIsLoading(true);
-        }
-
-        try {
-            const [reviewsPayload, profilePayload] = await Promise.all([
-                apiRequest<ApiEnvelope<ReviewSummary[]>>('/me/reviews', { token }),
-                apiRequest<ApiEnvelope<TherapistProfileRecord>>('/me/therapist-profile', { token }),
-            ]);
-
-            setReviews(unwrapData(reviewsPayload));
-            setProfile(unwrapData(profilePayload));
-            setError(null);
-        } catch (requestError) {
-            const message = requestError instanceof ApiError
-                ? requestError.message
-                : 'レビュー情報の取得に失敗しました。';
-
-            setError(message);
-        } finally {
-            setIsLoading(false);
-            setIsRefreshing(false);
-        }
-    }, [token]);
-
-    useEffect(() => {
-        void loadData();
-    }, [loadData]);
-
-    const receivedReviews = useMemo(() => (
-        reviews.filter((review) => (
-            review.reviewee_account_id === account?.public_id
-            && review.reviewer_role === 'user'
-        ))
-    ), [account?.public_id, reviews]);
-
-    const sortedReceivedReviews = useMemo(() => (
-        [...receivedReviews].sort((left, right) => {
-            const leftTime = new Date(left.created_at).getTime();
-            const rightTime = new Date(right.created_at).getTime();
-
-            return rightTime - leftTime;
-        })
-    ), [receivedReviews]);
-
-    const filteredReviews = useMemo(() => (
-        sortedReceivedReviews.filter((review) => {
-            if (filter === 'with_comment') {
-                return Boolean(review.public_comment?.trim());
-            }
-
-            if (filter === 'high_rating') {
-                return review.rating_overall >= 4;
-            }
-
-            return true;
-        })
-    ), [filter, sortedReceivedReviews]);
-
-    const metrics = useMemo(() => ({
-        averageOverall: averageOf(sortedReceivedReviews.map((review) => review.rating_overall)),
-        averageManners: averageOf(sortedReceivedReviews.map((review) => review.rating_manners)),
-        averageSkill: averageOf(sortedReceivedReviews.map((review) => review.rating_skill)),
-        averageCleanliness: averageOf(sortedReceivedReviews.map((review) => review.rating_cleanliness)),
-        averageSafety: averageOf(sortedReceivedReviews.map((review) => review.rating_safety)),
-        fiveStarCount: sortedReceivedReviews.filter((review) => review.rating_overall === 5).length,
-        commentCount: sortedReceivedReviews.filter((review) => Boolean(review.public_comment?.trim())).length,
-    }), [sortedReceivedReviews]);
-    const categoryAverages = useMemo(() => ([
-        { label: '接客', value: metrics.averageManners },
-        { label: '対応', value: metrics.averageSkill },
-        { label: '清潔感', value: metrics.averageCleanliness },
-        { label: '安心感', value: metrics.averageSafety },
-    ]), [metrics.averageCleanliness, metrics.averageManners, metrics.averageSafety, metrics.averageSkill]);
-    const strongestCategory = useMemo(
-        () => insightLabel(categoryAverages, 'highest'),
-        [categoryAverages],
+    usePageTitle('受け取ったレビュー');
+    const { account } = useAuth();
+    const { data, failed, retry } = useDashboardData<ReviewSummary[]>('/me/reviews');
+    const reviews = data?.filter(
+        (r) => r.reviewee_account_id === account?.public_id && r.reviewer_role === 'user' && r.status === 'visible',
     );
-    const weakestCategory = useMemo(
-        () => insightLabel(categoryAverages, 'lowest'),
-        [categoryAverages],
-    );
-    const latestReview = sortedReceivedReviews[0] ?? null;
-    const latestThreeAverage = useMemo(() => (
-        averageOf(sortedReceivedReviews.slice(0, 3).map((review) => review.rating_overall))
-    ), [sortedReceivedReviews]);
-    const commentRate = useMemo(() => {
-        if (sortedReceivedReviews.length === 0) {
-            return null;
-        }
-
-        return Math.round((metrics.commentCount / sortedReceivedReviews.length) * 100);
-    }, [metrics.commentCount, sortedReceivedReviews.length]);
-    const filterOptions = useMemo(() => ([
-        { value: 'all' as const, label: 'すべて', count: sortedReceivedReviews.length },
-        {
-            value: 'with_comment' as const,
-            label: 'コメントあり',
-            count: sortedReceivedReviews.filter((review) => Boolean(review.public_comment?.trim())).length,
-        },
-        {
-            value: 'high_rating' as const,
-            label: '4点以上',
-            count: sortedReceivedReviews.filter((review) => review.rating_overall >= 4).length,
-        },
-    ]), [sortedReceivedReviews]);
-
-    const emptyStateTitle = useMemo(() => {
-        if (filter === 'with_comment') {
-            return 'まだコメント付きレビューはありません';
-        }
-
-        if (filter === 'high_rating') {
-            return 'まだ4点以上のレビューはありません';
-        }
-
-        return 'まだレビューはありません';
-    }, [filter]);
-
-    function updateFilter(nextFilter: ReviewFilter) {
-        const nextParams = new URLSearchParams(searchParams);
-
-        if (nextFilter === 'all') {
-            nextParams.delete('filter');
-        } else {
-            nextParams.set('filter', nextFilter);
-        }
-
-        setSearchParams(nextParams, { replace: true });
-    }
-
-    if (isLoading) {
-        return <LoadingScreen title="レビューを読み込み中" message="利用者から届いた評価とコメントを確認しています。" />;
-    }
-
     return (
-        <div className="space-y-6">
-            <section className="rounded-[28px] border border-white/10 bg-white/[0.04] p-6 shadow-[0_16px_34px_rgba(2,6,23,0.14)]">
-                <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
-                    <div className="space-y-3">
-                        <p className="text-xs font-semibold tracking-wide text-[#d2b179]">レビュー</p>
-                        <h1 className="text-2xl font-semibold text-white sm:text-[2rem]">利用者から届いたレビュー</h1>
-                        <p className="max-w-3xl text-sm leading-7 text-slate-300">
-                            公開コメントと評価の傾向をまとめて確認できます。プロフィールに反映される平均評価と、改善のヒントになる個別コメントをここで追えます。
-                        </p>
-                        <div className="flex flex-wrap gap-2">
-                            <span className="inline-flex items-center rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs font-semibold whitespace-nowrap text-slate-200">
-                                公開中の平均 {averageLabel(profile?.rating_average)}
-                            </span>
-                            <span className="inline-flex items-center rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs font-semibold whitespace-nowrap text-slate-200">
-                                レビュー {sortedReceivedReviews.length}件
-                            </span>
-                            <span className="inline-flex items-center rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs font-semibold whitespace-nowrap text-slate-200">
-                                コメント付き {metrics.commentCount}件
-                            </span>
-                            <span className="inline-flex items-center rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs font-semibold whitespace-nowrap text-slate-200">
-                                最新 {latestReview ? formatDate(latestReview.created_at) : '未着'}
-                            </span>
-                        </div>
-                    </div>
-
-                    <div className="flex flex-wrap gap-3">
-                        <button
-                            type="button"
-                            onClick={() => {
-                                void loadData(true);
-                            }}
-                            disabled={isRefreshing}
-                            className="inline-flex items-center rounded-full border border-white/10 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-60"
-                        >
-                            {isRefreshing ? '更新中...' : '最新化'}
-                        </button>
-                        <Link
-                            to="/therapist/profile"
-                            className="inline-flex items-center rounded-full border border-white/10 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/5"
-                        >
-                            プロフィールへ戻る
-                        </Link>
-                    </div>
-                </div>
-            </section>
-
-
-            <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-                <article className="rounded-[24px] border border-white/10 bg-white/[0.04] p-5 shadow-[0_14px_30px_rgba(2,6,23,0.12)]">
-                    <p className="text-xs font-semibold tracking-wide text-[#d2b179]">公開中の平均</p>
-                    <p className="mt-3 text-3xl font-semibold text-white">{averageLabel(profile?.rating_average)}</p>
-                    <p className="mt-2 text-sm leading-6 text-slate-300">プロフィールに表示される平均評価 / {profile?.review_count ?? 0}件</p>
-                </article>
-                <article className="rounded-[24px] border border-white/10 bg-white/[0.04] p-5 shadow-[0_14px_30px_rgba(2,6,23,0.12)]">
-                    <p className="text-xs font-semibold tracking-wide text-[#d2b179]">5点レビュー</p>
-                    <p className="mt-3 text-3xl font-semibold text-white">{metrics.fiveStarCount}</p>
-                    <p className="mt-2 text-sm leading-6 text-slate-300">高評価として届いた件数</p>
-                </article>
-                <article className="rounded-[24px] border border-white/10 bg-white/[0.04] p-5 shadow-[0_14px_30px_rgba(2,6,23,0.12)]">
-                    <p className="text-xs font-semibold tracking-wide text-[#d2b179]">公開コメント</p>
-                    <p className="mt-3 text-3xl font-semibold text-white">{metrics.commentCount}</p>
-                    <p className="mt-2 text-sm leading-6 text-slate-300">本文つきのレビュー件数</p>
-                </article>
-                <article className="rounded-[24px] border border-white/10 bg-white/[0.04] p-5 shadow-[0_14px_30px_rgba(2,6,23,0.12)]">
-                    <p className="text-xs font-semibold tracking-wide text-[#d2b179]">受信レビュー総数</p>
-                    <p className="mt-3 text-3xl font-semibold text-white">{sortedReceivedReviews.length}</p>
-                    <p className="mt-2 text-sm leading-6 text-slate-300">利用者から届いた公開対象レビュー</p>
-                </article>
-            </section>
-
-            <section className="grid gap-6 lg:grid-cols-[minmax(0,1.1fr)_360px]">
-                <div className="space-y-4">
-                    <article className="rounded-[24px] border border-white/10 bg-white/[0.04] p-5 shadow-[0_14px_30px_rgba(2,6,23,0.12)]">
-                        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-                            <div className="space-y-2">
-                                <p className="text-xs font-semibold tracking-wide text-[#d2b179]">新着</p>
-                                <h3 className="text-xl font-semibold text-white">レビュー一覧</h3>
-                                <p className="text-sm leading-7 text-slate-300">
-                                    コメント付きだけに絞ったり、高評価レビューだけをまとめて振り返れます。
-                                </p>
-                            </div>
-
-                            <div className="flex flex-wrap gap-2">
-                                {filterOptions.map((option) => (
-                                    <button
-                                        key={option.value}
-                                        type="button"
-                                        onClick={() => updateFilter(option.value as ReviewFilter)}
-                                        className={[
-                                            'rounded-full px-4 py-2 text-sm font-semibold transition',
-                                            filter === option.value
-                                                ? 'bg-[#f5efe4] text-[#17202b]'
-                                                : 'border border-white/10 text-slate-200 hover:bg-white/5',
-                                        ].join(' ')}
-                                    >
-                                        {option.label} {option.count}件
-                                    </button>
-                                ))}
-                            </div>
-                        </div>
-                        <div className="mt-4 rounded-2xl border border-white/10 bg-[#111923] px-4 py-3">
-                            <p className="text-sm text-slate-300">
-                                {filteredReviews.length}件を表示中です。コメント付きレビューは、公開プロフィールの印象づくりや接客の振り返りに使えます。
-                            </p>
-                        </div>
-                    </article>
-
-                    {filteredReviews.length > 0 ? (
-                        filteredReviews.map((review) => (
-                            <article
-                                key={review.id}
-                                className="rounded-[24px] border border-white/10 bg-white/[0.04] p-5 shadow-[0_14px_30px_rgba(2,6,23,0.12)]"
-                            >
-                                <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                                    <div className="space-y-3">
-                                        <div className="flex flex-wrap items-center gap-2">
-                                            <span className={`rounded-full px-3 py-1 text-xs font-semibold whitespace-nowrap ${scoreTone(review.rating_overall)}`}>
-                                                {renderStars(review.rating_overall)}
-                                            </span>
-                                            <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs font-semibold whitespace-nowrap text-slate-300">
-                                                {review.public_comment?.trim() ? 'コメントあり' : '評価のみ'}
-                                            </span>
-                                            <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs font-semibold whitespace-nowrap text-slate-300">
-                                                {formatDateTime(review.created_at)}
-                                            </span>
-                                        </div>
-
-                                        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-                                            {[
-                                                { label: '総合', value: review.rating_overall },
-                                                { label: '接客', value: review.rating_manners },
-                                                { label: '対応', value: review.rating_skill },
-                                                { label: '清潔感', value: review.rating_cleanliness },
-                                                { label: '安心感', value: review.rating_safety },
-                                            ].map((item) => (
-                                                <div key={item.label} className="rounded-2xl border border-white/10 bg-[#111923] px-4 py-3">
-                                                    <p className="text-xs font-semibold tracking-wide text-slate-400">{item.label}</p>
-                                                    <p className="mt-2 text-sm font-semibold text-white">
-                                                        {typeof item.value === 'number' ? renderStars(item.value) : '未入力'}
-                                                    </p>
-                                                </div>
-                                            ))}
-                                        </div>
-
-                                        <div className="rounded-2xl border border-white/10 bg-[#111923] px-4 py-4">
-                                            <p className="text-xs font-semibold tracking-wide text-slate-400">公開コメント</p>
-                                            <p className="mt-3 text-sm leading-7 text-slate-200">
-                                                {review.public_comment?.trim() || '公開コメントはありません。'}
-                                            </p>
-                                        </div>
-                                    </div>
-
-                                    <div className="flex flex-wrap gap-3">
-                                        {review.booking_public_id ? (
-                                            <Link
-                                                to={`/therapist/bookings/${review.booking_public_id}`}
-                                                className="inline-flex items-center rounded-full border border-white/10 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/5"
-                                            >
-                                                予約詳細へ
-                                            </Link>
-                                        ) : null}
-                                    </div>
-                                </div>
-                            </article>
-                        ))
-                    ) : (
-                        <article className="rounded-[24px] border border-dashed border-white/10 bg-white/[0.03] p-6">
-                            <p className="text-sm font-semibold text-white">{error && sortedReceivedReviews.length === 0 ? 'レビューを読み込めませんでした' : emptyStateTitle}</p>
-                            <p className="mt-3 text-sm leading-7 text-slate-300">
-                                {error && sortedReceivedReviews.length === 0
-                                    ? '通信状況を確認して、もう一度読み込み直してください。'
-                                    : '利用後のレビューが増えると、ここで接客や対応の傾向を見返せるようになります。まずは進行中の予約やプロフィールの見え方を整えておくと、次の評価につながりやすくなります。'}
-                            </p>
-                            <div className="mt-5 flex flex-wrap gap-3">
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        void loadData(true);
-                                    }}
-                                    className="inline-flex items-center rounded-full border border-white/10 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/5"
-                                >
-                                    もう一度読み込む
-                                </button>
-                                <Link
-                                    to="/therapist/bookings"
-                                    className="inline-flex items-center rounded-full border border-white/10 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/5"
-                                >
-                                    予約一覧を見る
-                                </Link>
-                                <Link
-                                    to="/therapist/profile"
-                                    className="inline-flex items-center rounded-full border border-white/10 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/5"
-                                >
-                                    プロフィールを見直す
-                                </Link>
-                            </div>
-                        </article>
-                    )}
-                </div>
-
-                <div className="space-y-4">
-                    <article className="rounded-[24px] border border-white/10 bg-white/[0.04] p-6 shadow-[0_14px_30px_rgba(2,6,23,0.12)]">
-                        <p className="text-xs font-semibold tracking-wide text-[#d2b179]">公開プロフィール</p>
-                        <h3 className="mt-2 text-xl font-semibold text-white">プロフィールに見える数字</h3>
-                        <div className="mt-5 space-y-3">
-                            <div className="rounded-2xl border border-white/10 bg-[#111923] px-4 py-3">
-                                <p className="text-sm font-semibold text-white">平均評価</p>
-                                <p className="mt-2 text-sm text-slate-300">{averageLabel(profile?.rating_average)}</p>
-                            </div>
-                            <div className="rounded-2xl border border-white/10 bg-[#111923] px-4 py-3">
-                                <p className="text-sm font-semibold text-white">公開レビュー件数</p>
-                                <p className="mt-2 text-sm text-slate-300">{profile?.review_count ?? 0}件</p>
-                            </div>
-                            <div className="rounded-2xl border border-white/10 bg-[#111923] px-4 py-3">
-                                <p className="text-sm font-semibold text-white">最新レビュー</p>
-                                <p className="mt-2 text-sm text-slate-300">{latestReview ? formatDateTime(latestReview.created_at) : 'まだありません'}</p>
-                            </div>
-                            <div className="rounded-2xl border border-white/10 bg-[#111923] px-4 py-3">
-                                <p className="text-sm font-semibold text-white">直近3件の平均</p>
-                                <p className="mt-2 text-sm text-slate-300">{averageLabel(latestThreeAverage)}</p>
-                            </div>
-                        </div>
-                    </article>
-
-                    <article className="rounded-[24px] border border-white/10 bg-white/[0.04] p-6 shadow-[0_14px_30px_rgba(2,6,23,0.12)]">
-                        <p className="text-xs font-semibold tracking-wide text-[#d2b179]">内訳</p>
-                        <h3 className="mt-2 text-xl font-semibold text-white">評価の内訳</h3>
-                        <div className="mt-5 space-y-3">
-                            {[
-                                { label: '接客', value: metrics.averageManners },
-                                { label: '対応', value: metrics.averageSkill },
-                                { label: '清潔感', value: metrics.averageCleanliness },
-                                { label: '安心感', value: metrics.averageSafety },
-                            ].map((item) => (
-                                <div key={item.label} className="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#111923] px-4 py-3">
-                                    <p className="text-sm font-semibold text-white">{item.label}</p>
-                                    <p className="text-sm font-semibold text-slate-200">{averageLabel(item.value)}</p>
-                                </div>
-                            ))}
-                        </div>
-                    </article>
-
-                    <article className="rounded-[24px] border border-white/10 bg-white/[0.04] p-6 shadow-[0_14px_30px_rgba(2,6,23,0.12)]">
-                        <p className="text-xs font-semibold tracking-wide text-[#d2b179]">傾向</p>
-                        <h3 className="mt-2 text-xl font-semibold text-white">届いている評価の傾向</h3>
-                        <div className="mt-5 space-y-3">
-                            <div className="rounded-2xl border border-white/10 bg-[#111923] px-4 py-4">
-                                <p className="text-sm font-semibold text-white">いちばん高い評価</p>
-                                <p className="mt-2 text-sm leading-6 text-slate-300">
-                                    {strongestCategory ? `${strongestCategory} が特に高く評価されています。` : 'まだ傾向を出せるほどレビューが集まっていません。'}
-                                </p>
-                            </div>
-                            <div className="rounded-2xl border border-white/10 bg-[#111923] px-4 py-4">
-                                <p className="text-sm font-semibold text-white">見直し候補</p>
-                                <p className="mt-2 text-sm leading-6 text-slate-300">
-                                    {weakestCategory ? `${weakestCategory} は他の項目より低めです。コメントの文脈と合わせて振り返ると改善点を掴みやすいです。` : 'レビューが増えると、見直し候補もここで追えるようになります。'}
-                                </p>
-                            </div>
-                            <div className="rounded-2xl border border-white/10 bg-[#111923] px-4 py-4">
-                                <p className="text-sm font-semibold text-white">コメントの付きやすさ</p>
-                                <p className="mt-2 text-sm leading-6 text-slate-300">
-                                    {commentRate === null ? 'まだレビューが集まっていません。' : `${commentRate}% のレビューにコメントが付いています。印象に残った体験ほどコメントにつながりやすいです。`}
-                                </p>
-                            </div>
-                        </div>
-                    </article>
-                </div>
-            </section>
-        </div>
+        <DashboardListLayout
+            title="レビュー"
+            role="therapist"
+            action={
+                <button
+                    type="button"
+                    aria-label="更新"
+                    onClick={retry}
+                    className="flex min-h-11 min-w-11 items-center justify-end gap-1 justify-self-end text-[#21664e]"
+                >
+                    <BookingIcon name="refresh" className="size-4" />
+                    <span className="hidden min-[360px]:inline">更新</span>
+                </button>
+            }
+        >
+            {failed ? (
+                <ListLoadError retry={retry} />
+            ) : !reviews ? (
+                <p role="status" className="py-8 text-center">
+                    読み込み中…
+                </p>
+            ) : (
+                <ReviewList reviews={reviews} />
+            )}
+            <Link
+                to="/therapist/profile"
+                className="flex min-h-11 items-center justify-center gap-1 font-semibold text-[#21664e]"
+            >
+                プロフィールを編集する
+                <BookingIcon name="arrow" className="size-4" />
+            </Link>
+        </DashboardListLayout>
     );
 }
