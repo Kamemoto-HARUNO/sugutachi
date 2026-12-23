@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { bookingStatusLabel, bookingStatusTone } from '../../lib/bookingStatus';
 import { useNoShowAvailability } from '../../hooks/useNoShowAvailability';
-import { canOpenBookingInterruptFlow } from '../../lib/bookingTrouble';
+import { canCancelBooking, canOpenBookingInterruptFlow } from '../../lib/bookingTrouble';
 import { bookingTime } from '../../lib/bookingTime';
 import { useAuth } from '../../hooks/useAuth';
 import { useNotifications } from '../../hooks/useNotifications';
@@ -122,10 +122,7 @@ function BookingHelp({
 }) {
     const url = `/${role}/bookings/${booking.public_id}`;
     const noShow = useNoShowAvailability(booking, role);
-    const canCancel = !booking.pending_no_show_report && (
-        ['accepted', 'moving', 'arrived'].includes(booking.status) ||
-        (role === 'user' && ['payment_authorizing', 'requested'].includes(booking.status))
-    );
+    const canCancel = canCancelBooking(booking, role);
     const links = [
         ...(noShow.available ? [['no-show', '未着申告（来ない・連絡が取れない）']] : []),
         ...(canOpenBookingInterruptFlow(booking) ? [['interrupt', '対応を中断する']] : []),

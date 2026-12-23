@@ -42,7 +42,8 @@ class BookingCancellationSettlementService
                     ? 'system.therapist_booking_canceled'
                     : 'system.user_booking_canceled',
             ),
-            'capture_full_amount' => $this->capture($paymentIntent, 'system.booking_cancellation_captured'),
+            'capture_full_amount' => $this->capture($booking, $paymentIntent),
+            'refund_full_amount' => $this->refundRemaining($booking, $paymentIntent, (int) $cancellation['refund_amount']),
             'capture_cancel_fee_and_refund_remaining' => $this->captureAndRefundRemaining(
                 booking: $booking,
                 paymentIntent: $paymentIntent,
@@ -54,8 +55,11 @@ class BookingCancellationSettlementService
 
     private function captureAndRefundRemaining(Booking $booking, PaymentIntent $paymentIntent, int $refundAmount): void
     {
-        $paymentIntent = $this->capture($paymentIntent, 'system.booking_cancellation_captured');
+        $this->refundRemaining($booking, $this->capture($booking, $paymentIntent), $refundAmount);
+    }
 
+    private function refundRemaining(Booking $booking, PaymentIntent $paymentIntent, int $refundAmount): void
+    {
         if ($refundAmount <= 0) {
             return;
         }
@@ -98,7 +102,7 @@ class BookingCancellationSettlementService
         $this->bookingNotificationService->notifyRefunded($refund->refresh());
     }
 
-    private function capture(PaymentIntent $paymentIntent, string $lastStripeEventId): PaymentIntent
+    private function capture(Booking $booking, PaymentIntent $paymentIntent): PaymentIntent
     {
         if (
             blank($paymentIntent->stripe_payment_intent_id)
@@ -108,10 +112,17 @@ class BookingCancellationSettlementService
         }
 
         if ($paymentIntent->status !== PaymentIntent::STRIPE_STATUS_SUCCEEDED) {
+            // Never capture the extra hour reserved for possible extensions.
+            $amount = (int) $booking->total_amount;
+            $split = $paymentIntent->stripe_connected_account_id && $amount >= $booking->therapist_net_amount;
             $paymentIntent->forceFill([
-                'status' => $this->paymentIntentGateway->capture($paymentIntent),
+                'status' => $this->paymentIntentGateway->capture(
+                    $paymentIntent,
+                    $amount,
+                    $split ? $amount - $booking->therapist_net_amount : null,
+                ),
                 'captured_at' => $paymentIntent->captured_at ?? now(),
-                'last_stripe_event_id' => $lastStripeEventId,
+                'last_stripe_event_id' => 'system.booking_cancellation_captured',
             ])->save();
         }
 

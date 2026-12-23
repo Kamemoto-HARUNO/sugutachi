@@ -12,7 +12,7 @@ import { BookingIcon } from '../components/booking/BookingIcon';
 import { FormSelect } from '../components/FormSelect';
 import { useAuth } from '../hooks/useAuth';
 import { ApiError, apiRequest } from '../lib/api';
-import type { BookingTroubleActorRole as Role } from '../lib/bookingTrouble';
+import { canCancelBooking, settlementOnHold, type BookingTroubleActorRole as Role } from '../lib/bookingTrouble';
 import { formatCurrency } from '../lib/discovery';
 import type { ApiEnvelope, BookingCancellationPreview, BookingDetailRecord } from '../lib/types';
 
@@ -25,7 +25,11 @@ const reasons: Record<string, string> = {
     other: 'その他',
 };
 
-const castReasons: Record<string, string> = { ...reasons, location_issue: '場所の都合で対応できない', safety_concern: '安全上の懸念' };
+const castReasons: Record<string, string> = {
+    ...reasons,
+    location_issue: '場所の都合で対応できない',
+    safety_concern: '安全上の懸念',
+};
 
 function policyText(preview: BookingCancellationPreview) {
     if (preview.cancel_fee_amount === 0)
@@ -46,10 +50,11 @@ function policyText(preview: BookingCancellationPreview) {
 
 function Amounts({ preview, cast }: { preview: BookingCancellationPreview; cast: boolean }) {
     const free = preview.cancel_fee_amount === 0;
+    const refund = cast && preview.payment_action === 'refund_full_amount';
     return (
         <dl className="grid grid-cols-2 divide-x divide-slate-200 text-center text-[13px] font-semibold">
             <div>
-                <dt>{cast ? '予約金額' : 'キャンセル料'}</dt>
+                <dt>{refund ? '今回の返金額' : cast ? '予約金額' : 'キャンセル料'}</dt>
                 <dd
                     className={
                         'mt-1 text-2xl font-bold tabular-nums ' +
@@ -62,9 +67,9 @@ function Amounts({ preview, cast }: { preview: BookingCancellationPreview; cast:
                 </dd>
             </div>
             <div>
-                <dt>{cast ? '利用者への請求' : free ? 'お支払い' : '返金予定額'}</dt>
+                <dt>{refund ? '利用者の負担' : cast ? '利用者への請求' : free ? 'お支払い' : '返金予定額'}</dt>
                 <dd className={'mt-1 text-2xl font-bold tabular-nums' + (cast && free ? ' text-emerald-800' : '')}>
-                    {free ? '請求なし' : formatCurrency(preview.refund_amount)}
+                    {refund ? '0円' : free ? '請求なし' : formatCurrency(preview.refund_amount)}
                 </dd>
             </div>
         </dl>
@@ -89,8 +94,16 @@ function Cancellation({ booking, role }: { booking: BookingDetailRecord; role: R
     const [error, setError] = useState('');
     const [result, setResult] = useState<Result>();
     const valid = !!reason && (!cast || !!memo.trim());
-    const castNotice = '理由は利用者に通知され、タチキャストのキャンセル回数に加算されます。';
-    const blocked = booking.block_cancellation && booking.block_cancellation.status !== 'resolved';
+    const castNotice =
+        (preview?.payment_action === 'refund_full_amount'
+            ? '決済済みの金額は返金済みの分を除き、全額返金します。'
+            : '') + '理由は利用者に通知され、タチキャストのキャンセル回数に加算されます。';
+    const eligible = canCancelBooking(booking, role);
+    const unavailable = settlementOnHold(booking)
+        ? '運営がこの予約の精算を確認しています。'
+        : booking.pending_no_show_report
+          ? '未着申告の確認待ちです。予約詳細で状況をご確認ください。'
+          : 'この予約は、現在の状態ではキャンセルできません。';
     const refreshPreview = useCallback(
         async (previous?: BookingCancellationPreview) => {
             if (!token) return;
@@ -113,7 +126,8 @@ function Cancellation({ booking, role }: { booking: BookingDetailRecord; role: R
                 if (previous) {
                     const changed =
                         previous.cancel_fee_amount !== data.cancel_fee_amount ||
-                        previous.refund_amount !== data.refund_amount;
+                        previous.refund_amount !== data.refund_amount ||
+                        previous.payment_action !== data.payment_action;
                     setConfirmation(changed ? 'changed' : 'same');
                 }
             } catch (err) {
@@ -133,12 +147,21 @@ function Cancellation({ booking, role }: { booking: BookingDetailRecord; role: R
     );
 
     useEffect(() => {
-        if (!result && !blocked) void refreshPreview();
+        if (!result && eligible) void refreshPreview();
+        else setConfirmation(undefined);
         return () => previewRequest.current?.abort();
-    }, [refreshPreview, booking.status, booking.total_amount, booking.scheduled_start_at, blocked, result]);
+    }, [
+        refreshPreview,
+        booking.status,
+        booking.total_amount,
+        booking.scheduled_start_at,
+        booking.current_payment_intent?.status,
+        eligible,
+        result,
+    ]);
 
     async function confirm() {
-        if (!token || !preview || !confirmation || checking || busy || !valid || result) return;
+        if (!eligible || !token || !preview || !confirmation || checking || busy || !valid || result) return;
         setBusy(true);
         setError('');
         try {
@@ -148,6 +171,7 @@ function Cancellation({ booking, role }: { booking: BookingDetailRecord; role: R
                 body: {
                     reason_code: reason,
                     reason_note: memo.trim() || null,
+                    ...(cast && { expected_payment_action: preview.payment_action }),
                     expected_cancel_fee_amount: preview.cancel_fee_amount,
                     expected_refund_amount: preview.refund_amount,
                 },
@@ -204,8 +228,10 @@ function Cancellation({ booking, role }: { booking: BookingDetailRecord; role: R
                     {error}
                 </p>
             )}
-            {blocked ? (
-                <p className={card}>運営がこの予約の精算を確認しています。</p>
+            {!eligible ? (
+                <p role="status" className={card}>
+                    {unavailable}
+                </p>
             ) : loadError ? (
                 <section className={card}>
                     <p role="alert">{loadError}</p>
@@ -249,7 +275,7 @@ function Cancellation({ booking, role }: { booking: BookingDetailRecord; role: R
                 </section>
             )}
             <BookingSummary role={role} booking={booking} />
-            {preview && !blocked && (
+            {preview && eligible && (
                 <>
                     <form
                         onSubmit={(e) => {
@@ -304,7 +330,9 @@ function Cancellation({ booking, role }: { booking: BookingDetailRecord; role: R
                         >
                             {confirmation === 'changed' && (
                                 <p role="alert" className="rounded-xl bg-amber-50 p-3 font-semibold text-amber-950">
-                                    金額が変わりました。最新の金額をご確認ください。
+                                    {cast
+                                        ? '精算方法が変わりました。最新の内容をご確認ください。'
+                                        : '金額が変わりました。最新の金額をご確認ください。'}
                                 </p>
                             )}
                             <div className="rounded-xl bg-slate-50 py-4">
@@ -328,7 +356,7 @@ function Cancellation({ booking, role }: { booking: BookingDetailRecord; role: R
 
 export function BookingCancelPage({ role }: { role: Role }) {
     return (
-        <BookingActionPage role={role} title="予約キャンセル">
+        <BookingActionPage role={role} title="予約キャンセル" refreshMs={10000}>
             {(booking) => <Cancellation booking={booking} role={role} />}
         </BookingActionPage>
     );

@@ -17,6 +17,7 @@ export const actionButton =
 type ActionProps = {
     role: Role;
     title: string;
+    refreshMs?: number;
     children: (booking: BookingDetailRecord, retry: () => void) => ReactNode;
 };
 
@@ -26,8 +27,8 @@ export function BookingActionPage(props: ActionProps) {
     return <BookingActionBody key={props.role + ':' + publicId} id={publicId!} {...props} />;
 }
 
-function BookingActionBody({ id, role, title, children }: ActionProps & { id: string }) {
-    const { data, failed, retry } = useDashboardData<BookingDetailRecord>('/bookings/' + id);
+function BookingActionBody({ id, role, title, children, refreshMs }: ActionProps & { id: string }) {
+    const { data, failed, retry } = useDashboardData<BookingDetailRecord>('/bookings/' + id, refreshMs);
     const path = '/' + role + '/bookings/' + id;
     return (
         <DashboardListLayout title={title} role={role} back={{ to: path, label: '予約詳細' }}>

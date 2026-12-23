@@ -15,6 +15,7 @@ use App\Models\LegalDocument;
 use App\Models\PaymentIntent;
 use App\Models\Report;
 use App\Services\Bookings\BookingCancellationSettlementService;
+use App\Services\DirectMessages\RelationshipPolicy;
 use App\Services\Notifications\AdminNotificationService;
 use App\Services\Notifications\BookingNotificationService;
 use Illuminate\Http\JsonResponse;
@@ -166,35 +167,26 @@ class BookingSafetyController extends Controller
             ])],
         ]);
 
-        if (
-            $actorRole === 'therapist'
-            && $validated['reason_code'] === 'user_no_show'
-            && $validated['responsibility'] === 'user'
-        ) {
-            $pendingBooking = DB::transaction(function () use ($actor, $actorRole, $booking, $validated): Booking {
-                $lockedBooking = Booking::query()
-                    ->with('currentPaymentIntent')
-                    ->whereKey($booking->id)
-                    ->lockForUpdate()
-                    ->firstOrFail();
+        if (in_array($validated['reason_code'], self::NO_SHOW_REASON_CODES, true)) {
+            $otherRole = $actorRole === 'therapist' ? 'user' : 'therapist';
+            abort_unless(
+                $validated['reason_code'] === $otherRole.'_no_show' && $validated['responsibility'] === $otherRole,
+                422,
+                '未着申告の対象を確認してください。'
+            );
+        }
 
-                abort_unless(
-                    in_array($lockedBooking->status, self::INTERRUPT_ALLOWED_STATUSES, true),
-                    409,
-                    'この予約は、現在の状態では未着申告できません。'
-                );
+        if ($validated['reason_code'] === 'user_no_show') {
+            $pendingBooking = DB::transaction(function () use ($actor, $actorRole, $booking, $validated): Booking {
+                $lockedBooking = $this->lockForSafetyAction($booking);
+
+                $this->assertNoShowAvailable($lockedBooking);
 
                 abort_if(
                     $lockedBooking->hasPendingNoShowReport(),
                     409,
                     'すでに利用者の確認待ちになっている未着申告があります。'
                 );
-
-                $plannedStartAt = $lockedBooking->scheduled_start_at ?? $lockedBooking->requested_start_at;
-
-                if ($plannedStartAt && $plannedStartAt->isFuture()) {
-                    abort(422, '予定時刻になるまでは、この操作はまだ行えません。');
-                }
 
                 $lockedBooking->forceFill([
                     'pending_no_show_reported_at' => now(),
@@ -242,11 +234,7 @@ class BookingSafetyController extends Controller
             $booking,
             $validated
         ): array {
-            $lockedBooking = Booking::query()
-                ->with('currentPaymentIntent')
-                ->whereKey($booking->id)
-                ->lockForUpdate()
-                ->firstOrFail();
+            $lockedBooking = $this->lockForSafetyAction($booking);
 
             abort_unless(
                 in_array($lockedBooking->status, self::INTERRUPT_ALLOWED_STATUSES, true),
@@ -261,11 +249,7 @@ class BookingSafetyController extends Controller
             );
 
             if (in_array($validated['reason_code'], self::NO_SHOW_REASON_CODES, true)) {
-                $plannedStartAt = $lockedBooking->scheduled_start_at ?? $lockedBooking->requested_start_at;
-
-                if ($plannedStartAt && $plannedStartAt->isFuture()) {
-                    abort(422, '予定時刻になるまでは、この操作はまだ行えません。');
-                }
+                $this->assertNoShowAvailable($lockedBooking);
             }
 
             $fromStatus = $lockedBooking->status;
@@ -362,11 +346,7 @@ class BookingSafetyController extends Controller
         abort_unless($actorRole === 'user', 404);
 
         [$interruptedBooking, $report, $settlement] = DB::transaction(function () use ($actor, $booking): array {
-            $lockedBooking = Booking::query()
-                ->with('currentPaymentIntent')
-                ->whereKey($booking->id)
-                ->lockForUpdate()
-                ->firstOrFail();
+            $lockedBooking = $this->lockForSafetyAction($booking);
 
             abort_unless(
                 $lockedBooking->hasPendingTherapistNoShowReport(),
@@ -463,11 +443,7 @@ class BookingSafetyController extends Controller
         ]);
 
         [$interruptedBooking, $report, $settlement] = DB::transaction(function () use ($actor, $booking, $validated): array {
-            $lockedBooking = Booking::query()
-                ->with('currentPaymentIntent')
-                ->whereKey($booking->id)
-                ->lockForUpdate()
-                ->firstOrFail();
+            $lockedBooking = $this->lockForSafetyAction($booking);
 
             abort_unless(
                 $lockedBooking->hasPendingTherapistNoShowReport(),
@@ -548,6 +524,33 @@ class BookingSafetyController extends Controller
                 ],
             ],
         ]);
+    }
+
+    private function lockForSafetyAction(Booking $booking): Booking
+    {
+        // Serialize with blocking before changing the booking or clearing a pending report.
+        app(RelationshipPolicy::class)->lock($booking->user_account_id, $booking->therapist_account_id);
+        $locked = Booking::query()->with('currentPaymentIntent')->lockForUpdate()->findOrFail($booking->id);
+        abort_if(
+            DB::table('block_booking_actions')->where('booking_id', $locked->id)
+                ->where('status', '!=', 'resolved')->lockForUpdate()->first() !== null,
+            409,
+            '運営がこの予約の精算を確認しています。'
+        );
+
+        return $locked;
+    }
+
+    private function assertNoShowAvailable(Booking $booking): void
+    {
+        $plannedStartAt = $booking->scheduled_start_at ?? $booking->requested_start_at;
+        abort_unless(
+            in_array($booking->status, [Booking::STATUS_ACCEPTED, Booking::STATUS_MOVING], true)
+                && ($plannedStartAt || $booking->status === Booking::STATUS_MOVING),
+            409,
+            'この予約は、現在の状態では未着申告できません。'
+        );
+        abort_if($plannedStartAt?->isFuture(), 422, '予定時刻になるまでは、この操作はまだ行えません。');
     }
 
     private function interruptionSettlement(Booking $booking, string $responsibility): array

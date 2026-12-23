@@ -105,12 +105,14 @@ function SafetyForm({ booking, role, kind }: Props & { booking: BookingDetailRec
     const [severity, setSeverity] = useState('high');
     const [note, setNote] = useState('');
     const [checked, setChecked] = useState(false);
+    const [conflict, setConflict] = useState('');
     const [review, setReview] = useState(false);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const [sent, setSent] = useState<'waiting' | 'interrupted'>();
     const availability = useNoShowAvailability(booking, role);
-    const unavailable = noShow ? availability.reason : getBookingInterruptUnavailableReason(booking, role);
+    const unavailable =
+        conflict || (noShow ? availability.reason : getBookingInterruptUnavailableReason(booking, role));
     const valid = !!(reason && factor && note.trim() && checked && !unavailable);
     const effect = <ActionEffect booking={booking} waiting={waiting} factor={factor} />;
     async function submit() {
@@ -129,6 +131,10 @@ function SafetyForm({ booking, role, kind }: Props & { booking: BookingDetailRec
             setSent(data.interruption.payment_action === 'awaiting_user_confirmation' ? 'waiting' : 'interrupted');
             window.scrollTo(0, 0);
         } catch (err) {
+            if (err instanceof ApiError && err.status === 409) {
+                setConflict(err.message);
+                return;
+            }
             setError(
                 err instanceof ApiError && err.status < 500
                     ? err.message
@@ -293,7 +299,12 @@ function SafetyForm({ booking, role, kind }: Props & { booking: BookingDetailRec
 
 export function BookingSafetyPage({ role, kind }: Props) {
     return (
-        <BookingActionPage key={kind} role={role} title={kind === 'no-show' ? '未着申告' : '対応の中断'}>
+        <BookingActionPage
+            key={kind}
+            role={role}
+            refreshMs={10000}
+            title={kind === 'no-show' ? '未着申告' : '対応の中断'}
+        >
             {(booking) => <SafetyForm booking={booking} role={role} kind={kind} />}
         </BookingActionPage>
     );

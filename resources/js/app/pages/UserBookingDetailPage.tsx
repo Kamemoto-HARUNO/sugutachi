@@ -1,3 +1,4 @@
+import { settlementOnHold } from '../lib/bookingTrouble';
 import { NoShowResponse } from '../components/booking/NoShowResponse';
 import { BookingDetailView, BookingPanel } from '../components/booking/BookingDetailView';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -438,10 +439,11 @@ export function UserBookingDetailPage() {
                 </article>
             ) : null}
 
-            {pendingTherapistNoShowReport && (
+            {pendingTherapistNoShowReport && !settlementOnHold(booking) && (
                 <NoShowResponse
                     key={booking.public_id}
                     booking={booking}
+                    onConflict={() => void refreshBooking()}
                     onResolved={(next, message) => {
                         setError(null);
                         setBooking(next);

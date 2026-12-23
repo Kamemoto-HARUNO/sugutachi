@@ -11,8 +11,10 @@ type Reply = 'confirm' | 'dispute';
 export function NoShowResponse({
     booking,
     onResolved,
+    onConflict,
 }: {
     booking: BookingDetailRecord;
+    onConflict: () => void;
     onResolved: (next: BookingDetailRecord, message: string) => void;
 }) {
     const { token } = useAuth();
@@ -20,6 +22,7 @@ export function NoShowResponse({
     const [note, setNote] = useState('');
     const [review, setReview] = useState(false);
     const [busy, setBusy] = useState(false);
+    const [conflict, setConflict] = useState(false);
     const [error, setError] = useState('');
     const report = booking.pending_no_show_report;
     if (!report) return null;
@@ -42,7 +45,7 @@ export function NoShowResponse({
             action: '異議を申し立てる',
         },
     };
-    const valid = reply === 'confirm' || (reply === 'dispute' && !!note.trim());
+    const valid = !conflict && (reply === 'confirm' || (reply === 'dispute' && !!note.trim()));
     async function resolve() {
         if (!review || !valid || !reply || busy || !token) return;
         setBusy(true);
@@ -63,6 +66,10 @@ export function NoShowResponse({
                     : '異議申し立てを受け付け、予約を中断しました。',
             );
         } catch (err) {
+            if (err instanceof ApiError && err.status === 409) {
+                setConflict(true);
+                onConflict();
+            }
             setError(
                 err instanceof ApiError && err.status < 500
                     ? err.message
@@ -82,7 +89,7 @@ export function NoShowResponse({
                     {report.reason_note || 'メモはありません。'}
                 </p>
             </div>
-            <fieldset disabled={busy} className="min-w-0 space-y-2">
+            <fieldset disabled={busy || conflict} className="min-w-0 space-y-2">
                 <legend className="mb-1 font-semibold">状況を選んでください</legend>
                 <p className="text-[13px] text-slate-600">どちらを選んでも、返答を送信すると予約は中断されます。</p>
                 {(['confirm', 'dispute'] as const).map((value) => (

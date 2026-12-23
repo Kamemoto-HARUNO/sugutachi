@@ -5,6 +5,20 @@ export type BookingTroubleActorRole = 'user' | 'therapist';
 const NO_SHOW_ELIGIBLE_STATUSES = ['accepted', 'moving'] as const;
 const INTERRUPT_ELIGIBLE_STATUSES = ['accepted', 'moving', 'arrived', 'in_progress'] as const;
 
+export function settlementOnHold(booking: Pick<BookingDetailRecord, 'block_cancellation'>): boolean {
+    const status = booking.block_cancellation?.status;
+    return !!status && status !== 'resolved';
+}
+
+export function canCancelBooking(booking: BookingDetailRecord, role: BookingTroubleActorRole): boolean {
+    return (
+        !settlementOnHold(booking) &&
+        !booking.pending_no_show_report &&
+        (['accepted', 'moving', 'arrived'].includes(booking.status) ||
+            (role === 'user' && ['payment_authorizing', 'requested'].includes(booking.status)))
+    );
+}
+
 export function getBookingPlannedStartAt(
     booking: Pick<BookingDetailRecord, 'scheduled_start_at' | 'requested_start_at'>,
 ): string | null {
@@ -12,11 +26,14 @@ export function getBookingPlannedStartAt(
 }
 
 export function canOpenBookingNoShowFlow(
-    booking: Pick<BookingDetailRecord, 'status' | 'scheduled_start_at' | 'requested_start_at' | 'pending_no_show_report'>,
+    booking: Pick<
+        BookingDetailRecord,
+        'status' | 'scheduled_start_at' | 'requested_start_at' | 'pending_no_show_report' | 'block_cancellation'
+    >,
     _actorRole: BookingTroubleActorRole,
     now: Date = new Date(),
 ): boolean {
-    if (booking.pending_no_show_report) {
+    if (settlementOnHold(booking) || booking.pending_no_show_report) {
         return false;
     }
 
@@ -34,13 +51,18 @@ export function canOpenBookingNoShowFlow(
 }
 
 export function getBookingNoShowUnavailableReason(
-    booking: Pick<BookingDetailRecord, 'status' | 'scheduled_start_at' | 'requested_start_at' | 'pending_no_show_report'>,
+    booking: Pick<
+        BookingDetailRecord,
+        'status' | 'scheduled_start_at' | 'requested_start_at' | 'pending_no_show_report' | 'block_cancellation'
+    >,
     actorRole: BookingTroubleActorRole,
     now: Date = new Date(),
 ): string {
     if (canOpenBookingNoShowFlow(booking, actorRole, now)) {
         return '';
     }
+
+    if (settlementOnHold(booking)) return '運営がこの予約の精算を確認しています。';
 
     if (booking.pending_no_show_report) {
         return actorRole === 'user'
@@ -60,24 +82,24 @@ export function getBookingNoShowUnavailableReason(
 }
 
 export function canOpenBookingInterruptFlow(
-    booking: Pick<BookingDetailRecord, 'status' | 'pending_no_show_report'>,
+    booking: Pick<BookingDetailRecord, 'status' | 'pending_no_show_report' | 'block_cancellation'>,
 ): boolean {
-    if (booking.pending_no_show_report) {
+    if (settlementOnHold(booking) || booking.pending_no_show_report) {
         return false;
     }
 
-    return INTERRUPT_ELIGIBLE_STATUSES.includes(
-        booking.status as (typeof INTERRUPT_ELIGIBLE_STATUSES)[number],
-    );
+    return INTERRUPT_ELIGIBLE_STATUSES.includes(booking.status as (typeof INTERRUPT_ELIGIBLE_STATUSES)[number]);
 }
 
 export function getBookingInterruptUnavailableReason(
-    booking: Pick<BookingDetailRecord, 'status' | 'pending_no_show_report'>,
+    booking: Pick<BookingDetailRecord, 'status' | 'pending_no_show_report' | 'block_cancellation'>,
     actorRole: BookingTroubleActorRole,
 ): string {
     if (canOpenBookingInterruptFlow(booking)) {
         return '';
     }
+
+    if (settlementOnHold(booking)) return '運営がこの予約の精算を確認しています。';
 
     if (booking.pending_no_show_report) {
         return actorRole === 'user'

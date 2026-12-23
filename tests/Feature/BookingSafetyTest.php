@@ -18,6 +18,8 @@ use App\Models\ServiceAddress;
 use App\Models\StripeConnectedAccount;
 use App\Models\TherapistMenu;
 use App\Models\TherapistProfile;
+use App\Services\DirectMessages\BlockBookingService;
+use App\Services\DirectMessages\RelationshipPolicy;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -232,6 +234,7 @@ class BookingSafetyTest extends TestCase
             withPaymentIntent: true,
         );
 
+        $paymentIntent->update(['amount' => 24300]);
         $booking->forceFill([
             'pending_no_show_reported_at' => now(),
             'pending_no_show_reported_by_account_id' => $therapist->id,
@@ -265,6 +268,7 @@ class BookingSafetyTest extends TestCase
             'channel' => 'in_app',
             'status' => 'sent',
         ]);
+        $this->assertSame(12300, $gatewayState->captureAmount);
         $this->assertSame([$paymentIntent->stripe_payment_intent_id], $gatewayState->capturedStripeIds);
     }
 
@@ -291,7 +295,7 @@ class BookingSafetyTest extends TestCase
 
         $this->withToken($user->createToken('api')->plainTextToken)
             ->postJson("/api/bookings/{$booking->public_id}/no-show-dispute", [
-                'reason_note' => '現地に到着しており、メッセージも送信していました。',
+                'reason_note' => '集合場所変更の連絡を受けていません。',
             ])
             ->assertOk()
             ->assertJsonPath('data.booking.status', Booking::STATUS_INTERRUPTED)
@@ -312,6 +316,10 @@ class BookingSafetyTest extends TestCase
             'category' => 'booking_interrupted',
             'status' => Report::STATUS_OPEN,
         ]);
+        $notice = AppNotification::where('notification_type', 'booking_no_show_disputed')->firstOrFail();
+        $this->assertStringNotContainsString('現地にいた', $notice->body);
+        $this->assertStringContainsString('予約詳細', $notice->body);
+        $this->assertStringContainsString('集合場所変更の連絡を受けていません。', \Illuminate\Support\Facades\Crypt::decryptString($booking->refresh()->cancel_reason_note_encrypted));
         $this->assertDatabaseHas('notifications', [
             'account_id' => $therapist->id,
             'notification_type' => 'booking_no_show_disputed',
@@ -358,8 +366,73 @@ class BookingSafetyTest extends TestCase
             'channel' => 'in_app',
             'status' => 'sent',
         ]);
+        $this->assertSame(12300, $gatewayState->captureAmount);
         $this->assertSame([$paymentIntent->stripe_payment_intent_id], $gatewayState->capturedStripeIds);
         $this->assertSame([], $gatewayState->refundCalls);
+    }
+
+    public function test_review_holds_pending_no_show_replies_without_mutating_the_booking(): void
+    {
+        $gateway = $this->bindPaymentGateways();
+        [$user, $therapist, $booking] = $this->createSafetyBookingFixture(Booking::STATUS_MOVING, true);
+        $booking->forceFill([
+            'pending_no_show_reported_at' => now(),
+            'pending_no_show_reported_by_account_id' => $therapist->id,
+            'pending_no_show_reason_code' => 'user_no_show',
+        ])->save();
+        $this->blockForReview($booking);
+        $this->withToken($user->createToken('api')->plainTextToken);
+        $this->postJson("/api/bookings/{$booking->public_id}/no-show-confirm")->assertConflict();
+        $this->postJson("/api/bookings/{$booking->public_id}/no-show-dispute", ['reason_note' => '異議があります。'])
+            ->assertConflict();
+        $this->assertSame(Booking::STATUS_MOVING, $booking->refresh()->status);
+        $this->assertTrue($booking->hasPendingTherapistNoShowReport());
+        $this->assertSame(0, $booking->statusLogs()->count());
+        $this->assertDatabaseMissing('reports', ['booking_id' => $booking->id]);
+        $this->assertSame([], $gateway->capturedStripeIds);
+        $this->assertSame([], $gateway->canceledStripeIds);
+    }
+
+    public function test_interruption_does_not_change_booking_under_block_review(): void
+    {
+        $gateway = $this->bindPaymentGateways();
+        [, $therapist, $booking] = $this->createSafetyBookingFixture(Booking::STATUS_IN_PROGRESS, true);
+        $this->blockForReview($booking);
+        $this->withToken($therapist->createToken('api')->plainTextToken)
+            ->postJson("/api/bookings/{$booking->public_id}/interrupt", [
+                'reason_code' => 'safety_concern', 'responsibility' => 'user',
+            ])->assertConflict();
+        $this->assertSame(Booking::STATUS_IN_PROGRESS, $booking->refresh()->status);
+        $this->assertSame([], $gateway->capturedStripeIds);
+        $this->assertDatabaseMissing('reports', ['booking_id' => $booking->id]);
+    }
+
+    private function blockForReview(Booking $booking): void
+    {
+        $relationship = app(RelationshipPolicy::class)->lock($booking->user_account_id, $booking->therapist_account_id);
+        $relationship->forceFill(['therapist_blocked_at' => now()])->save();
+        app(BlockBookingService::class)->cancelBeforeStart($relationship);
+        $this->assertDatabaseHas('block_booking_actions', ['booking_id' => $booking->id, 'status' => 'review']);
+    }
+
+    public function test_neither_party_can_report_no_show_after_arrival_or_start(): void
+    {
+        $gateway = $this->bindPaymentGateways();
+        [$user, $therapist, $booking] = $this->createSafetyBookingFixture(Booking::STATUS_ARRIVED, true);
+        foreach ([Booking::STATUS_ARRIVED, Booking::STATUS_IN_PROGRESS] as $status) {
+            $booking->update(['status' => $status]);
+            foreach ([[$user, 'therapist'], [$therapist, 'user']] as [$actor, $other]) {
+                $this->app['auth']->forgetGuards();
+                $this->withToken($actor->createToken('api')->plainTextToken)
+                    ->postJson("/api/bookings/{$booking->public_id}/interrupt", [
+                        'reason_code' => $other.'_no_show', 'responsibility' => $other,
+                    ])->assertConflict();
+                $this->assertSame($status, $booking->refresh()->status);
+                $this->assertFalse($booking->hasPendingNoShowReport());
+            }
+        }
+        $this->assertSame([], $gateway->canceledStripeIds);
+        $this->assertSame(0, $booking->statusLogs()->count());
     }
 
     private function createSafetyBookingFixture(
@@ -473,6 +546,7 @@ class BookingSafetyTest extends TestCase
                 ?int $applicationFeeAmount = null,
                 ?int $transferAmount = null,
             ): string {
+                $this->gatewayState->captureAmount = $amountToCapture;
                 $this->gatewayState->capturedStripeIds[] = $paymentIntent->stripe_payment_intent_id;
 
                 return PaymentIntent::STRIPE_STATUS_SUCCEEDED;

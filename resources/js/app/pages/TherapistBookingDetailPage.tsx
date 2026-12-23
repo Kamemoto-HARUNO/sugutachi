@@ -1,3 +1,4 @@
+import { settlementOnHold } from '../lib/bookingTrouble';
 import { bookingTime } from '../lib/bookingTime';
 import { BookingIcon } from '../components/booking/BookingIcon';
 import { BookingDetailView, BookingPanel } from '../components/booking/BookingDetailView';
@@ -861,7 +862,7 @@ export function TherapistBookingDetailPage() {
                 </>
             }
         >
-            {pendingTherapistNoShowReport && (
+            {pendingTherapistNoShowReport && !settlementOnHold(booking) && (
                 <section className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm leading-6 text-emerald-950">
                     <h2 className="font-bold">未着申告を送信しました</h2>
                     <p className="mt-1">利用者の返答待ちです。返答があるまで請求は確定しません。</p>
