@@ -262,7 +262,7 @@ export function ActiveUserBookingDock() {
     const isBookingScreen = /^\/(user|therapist)\/bookings(?:\/[^/]+)?\/?$/.test(location.pathname);
     const isSettingsScreen = /^\/user\/(?:service-addresses|profile|identity-verification)\/?$/.test(location.pathname) || /^\/therapist\/(?:menus|pricing)\/?$/.test(location.pathname);
     const routeRole = inferRoleFromPath(location.pathname);
-    const isSupportScreen = /^\/(help|contact|first-time)\/?$/i.test(location.pathname);
+    const isSupportScreen = /^\/(help|contact|first-time|terms|privacy|commerce)\/?$/i.test(location.pathname);
     const isModeScreen = /^\/role-select\/?$/i.test(location.pathname) || (routeRole !== null && routeRole !== activeRole);
     // The user dashboard already refreshes and displays the active bookings.
     const isUserDashboard = /^\/user\/dashboard\/?$/.test(location.pathname);
