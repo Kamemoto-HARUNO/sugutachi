@@ -24,14 +24,20 @@ class ContactController extends Controller
         }
 
         $validated = $request->validate([
+            'submission_id' => ['sometimes', 'uuid:4'],
             'name' => ['required', 'string', 'max:120'],
             'email' => ['required', 'email:rfc', 'max:255'],
             'category' => ['required', Rule::in(['service', 'account', 'booking', 'payment', 'safety', 'other'])],
             'message' => ['required', 'string', 'min:10', 'max:5000'],
         ]);
 
-        $inquiry = ContactInquiry::create([
-            'public_id' => 'ctc_'.Str::ulid(),
+        // The unique receipt index also serializes concurrent retries of one submission.
+        // Keep the client retry key private and accept older forms without a key.
+        $receipt = isset($validated['submission_id'])
+            ? substr(hash_hmac('sha256', 'contact:'.strtolower($validated['submission_id']), config('app.key')), 0, 32)
+            : (string) Str::ulid();
+
+        $inquiry = ContactInquiry::firstOrCreate(['public_id' => 'ctc_'.$receipt], [
             'account_id' => null,
             'name' => $validated['name'],
             'email' => $validated['email'],
@@ -45,10 +51,18 @@ class ContactController extends Controller
             'user_agent' => Str::limit((string) $request->userAgent(), 500, ''),
         ]);
 
-        $adminNotificationService->notifyContactInquiryReceived($inquiry);
+        if ($inquiry->wasRecentlyCreated) {
+            $adminNotificationService->notifyContactInquiryReceived($inquiry);
+        } else {
+            foreach (['name', 'email', 'category', 'message'] as $field) {
+                if ($inquiry->{$field} !== $validated[$field]) {
+                    return response()->json(['message' => '送信済みの内容と異なります。別の問い合わせとして送信してください。'], 409);
+                }
+            }
+        }
 
         return (new ContactInquiryResource($inquiry))
             ->response()
-            ->setStatusCode(201);
+            ->setStatusCode($inquiry->wasRecentlyCreated ? 201 : 200);
     }
 }

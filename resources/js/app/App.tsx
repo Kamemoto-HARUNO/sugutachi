@@ -31,6 +31,7 @@ import { getActiveRoles, getRoleDashboardPath, type RoleName } from './lib/accou
 import { trackVirtualPageView } from './lib/analytics';
 import { DashboardLayout } from './layouts/DashboardLayout';
 import { AuthLayout } from './layouts/AuthLayout';
+import { SupportLayout } from './layouts/SupportLayout';
 import { PublicLayout } from './layouts/PublicLayout';
 import { HelpPage } from './pages/HelpPage';
 import { LegalDocumentPage } from './pages/LegalDocumentPage';
@@ -175,15 +176,18 @@ function AppRoutes() {
                 <Route path="/therapists/:publicId" element={<UserTherapistDetailPage />} />
                 <Route path="/user/therapists/:publicId" element={<LegacyUserTherapistDetailRedirect />} />
 
+                <Route element={<SupportLayout />}>
+                    <Route path="/help" element={<HelpPage />} />
+                    <Route path="/contact" element={<ContactPage />} />
+                </Route>
+
                 <Route element={<PublicLayout />}>
                     <Route path="/first-time" element={<FirstTimeGuidePage />} />
-                    <Route path="/help" element={<HelpPage />} />
                     <Route path="/blog" element={<BlogIndexPage />} />
                     <Route path="/blog/:slug" element={<BlogDetailPage />} />
                     <Route path="/terms" element={<LegalDocumentPage documentType="terms" title="利用規約" />} />
                     <Route path="/privacy" element={<LegalDocumentPage documentType="privacy" title="プライバシーポリシー" />} />
                     <Route path="/commerce" element={<LegalDocumentPage documentType="commerce" title="特定商取引法に基づく表記" />} />
-                    <Route path="/contact" element={<ContactPage />} />
                     <Route element={<ProtectedRoute isAuthenticated={isAuthenticated} />}>
                         <Route path="/notifications" element={<NotificationsEntryRedirect account={account} activeRole={activeRole} />} />
                         <Route path="/messages" element={<MessagesEntryRedirect account={account} activeRole={activeRole} />} />
