@@ -8,7 +8,7 @@ import {
     secondaryButton,
 } from '../components/booking/AvailabilityWeek';
 import { BookingIcon } from '../components/booking/BookingIcon';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import {
     useCallback,
     useEffect,
@@ -1158,6 +1158,9 @@ interface TherapistAvailabilityPageProps {
 }
 
 export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAvailabilityPageProps) {
+    const travelRequest = useLocation().state?.travelRequest as
+        | { id: string; prefecture: string; search: string; query?: string }
+        | undefined;
     const { token } = useAuth();
     const { showError, showSuccess } = useToast();
     const isBaseTab = tab === 'bases';
@@ -1721,6 +1724,17 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
                 </div>
             </header>
             <div className={width + ' space-y-4 pt-3 sm:pt-5'}>
+                {travelRequest && (
+                    <Link
+                        state={{ travelQuery: travelRequest.query }}
+                        to={'/therapist/travel-requests/' + encodeURIComponent(travelRequest.id) + travelRequest.search}
+                        className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-900"
+                    >
+                        <BookingIcon name="pin" className="size-4" />
+                        {travelRequest.prefecture}の出張リクエストに戻る
+                        <BookingIcon name="arrow" className="ml-auto size-4" />
+                    </Link>
+                )}
                 <section className={panelClass}>
                     <AvailabilityWeek
                         selected={day}

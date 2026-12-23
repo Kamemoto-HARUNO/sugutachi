@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { apiRequest, unwrapData } from '../lib/api';
+import { ApiError, apiRequest, unwrapData } from '../lib/api';
 import type { ApiEnvelope, CampaignOfferRecord } from '../lib/types';
 import { useAuth } from './useAuth';
 
@@ -7,7 +7,7 @@ import { useAuth } from './useAuth';
 export function useDashboardData<T>(path: string, refreshMs?: number) {
     const { token } = useAuth();
     const [data, setData] = useState<T>();
-    const [failed, setFailed] = useState(false);
+    const [errorStatus, setErrorStatus] = useState<number>();
     const [attempt, setAttempt] = useState(0);
 
     useEffect(() => {
@@ -22,10 +22,10 @@ export function useDashboardData<T>(path: string, refreshMs?: number) {
                 const payload = await apiRequest<ApiEnvelope<T>>(path, { token, signal });
                 if (!signal.aborted) {
                     setData(unwrapData(payload));
-                    setFailed(false);
+                    setErrorStatus(undefined);
                 }
-            } catch {
-                if (!signal.aborted) setFailed(true);
+            } catch (error) {
+                if (!signal.aborted) setErrorStatus(error instanceof ApiError ? error.status : 0);
             } finally {
                 pending = false;
             }
@@ -46,11 +46,11 @@ export function useDashboardData<T>(path: string, refreshMs?: number) {
     }, [path, token, attempt]);
 
     const retry = useCallback(() => {
-        setFailed(false);
+        setErrorStatus(undefined);
         setData(undefined);
         setAttempt((value) => value + 1);
     }, []);
-    return { data, failed, retry };
+    return { data, failed: errorStatus !== undefined, errorStatus, retry };
 }
 
 // Ask the server for the new status when a displayed offer reaches its deadline.

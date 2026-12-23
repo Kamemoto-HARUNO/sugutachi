@@ -32,6 +32,19 @@
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
     <head>
         <meta charset="utf-8">
+        @if (request()->is('therapist/travel-requests', 'therapist/travel-requests/*'))
+            {{-- Migrate old search links before GTM can read the page URL. --}}
+            <script>
+                (() => {
+                    const url = new URL(location.href);
+                    if (!url.searchParams.has('q')) return;
+                    const state = history.state || {};
+                    const usr = { ...state.usr, travelQuery: url.searchParams.get('q') };
+                    url.searchParams.delete('q');
+                    history.replaceState({ ...state, usr }, '', url);
+                })();
+            </script>
+        @endif
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta
             name="description"

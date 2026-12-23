@@ -127,8 +127,30 @@ function BookingDetailRoute({ role }: { role: 'user' | 'therapist' }) {
     return <Page key={publicId} />;
 }
 
+function legacyTravelSearch(pathname: string, search: string) {
+    if (!/^\/therapist\/travel-requests(?:\/|$)/i.test(pathname)) return null;
+    const params = new URLSearchParams(search);
+    if (!params.has('q')) return null;
+    const travelQuery = params.get('q');
+    params.delete('q');
+    return { travelQuery, search: params.toString() };
+}
+
 function AppRoutes() {
     const { account, activeRole, hasRole, isAuthenticated, isBootstrapping, selectRole } = useAuth();
+
+    // Also cover in-app navigation and history entries created by the old inbox.
+    const location = useLocation();
+    const legacy = legacyTravelSearch(location.pathname, location.search);
+    if (legacy) {
+        return (
+            <Navigate
+                replace
+                to={{ pathname: location.pathname, search: legacy.search, hash: location.hash }}
+                state={{ ...location.state, travelQuery: legacy.travelQuery }}
+            />
+        );
+    }
 
     if (isBootstrapping) {
         return <LoadingScreen title="起動中" message="認証状態とアプリ設定を確認しています。" />;
@@ -191,6 +213,7 @@ function AppRoutes() {
                     <Route path="payment" element={<UserBookingPaymentPage />} />
                     <Route path="waiting" element={<UserBookingWaitingPage />} />
                 </Route>
+                <Route path="/user/therapists/:publicId/travel-request" element={<UserTherapistTravelRequestPage />} />
                 <Route path="/user/dashboard" element={<UserDashboardPage />} />
                 <Route path="/user/offers" element={<UserCampaignOffersPage />} />
                 <Route path="/user/profile" element={<UserProfilePage />} />
@@ -223,7 +246,6 @@ function AppRoutes() {
                         index
                         element={<RoleEntryRedirect role="user" account={account} />}
                     />
-                    <Route path="therapists/:publicId/travel-request" element={<UserTherapistTravelRequestPage />} />
                     {userPlaceholderRoutes
                         .filter(
                             (route) =>
@@ -265,6 +287,8 @@ function AppRoutes() {
             >
                 <Route path="/therapist/requests/:publicId" element={<TherapistRequestsPage />} />
                 <Route path="/therapist/photos" element={<Navigate to="/therapist/profile#profile-photos" replace />} />
+                <Route path="/therapist/travel-requests" element={<TherapistTravelRequestsPage />} />
+                <Route path="/therapist/travel-requests/:publicId" element={<TherapistTravelRequestsPage />} />
                 <Route path="/therapist/dashboard" element={<TherapistDashboardPage />} />
                 <Route path="/therapist/balance" element={<TherapistBalancePage />} />
                 <Route path="/therapist/stripe-connect" element={<TherapistStripeConnectPage />} />
@@ -307,8 +331,6 @@ function AppRoutes() {
                     />
                     <Route path="bases" element={<TherapistAvailabilityPage tab="bases" />} />
                     <Route path="requests" element={<Navigate to="/therapist/bookings?group=requested" replace />} />
-                    <Route path="travel-requests" element={<TherapistTravelRequestsPage />} />
-                    <Route path="travel-requests/:publicId" element={<TherapistTravelRequestsPage />} />
                     <Route path="payouts" element={<Navigate to="/therapist/balance" replace />} />
                     <Route path="settings" element={<TherapistSettingsHubPage />} />
                     {therapistPlaceholderRoutes
@@ -571,6 +593,7 @@ function AnalyticsPageViewTracker() {
     const { activeRole, isAuthenticated } = useAuth();
 
     useEffect(() => {
+        if (legacyTravelSearch(location.pathname, location.search)) return;
         trackVirtualPageView({
             page_path: location.pathname === '/reset-password' ? location.pathname : location.pathname + location.search,
             page_title: document.title,

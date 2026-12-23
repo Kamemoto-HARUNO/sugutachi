@@ -11,7 +11,7 @@ export function DashboardListLayout({
 }: {
     role: 'user' | 'therapist';
     title: string;
-    back?: { to: string; label: string };
+    back?: { to: string; label: string; state?: unknown };
     action?: ReactNode;
     children: ReactNode;
 }) {
@@ -27,6 +27,7 @@ export function DashboardListLayout({
                 >
                     <Link
                         to={back?.to ?? '/' + role + '/dashboard'}
+                        state={back?.state}
                         aria-label={(back?.label ?? 'マイページ') + 'に戻る'}
                         className="flex min-h-11 min-w-11 items-center gap-1 justify-self-start hover:underline"
                     >

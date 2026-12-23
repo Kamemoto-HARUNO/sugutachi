@@ -9,6 +9,7 @@ use App\Models\AppNotification;
 use App\Models\IdentityVerification;
 use App\Models\TherapistProfile;
 use App\Models\TherapistTravelRequest;
+use App\Services\DirectMessages\RelationshipPolicy;
 use App\Support\ContactExchangeDetector;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -21,13 +22,75 @@ use Illuminate\Validation\Rule;
 
 class TherapistTravelRequestController extends Controller
 {
+    private const WINDOW_DAYS = 7;
+
+    private const MAX_REQUESTS = 5;
+
+    public function limits(Request $request, TherapistProfile $therapistProfile, RelationshipPolicy $policy): JsonResponse
+    {
+        $actor = $request->user();
+        $policy->assertAllowed($actor->id, $therapistProfile->account_id);
+        $profile = $this->target($actor, $therapistProfile);
+
+        $limits = $this->sendingLimits($actor, $profile);
+        $limits['area_available_at'] = (object) $limits['area_available_at'];
+
+        return response()->json(['data' => $limits])
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    private function target(Account $actor, TherapistProfile $therapistProfile): TherapistProfile
+    {
+        return TherapistProfile::query()
+            ->whereKey($therapistProfile->id)
+            ->where('profile_status', TherapistProfile::STATUS_APPROVED)
+            ->whereHas('account', function (Builder $query) use ($actor): void {
+                $query
+                    ->where('status', Account::STATUS_ACTIVE)
+                    ->whereDoesntHave('blockedByAccounts', fn (Builder $blockedBy) => $blockedBy
+                        ->where('blocker_account_id', $actor->id))
+                    ->whereDoesntHave('blockedAccounts', fn (Builder $blocked) => $blocked
+                        ->where('blocked_account_id', $actor->id));
+            })
+            ->whereHas('account.latestIdentityVerification', fn (Builder $query) => $query
+                ->where('status', IdentityVerification::STATUS_APPROVED))
+            ->firstOrFail();
+    }
+
+    private function sendingLimits(Account $actor, TherapistProfile $profile): array
+    {
+        $recent = $actor->sentTravelRequests()
+            ->where('created_at', '>=', now()->subDays(self::WINDOW_DAYS))
+            ->latest()
+            ->get(['therapist_account_id', 'prefecture', 'created_at']);
+
+        // The window includes the timestamp exactly seven days ago (second precision).
+        $availableAt = static fn (TherapistTravelRequest $row) => $row->created_at->copy()
+            ->addDays(self::WINDOW_DAYS)->addSecond();
+        $quota = $recent->get(self::MAX_REQUESTS - 1);
+        $areas = [];
+        foreach ($recent as $row) {
+            if ($row->therapist_account_id === $profile->account_id) {
+                $areas[$row->prefecture] ??= $availableAt($row);
+            }
+        }
+
+        return [
+            'remaining' => max(0, self::MAX_REQUESTS - $recent->count()),
+            'quota_available_at' => $quota ? $availableAt($quota) : null,
+            'area_available_at' => $areas,
+            'restricted_until' => $actor->hasActiveTravelRequestRestriction() ? $actor->travel_request_restricted_until : null,
+        ];
+    }
+
     public function store(
         Request $request,
         TherapistProfile $therapistProfile,
         ContactExchangeDetector $detector,
     ): JsonResponse {
+        $areas = json_decode(file_get_contents(resource_path('data/jp-municipalities.json')), true, flags: JSON_THROW_ON_ERROR);
         $validated = $request->validate([
-            'prefecture' => ['required', 'string', 'max:50'],
+            'prefecture' => ['required', 'string', Rule::in(array_keys($areas))],
             'message' => ['required', 'string', 'min:1', 'max:1000'],
         ]);
 
@@ -43,20 +106,7 @@ class TherapistTravelRequestController extends Controller
 
         abort_if($therapistProfile->account_id === $actor->id, 409, 'You cannot send a travel request to yourself.');
 
-        $targetProfile = TherapistProfile::query()
-            ->whereKey($therapistProfile->id)
-            ->where('profile_status', TherapistProfile::STATUS_APPROVED)
-            ->whereHas('account', function (Builder $query) use ($actor): void {
-                $query
-                    ->where('status', Account::STATUS_ACTIVE)
-                    ->whereDoesntHave('blockedByAccounts', fn (Builder $blockedBy) => $blockedBy
-                        ->where('blocker_account_id', $actor->id))
-                    ->whereDoesntHave('blockedAccounts', fn (Builder $blocked) => $blocked
-                        ->where('blocked_account_id', $actor->id));
-            })
-            ->whereHas('account.latestIdentityVerification', fn (Builder $query) => $query
-                ->where('status', IdentityVerification::STATUS_APPROVED))
-            ->firstOrFail();
+        $targetProfile = $this->target($actor, $therapistProfile);
 
         if ($detector->detects($validated['message'])) {
             return response()->json([
@@ -64,20 +114,10 @@ class TherapistTravelRequestController extends Controller
             ], 422);
         }
 
-        $recentRequestCount = TherapistTravelRequest::query()
-            ->where('user_account_id', $actor->id)
-            ->where('created_at', '>=', now()->subDays(7))
-            ->count();
-
-        abort_if($recentRequestCount >= 5, 429, 'Travel request rate limit exceeded.');
-
+        $limits = $this->sendingLimits($actor, $targetProfile);
+        abort_if($limits['remaining'] === 0, 429, 'Travel request rate limit exceeded.');
         abort_if(
-            TherapistTravelRequest::query()
-                ->where('user_account_id', $actor->id)
-                ->where('therapist_account_id', $targetProfile->account_id)
-                ->where('prefecture', $validated['prefecture'])
-                ->where('created_at', '>=', now()->subDays(7))
-                ->exists(),
+            isset($limits['area_available_at'][$validated['prefecture']]),
             409,
             'A recent travel request for the same prefecture already exists.'
         );
@@ -165,39 +205,37 @@ class TherapistTravelRequestController extends Controller
 
     public function read(Request $request, TherapistTravelRequest $travelRequest): TherapistTravelRequestResource
     {
-        $this->authorizeTherapist($request, $travelRequest);
-
-        if ($travelRequest->status !== TherapistTravelRequest::STATUS_ARCHIVED) {
-            $travelRequest->forceFill([
-                'status' => TherapistTravelRequest::STATUS_READ,
-            ])->save();
-        }
-
-        if (! $travelRequest->read_at) {
-            $travelRequest->forceFill([
-                'read_at' => now(),
-            ])->save();
-        }
-
-        return new TherapistTravelRequestResource($travelRequest->refresh()->load(['userAccount', 'therapistProfile']));
+        return $this->markRead($request, $travelRequest, archive: false);
     }
 
     public function archive(Request $request, TherapistTravelRequest $travelRequest): TherapistTravelRequestResource
     {
+        return $this->markRead($request, $travelRequest, archive: true);
+    }
+
+    private function markRead(Request $request, TherapistTravelRequest $travelRequest, bool $archive): TherapistTravelRequestResource
+    {
         $this->authorizeTherapist($request, $travelRequest);
 
-        $attributes = [
-            'status' => TherapistTravelRequest::STATUS_ARCHIVED,
-            'archived_at' => now(),
-        ];
+        // Route binding may predate another device's archive. Decide under the row lock.
+        $updated = DB::transaction(function () use ($travelRequest, $archive) {
+            $current = TherapistTravelRequest::query()->lockForUpdate()->findOrFail($travelRequest->id);
+            $now = now();
+            $current->read_at ??= $now;
+            if ($archive || $current->status === TherapistTravelRequest::STATUS_ARCHIVED || $current->archived_at) {
+                $current->status = TherapistTravelRequest::STATUS_ARCHIVED;
+                $current->archived_at ??= $now;
+            } else {
+                $current->status = TherapistTravelRequest::STATUS_READ;
+            }
+            if ($current->isDirty()) {
+                $current->save();
+            }
 
-        if (! $travelRequest->read_at) {
-            $attributes['read_at'] = now();
-        }
+            return $current;
+        });
 
-        $travelRequest->forceFill($attributes)->save();
-
-        return new TherapistTravelRequestResource($travelRequest->refresh()->load(['userAccount', 'therapistProfile']));
+        return new TherapistTravelRequestResource($updated->load(['userAccount', 'therapistProfile']));
     }
 
     private function authorizeTherapist(Request $request, TherapistTravelRequest $travelRequest): void
