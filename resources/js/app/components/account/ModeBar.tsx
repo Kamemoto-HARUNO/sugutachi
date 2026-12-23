@@ -29,6 +29,11 @@ export function ModeBar() {
     }, [open]);
     if (!visible) return null;
     const roles = getActiveRoles(account);
+    // Keep the original destination when the menu is opened on the mode screen itself.
+    const returnPath = location.pathname === '/role-select'
+        ? new URLSearchParams(location.search).get('return_to')
+        : location.pathname + location.search + location.hash;
+    const returnTo = returnPath ? '&return_to=' + encodeURIComponent(returnPath) : '';
     function switchMode(next: RoleName) {
         if (next === activeRole) { setOpen(false); return; }
         const routeRole = inferRoleFromPath(location.pathname);
@@ -61,7 +66,7 @@ export function ModeBar() {
                 {roles.map(role => <button key={role} type="button" aria-pressed={activeRole === role} onClick={() => switchMode(role)} className="flex min-h-12 w-full items-center justify-between rounded-xl px-3 py-3 text-sm hover:bg-slate-100 focus-visible:outline-2">
                     <span className="flex items-center gap-2">{formatRoleLabel(role)}<UnreadBadge count={unreadByRole[role]?.total ?? 0} /></span><span className="text-xs text-slate-500">{role === activeRole ? '選択中 ✓' : '切り替え'}</span>
                 </button>)}
-                {(['user', 'therapist'] as const).filter(role => !roles.includes(role)).map(role => <Link key={role} to={`/role-select?add_role=${role}&return_to=${encodeURIComponent(location.pathname + location.search)}`} onClick={() => setOpen(false)} className="flex min-h-12 items-center rounded-xl px-3 text-sm hover:bg-slate-100">{formatRoleLabel(role)}モードを追加</Link>)}
+                {(['user', 'therapist'] as const).filter(role => !roles.includes(role)).map(role => <Link key={role} to={`/role-select?add_role=${role}${returnTo}`} onClick={() => setOpen(false)} className="flex min-h-12 items-center rounded-xl px-3 text-sm hover:bg-slate-100">{formatRoleLabel(role)}モードを追加</Link>)}
             </div>}
         </div>
     </div>;
