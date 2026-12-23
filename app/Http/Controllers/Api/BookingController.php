@@ -305,6 +305,18 @@ class BookingController extends Controller
             404
         );
 
+        if (in_array($booking->status, [Booking::STATUS_THERAPIST_COMPLETED, Booking::STATUS_COMPLETED], true)) {
+            // Only the viewer's submitted ratings and comment belong in the booking detail.
+            $review = $booking->reviews()
+                ->where('reviewer_account_id', $accountId)
+                ->where('reviewer_role', $booking->messageParticipantRoleForAccountId($accountId))
+                ->first([
+                    'rating_overall', 'rating_manners', 'rating_skill', 'rating_cleanliness', 'rating_safety',
+                    'public_comment', 'status', 'created_at',
+                ]);
+            $booking->setAttribute('my_review', $review?->toArray());
+        }
+
         // Only the detail screen requests this snapshot. Fetching a booking never marks it read.
         $role = $request->query('notification_role');
         if (in_array($role, ['user', 'therapist'], true)
