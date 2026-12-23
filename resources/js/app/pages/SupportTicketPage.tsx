@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { ApiError, apiRequest, getFieldError } from '../lib/api';
 import type { MessageRole } from '../lib/directMessages';
-import { notifySupportTicketsChanged, supportCategories } from '../lib/supportTickets';
+import { inquiryCategory, inquiryOptions, notifySupportTicketsChanged } from '../lib/supportTickets';
 import type { ApiEnvelope, SupportTicketRecord } from '../lib/types';
 import { useSupportDraft } from '../lib/supportDrafts';
 import { ConversationHeader } from '../components/messages/ConversationHeader';
 import { SupportMark } from '../components/support/SupportInbox';
+import { FormSelect } from '../components/FormSelect';
 import { SupportThread } from '../components/support/SupportThread';
 
 export function SupportTicketPage({ role }: { role?: MessageRole }) {
@@ -69,7 +70,9 @@ function TicketLoader({ id, token, role }: { id: string; token: string; role?: M
 const field =
     'mt-1.5 w-full rounded-xl border border-slate-300 bg-white p-3 text-base font-normal focus:outline-[#b5894d]';
 function NewTicket({ role, token, accountId }: { role: MessageRole; token: string; accountId: string }) {
-    const { draft, change, reset } = useSupportDraft(accountId, role, 'new');
+    const [params] = useSearchParams();
+    const category = inquiryCategory(params.get('category'));
+    const { draft, change, reset } = useSupportDraft(accountId, role, 'new', category);
     const navigate = useNavigate();
     const mounted = useRef(false);
     useEffect(() => {
@@ -122,20 +125,12 @@ function NewTicket({ role, token, accountId }: { role: MessageRole; token: strin
                     <p className="rounded-xl bg-[#faf5ee] p-3 text-[#745326]">
                         {role === 'user' ? '利用者' : 'タチキャスト'}として運営に送信します。
                     </p>
-                    <label className="block font-bold">
-                        問い合わせの種類
-                        <select
-                            className={field}
-                            value={draft.category}
-                            onChange={(e) => change({ category: e.target.value })}
-                        >
-                            {supportCategories.map((c) => (
-                                <option key={c.value} value={c.value}>
-                                    {c.label}
-                                </option>
-                            ))}
-                        </select>
-                    </label>
+                    <FormSelect
+                        label="問い合わせの種類"
+                        value={draft.category}
+                        options={inquiryOptions}
+                        onChange={(value) => change({ category: value })}
+                    />
                     <label className="block font-bold">
                         件名
                         <input
