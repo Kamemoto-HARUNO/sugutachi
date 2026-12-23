@@ -49,7 +49,8 @@ interface AuthContextValue {
     isBootstrapping: boolean;
     login: (payload: LoginPayload, targetRole?: RoleName) => Promise<void>;
     register: (payload: RegisterPayload) => Promise<Account>;
-    addRole: (role: 'user' | 'therapist') => Promise<Account>;
+    addingRole: 'user' | 'therapist' | null;
+    addRole: (role: 'user' | 'therapist', shouldActivate: () => boolean) => Promise<void>;
     logout: () => Promise<void>;
     submitWithdrawal: (reason: string, balance: AccountWithdrawalStatusRecord['balance']) => Promise<void>;
     refreshAccount: () => Promise<void>;
@@ -83,12 +84,14 @@ export function AuthProvider({ children }: PropsWithChildren) {
     const [isBootstrapping, setIsBootstrapping] = useState(true);
     const selectedRoleRef = useRef<RoleName | null>(null);
     const activeSession = useRef<{ token: string; accountId: string } | null>(null);
+    const [addingRole, setAddingRole] = useState<'user' | 'therapist' | null>(null);
     const [expiredFor, setExpiredFor] = useState<string | null>(null);
 
     const finishExpiry = useCallback(() => setExpiredFor(null), []);
 
     const clearSession = useCallback((expectedToken?: string) => {
         activeSession.current = null;
+        setAddingRole(null);
         clearDirectMessageDrafts();
         clearSupportDrafts();
         setToken(null);
@@ -265,27 +268,36 @@ export function AuthProvider({ children }: PropsWithChildren) {
     }, [account?.public_id, clearSession, token]);
 
     const addRole = useCallback(
-        async (role: 'user' | 'therapist'): Promise<Account> => {
-            const currentToken = token ?? window.localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY);
+        async (role: 'user' | 'therapist', shouldActivate: () => boolean) => {
+            if (!token || activeSession.current?.token !== token) throw new Error('ログイン状態が変わりました。');
+            if (addingRole) throw new Error('モードを追加中です。');
 
-            if (!currentToken) {
-                throw new Error('ログイン状態を確認できませんでした。');
+            setAddingRole(role);
+            try {
+                const payload = await apiRequest<ApiEnvelope<Account>>('/me/roles', {
+                    method: 'POST',
+                    token,
+                    body: { role },
+                });
+
+                if (activeSession.current?.token !== token) throw new Error('ログイン状態が変わりました。');
+                const updated = unwrapData(payload);
+                if (updated.public_id !== activeSession.current.accountId || !hasActiveRole(updated, role)) {
+                    throw new Error('モードの追加を確認できませんでした。');
+                }
+                if (shouldActivate()) {
+                    applySession(token, updated, role);
+                } else {
+                    // The user left the form. Keep the current mode and any edits on the new screen.
+                    setAccount((current) => current?.public_id === updated.public_id
+                        ? { ...current, roles: updated.roles }
+                        : current);
+                }
+            } finally {
+                if (activeSession.current?.token === token) setAddingRole(null);
             }
-
-            const payload = await apiRequest<ApiEnvelope<Account>>('/me/roles', {
-                method: 'POST',
-                token: currentToken,
-                body: { role },
-            });
-
-            if (activeSession.current?.token !== currentToken) throw new Error('ログイン状態が変わりました。');
-            const nextAccount = unwrapData(payload);
-
-            applySession(currentToken, nextAccount, role);
-
-            return nextAccount;
         },
-        [applySession, token],
+        [addingRole, applySession, token],
     );
 
     const selectRole = useCallback(
@@ -317,6 +329,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
             isBootstrapping,
             login,
             register,
+            addingRole,
             addRole,
             logout,
             submitWithdrawal,
@@ -324,7 +337,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
             selectRole,
             hasRole,
         }),
-        [account, token, activeRole, isBootstrapping, login, register, addRole, logout, submitWithdrawal, refreshAccount, selectRole, hasRole],
+        [account, token, activeRole, isBootstrapping, login, register, addingRole, addRole, logout, submitWithdrawal, refreshAccount, selectRole, hasRole],
     );
 
     if (expiredFor) {
