@@ -185,6 +185,33 @@ class ReviewApiTest extends TestCase
             ->assertConflict();
     }
 
+    public function test_booking_detail_returns_only_the_viewers_review_without_the_private_memo(): void
+    {
+        [$user, $cast, $booking] = $this->createReviewFixture(Booking::STATUS_COMPLETED);
+        $path = "/api/bookings/{$booking->public_id}";
+        $userToken = $user->createToken('api')->plainTextToken;
+        $castToken = $cast->createToken('api')->plainTextToken;
+
+        $this->withToken($userToken)->postJson($path.'/reviews', [
+            'rating_overall' => 4, 'rating_manners' => 3, 'public_comment' => 'User rating',
+            'private_feedback' => 'Private note',
+        ])->assertCreated();
+
+        $this->app['auth']->forgetGuards();
+        $this->withToken($castToken)->getJson($path)->assertOk()->assertJsonPath('data.my_review', null);
+        $this->postJson($path.'/reviews', ['rating_overall' => 5, 'public_comment' => 'Cast rating'])->assertCreated();
+        $this->getJson($path)->assertOk()->assertJsonPath('data.my_review.public_comment', 'Cast rating');
+
+        $this->app['auth']->forgetGuards();
+        $this->withToken($userToken)->getJson($path)->assertOk()
+            ->assertJsonPath('data.my_review.rating_overall', 4)
+            ->assertJsonPath('data.my_review.rating_manners', 3)
+            ->assertJsonPath('data.my_review.public_comment', 'User rating')
+            ->assertJsonMissingPath('data.my_review.private_feedback_encrypted')
+            ->assertJsonMissingPath('data.my_review.private_feedback')
+            ->assertJsonMissingPath('data.my_review.reviewer_account_id');
+    }
+
     private function createReviewFixture(string $status): array
     {
         $user = Account::factory()->create(['public_id' => 'acc_user_review']);

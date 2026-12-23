@@ -100,7 +100,7 @@ import { UserBookingDetailPage } from './pages/UserBookingDetailPage';
 import { UserBookingMessagesPage } from './pages/UserBookingMessagesPage';
 import { UserBookingCancelPage } from './pages/UserBookingCancelPage';
 import { UserBookingPaymentPage } from './pages/UserBookingPaymentPage';
-import { TherapistBookingReviewPage, UserBookingReviewPage } from './pages/UserBookingReviewPage';
+import { BookingReviewPage } from './pages/BookingReviewPage';
 import { UserBookingQuotePage } from './pages/UserBookingQuotePage';
 import { UserBookingRequestPage } from './pages/UserBookingRequestPage';
 import { UserBookingRefundPage } from './pages/UserBookingRefundPage';
@@ -199,6 +199,7 @@ function AppRoutes() {
                 <Route path="/user/service-addresses" element={<UserServiceAddressesPage />} />
                 <Route path="/user/reports" element={<ReportsPage key="user" role="user" />} />
                 <Route path="/user/bookings/:publicId/report" element={<BookingReportPage role="user" />} />
+                <Route path="/user/bookings/:publicId/review" element={<BookingReviewPage role="user" />} />
                 <Route path="/user/blocks" element={<BlocksPage key="user" role="user" />} />
                 <Route path="/user/favorites" element={<UserFavoriteTherapistsPage />} />
                 <Route path="/user/notifications" element={<NotificationsPage />} />
@@ -219,7 +220,6 @@ function AppRoutes() {
                         index
                         element={<RoleEntryRedirect role="user" account={account} />}
                     />
-                    <Route path="bookings/:publicId/review" element={<UserBookingReviewPage />} />
                     <Route path="bookings/:publicId/interrupt" element={<UserBookingInterruptPage />} />
                     <Route path="bookings/:publicId/cancel" element={<UserBookingCancelPage />} />
                     <Route path="bookings/:publicId/no-show" element={<UserBookingNoShowPage />} />
@@ -277,6 +277,8 @@ function AppRoutes() {
                 <Route path="/therapist/pricing" element={<TherapistPricingPage />} />
                 <Route path="/therapist/reports" element={<ReportsPage key="therapist" role="therapist" />} />
                 <Route path="/therapist/bookings/:publicId/report" element={<BookingReportPage role="therapist" />} />
+                <Route path="/therapist/reviews" element={<TherapistReviewsPage />} />
+                <Route path="/therapist/bookings/:publicId/review" element={<BookingReviewPage role="therapist" />} />
                 <Route path="/therapist/blocks" element={<BlocksPage key="therapist" role="therapist" />} />
                 <Route path="/therapist/favorites" element={<TherapistFavoritesPage />} />
                 <Route path="/therapist/notifications" element={<NotificationsPage />} />
@@ -303,8 +305,6 @@ function AppRoutes() {
                     />
                     <Route path="bases" element={<TherapistAvailabilityPage tab="bases" />} />
                     <Route path="requests" element={<Navigate to="/therapist/bookings?group=requested" replace />} />
-                    <Route path="reviews" element={<TherapistReviewsPage />} />
-                    <Route path="bookings/:publicId/review" element={<TherapistBookingReviewPage />} />
                     <Route path="bookings/:publicId/interrupt" element={<TherapistBookingInterruptPage />} />
                     <Route path="bookings/:publicId/no-show" element={<TherapistBookingNoShowPage />} />
                     <Route path="travel-requests" element={<TherapistTravelRequestsPage />} />

@@ -325,7 +325,7 @@ export function BookingDetailView({
                             to={`${base}/${booking.public_id}/review`}
                             className="flex min-h-12 items-center justify-center rounded-xl bg-[#17202b] text-sm font-semibold text-white"
                         >
-                            {cast ? '利用者をレビューする' : 'レビューを書く'}
+                            {booking.my_review ? '投稿したレビューを見る' : cast ? '利用者をレビューする' : 'レビューを書く'}
                         </Link>
                     )}
                 </section>
