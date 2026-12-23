@@ -1,38 +1,28 @@
 import { Link } from 'react-router-dom';
 import { BrandMark } from '../components/brand/BrandMark';
+import { actionButton } from '../components/booking/BookingAction';
+import { BookingIcon } from '../components/booking/BookingIcon';
 import { usePageTitle } from '../hooks/usePageTitle';
 
 export function AccountWithdrawalCompletePage() {
     usePageTitle('退会完了');
-
     return (
-        <div className="mx-auto flex min-h-[70vh] w-full max-w-[720px] items-center px-4 py-10 sm:px-6 lg:px-8">
-            <section className="w-full rounded-[32px] border border-white/10 bg-[#0f1722] p-8 text-center shadow-[0_24px_60px_rgba(2,6,23,0.24)] sm:p-10">
-                <div className="flex justify-center">
-                    <BrandMark inverse compact />
-                </div>
-
-                <div className="mt-8 space-y-4">
-                    <span className="inline-flex items-center rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs font-semibold tracking-wide text-slate-200">
-                        手続き完了
-                    </span>
-                    <h1 className="text-[2.2rem] font-semibold leading-[1.3] text-white sm:text-[2.8rem]">
-                        退会が完了しました
-                    </h1>
-                    <p className="text-sm leading-7 text-slate-300">
-                        ご利用ありがとうございました。必要になった場合は、あらためて新規登録からご利用ください。
-                    </p>
-                </div>
-
-                <div className="mt-8">
-                    <Link
-                        to="/"
-                        className="inline-flex min-h-11 items-center rounded-full bg-[#f3dec0] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#f7e7cd]"
-                    >
-                        トップに戻る
-                    </Link>
-                </div>
+        <main className="flex min-h-dvh items-center justify-center bg-[#f5f6f7] px-4 py-10 text-center text-sm text-[#17202b]">
+            <section className="w-full max-w-md rounded-2xl border border-slate-200 bg-white px-5 py-8 sm:p-8">
+                <BrandMark compact />
+                <span className="mx-auto mt-6 grid size-12 place-items-center rounded-full bg-emerald-50 text-emerald-800">
+                    <BookingIcon name="check" className="size-7" />
+                </span>
+                <h1 className="mt-4 text-xl font-bold">退会が完了しました</h1>
+                <p className="mt-3 leading-6 text-slate-600">
+                    ご利用ありがとうございました。
+                    <br />
+                    再びご利用の際は、新規登録をお願いします。
+                </p>
+                <Link className={actionButton + ' mt-6 bg-[#815721] text-white'} to="/">
+                    トップに戻る
+                </Link>
             </section>
-        </div>
+        </main>
     );
 }

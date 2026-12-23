@@ -1,282 +1,305 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { startTransition, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { BrandMark } from '../components/brand/BrandMark';
-import { LoadingScreen } from '../components/LoadingScreen';
+import { actionButton, card } from '../components/booking/BookingAction';
+import { BookingIcon } from '../components/booking/BookingIcon';
+import { DashboardListLayout, ListLoadError } from '../components/discovery/DashboardListLayout';
 import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
-import { useToastOnMessage } from '../hooks/useToastOnMessage';
-import { ApiError, apiRequest, unwrapData } from '../lib/api';
+import { formatRoleLabel } from '../lib/account';
+import { ApiError, apiRequest } from '../lib/api';
 import { formatCurrency } from '../lib/discovery';
 import { formatDateTime } from '../lib/therapist';
-import type {
-    AccountWithdrawalStatusRecord,
-    ApiEnvelope,
-} from '../lib/types';
+import type { AccountWithdrawalStatusRecord as Status, ApiEnvelope } from '../lib/types';
 
-type WithdrawalStep = 'select' | 'confirm';
+const secondary = actionButton + ' border border-slate-300 bg-white';
+const path = '/me/withdrawal';
 
-function blockerRoleLabel(role: 'user' | 'therapist'): string {
-    return role === 'therapist' ? 'タチキャストとしての予約' : '利用者としての予約';
+function canProceed(status: Status) {
+    return status.can_withdraw && !status.blocking_booking_count && !status.has_processing_payout_request;
+}
+
+function Restrictions({ status }: { status: Status }) {
+    const booking = status.next_blocking_booking;
+    const hasBalance = status.remaining_balance_amount > 0;
+    return (
+        <>
+            {!canProceed(status) && (
+                <section className={card + ' space-y-3'}>
+                    <h2 className="text-base font-bold">現在は退会できません</h2>
+                    {status.blocking_booking_count > 0 && (
+                        <div className="rounded-xl bg-rose-50 p-3 leading-6 text-rose-950">
+                            <p className="font-bold">未完了の予約が{status.blocking_booking_count}件あります</p>
+                            <p>すべての予約が終了してから手続きしてください。</p>
+                            {booking && (
+                                <Link
+                                    className="mt-2 flex min-h-11 items-center justify-between gap-2 font-semibold underline underline-offset-4"
+                                    to={'/' + booking.role + '/bookings/' + booking.public_id}
+                                >
+                                    <span>
+                                        {formatRoleLabel(booking.role)}としての予約
+                                        {booking.scheduled_start_at && (
+                                            <span className="block">{formatDateTime(booking.scheduled_start_at)}</span>
+                                        )}
+                                    </span>
+                                    <BookingIcon name="arrow" className="size-4" />
+                                </Link>
+                            )}
+                        </div>
+                    )}
+                    {status.has_processing_payout_request && (
+                        <div className="rounded-xl bg-rose-50 p-3 leading-6 text-rose-950">
+                            <p className="font-bold">出金処理中の申請があります</p>
+                            <p>出金処理の完了後に手続きしてください。</p>
+                        </div>
+                    )}
+                </section>
+            )}
+            {(hasBalance || status.has_processing_payout_request) && (
+                <section className="rounded-2xl border border-amber-200 bg-amber-50 px-4 pt-4 pb-1 text-amber-950">
+                    <h2 className="flex items-center gap-2 font-bold">
+                        <BookingIcon name="money" />
+                        タチキャストの残高
+                        <span className="ml-auto text-base tabular-nums">
+                            {formatCurrency(status.remaining_balance_amount)}
+                        </span>
+                    </h2>
+                    {hasBalance && (
+                        <p className="mt-2 leading-6">
+                            退会後は残高を出金できません。出金を希望する場合は、手続きが完了してから退会してください。
+                        </p>
+                    )}
+                    {status.balance.payout_requested_amount > 0 && !status.has_processing_payout_request && (
+                        <p className="mt-2 font-semibold">退会すると、処理前の出金申請は取り消されます。</p>
+                    )}
+                    <Link
+                        to="/therapist/balance"
+                        className="flex min-h-11 items-center justify-between font-bold underline underline-offset-4"
+                    >
+                        売上と出金を確認
+                        <BookingIcon name="arrow" className="size-4" />
+                    </Link>
+                </section>
+            )}
+        </>
+    );
 }
 
 export function AccountWithdrawalPage() {
+    usePageTitle('退会手続き');
     const navigate = useNavigate();
-    const { clearSession, token } = useAuth();
-    const [status, setStatus] = useState<AccountWithdrawalStatusRecord | null>(null);
-    const [selectedReasonCode, setSelectedReasonCode] = useState('');
-    const [step, setStep] = useState<WithdrawalStep>('select');
-    const [error, setError] = useState<string | null>(null);
-    const [isLoading, setIsLoading] = useState(true);
-    const [isSubmitting, setIsSubmitting] = useState(false);
-
-    usePageTitle('退会');
-    useToastOnMessage(error, 'error');
-
-    const loadStatus = useCallback(async () => {
-        if (!token) {
-            return;
-        }
-
-        const payload = await apiRequest<ApiEnvelope<AccountWithdrawalStatusRecord>>('/me/withdrawal', { token });
-        setStatus(unwrapData(payload));
-    }, [token]);
+    const { activeRole, clearSession, token } = useAuth();
+    const [status, setStatus] = useState<Status>();
+    const [reason, setReason] = useState('');
+    const [confirm, setConfirm] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const [failed, setFailed] = useState(false);
+    const [attempt, setAttempt] = useState(0);
+    const session = useRef<AbortController | null>(null);
+    const cast = activeRole === 'therapist';
+    const primary = actionButton + (cast ? ' bg-[#21664e] text-white' : ' bg-[#815721] text-white');
+    const selected = status?.reason_options.find((option) => option.code === reason);
 
     useEffect(() => {
-        let isMounted = true;
-
-        void loadStatus()
-            .catch((requestError: unknown) => {
-                if (!isMounted) {
-                    return;
-                }
-
-                const message = requestError instanceof ApiError ? requestError.message : '退会情報の取得に失敗しました。';
-                setError(message);
+        if (!token) return;
+        const controller = new AbortController();
+        const { signal } = controller;
+        session.current = controller;
+        setFailed(false);
+        setStatus(undefined);
+        setConfirm(false);
+        apiRequest<ApiEnvelope<Status>>(path, { token, signal })
+            .then(({ data }) => {
+                if (!signal.aborted) setStatus(data);
             })
-            .finally(() => {
-                if (isMounted) {
-                    setIsLoading(false);
-                }
+            .catch(() => {
+                if (!signal.aborted) setFailed(true);
             });
+        return () => controller.abort();
+    }, [token, attempt]);
 
-        return () => {
-            isMounted = false;
-        };
-    }, [loadStatus]);
-
-    const selectedReasonLabel = useMemo(() => {
-        return status?.reason_options.find((option) => option.code === selectedReasonCode)?.label ?? null;
-    }, [selectedReasonCode, status?.reason_options]);
-
-    const hasRemainingBalance = (status?.remaining_balance_amount ?? 0) > 0;
-
-    async function handleWithdraw() {
-        if (!token || !selectedReasonCode || isSubmitting) {
-            return;
-        }
-
-        setIsSubmitting(true);
-        setError(null);
-
-        try {
-            await apiRequest<{ message: string }>('/me/withdrawal', {
-                method: 'POST',
-                token,
-                body: {
-                    reason_code: selectedReasonCode,
-                },
-            });
-
-            clearSession();
-            navigate('/withdrawal/completed', { replace: true });
-        } catch (requestError) {
-            const message = requestError instanceof ApiError ? requestError.message : '退会処理に失敗しました。';
-            setError(message);
-            setStep('select');
-            await loadStatus().catch(() => undefined);
-        } finally {
-            setIsSubmitting(false);
-        }
+    function changeStep(next: boolean) {
+        setConfirm(next);
+        setError('');
+        window.scrollTo(0, 0);
     }
 
-    if (isLoading) {
-        return <LoadingScreen title="退会情報を確認中" message="進行中の予約や残高の状態を確認しています。" />;
+    async function withdraw() {
+        const signal = session.current?.signal;
+        if (!signal || signal.aborted || !token || busy || !confirm || !status || !selected || !canProceed(status))
+            return;
+        setBusy(true);
+        setError('');
+        try {
+            // Do not submit if the balance or eligibility changed while the user was reading.
+            const { data } = await apiRequest<ApiEnvelope<Status>>(path, { token, signal });
+            if (signal.aborted) return;
+            setStatus(data);
+            if (
+                !canProceed(data) ||
+                !data.reason_options.some((r) => r.code === reason && r.label === selected.label) ||
+                data.remaining_balance_amount !== status.remaining_balance_amount ||
+                data.balance.payout_requested_amount !== status.balance.payout_requested_amount
+            ) {
+                changeStep(false);
+                setError('退会に関する情報が変わりました。最新の内容をご確認ください。');
+                return;
+            }
+            await apiRequest(path, { method: 'POST', token, body: { reason_code: reason } });
+            if (signal.aborted) return;
+            // Leave the protected route in the same transition as clearing authentication.
+            startTransition(() => {
+                clearSession();
+                navigate('/withdrawal/completed', { replace: true });
+            });
+        } catch (err) {
+            if (signal.aborted) return;
+            changeStep(false);
+            if (err instanceof ApiError && err.status === 409) {
+                setError(err.message);
+                setAttempt((n) => n + 1);
+            } else {
+                setError('退会手続きの結果を確認できませんでした。通信状況とアカウントの状態をご確認ください。');
+            }
+        } finally {
+            if (!signal.aborted) setBusy(false);
+        }
     }
 
     return (
-        <div className="mx-auto w-full max-w-[920px] px-4 py-8 sm:px-6 lg:px-8">
-            <div className="space-y-8 rounded-[32px] border border-white/10 bg-[#0f1722] p-6 shadow-[0_24px_60px_rgba(2,6,23,0.24)] sm:p-8">
-                <div className="space-y-4">
-                    <div className="flex flex-wrap items-center gap-3 text-sm text-slate-300">
-                        <BrandMark inverse compact />
-                        <span className="text-slate-500">/</span>
-                        <Link to="/profile" className="transition hover:text-white">アカウント設定</Link>
-                        <span className="text-slate-500">/</span>
-                        <span>退会</span>
-                    </div>
-
-                    <div className="space-y-3">
-                        <span className="inline-flex items-center rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs font-semibold tracking-wide text-slate-200">
-                            アカウント手続き
-                        </span>
-                        <h1 className="text-[2.4rem] font-semibold leading-[1.3] text-white sm:text-[3rem]">
-                            退会
-                        </h1>
-                        <p className="text-sm leading-7 text-slate-300">
-                            退会すると、このアカウントを元に戻すことはできません。必要な確認を済ませてから、最後にご自身で確定してください。
-                        </p>
-                    </div>
-                </div>
-
-                {status?.blocking_booking_count ? (
-                    <section className="rounded-[24px] border border-rose-300/25 bg-rose-300/10 p-5 text-sm text-rose-100">
-                        <p className="text-base font-semibold text-white">予約が残っているため、いまは退会できません。</p>
-                        <p className="mt-2 leading-7">
-                            進行中または未完了の予約が {status.blocking_booking_count} 件あります。予約がすべて終了してから、もう一度手続きを進めてください。
-                        </p>
-                        {status.next_blocking_booking ? (
-                            <div className="mt-4 rounded-[18px] border border-white/10 bg-[#111923] px-4 py-4 text-slate-200">
-                                <p className="text-xs font-semibold tracking-wide text-slate-400">次に確認が必要な予約</p>
-                                <p className="mt-2 text-sm">
-                                    {blockerRoleLabel(status.next_blocking_booking.role)} / {formatDateTime(status.next_blocking_booking.scheduled_start_at)}
-                                </p>
-                            </div>
-                        ) : null}
-                    </section>
-                ) : null}
-
-                {status?.has_processing_payout_request ? (
-                    <section className="rounded-[24px] border border-rose-300/25 bg-rose-300/10 p-5 text-sm text-rose-100">
-                        <p className="text-base font-semibold text-white">出金処理中の申請があるため、いまは退会できません。</p>
-                        <p className="mt-2 leading-7">
-                            売上の出金処理が完了するまでは退会を受け付けられません。処理完了後にもう一度お試しください。
-                        </p>
-                    </section>
-                ) : null}
-
-                {hasRemainingBalance ? (
-                    <section className="rounded-[24px] border border-amber-300/25 bg-amber-300/10 p-5 text-sm text-amber-100">
-                        <p className="text-base font-semibold text-white">残高の注意</p>
-                        <p className="mt-2 leading-7">
-                            現在の残高 {formatCurrency(status?.remaining_balance_amount ?? 0)} は、退会すると引き落とせなくなります。
-                        </p>
-                    </section>
-                ) : null}
-
-                {step === 'select' ? (
-                    <section className="space-y-5 rounded-[28px] border border-white/10 bg-white/[0.04] p-6">
-                        <div className="space-y-2">
-                            <p className="text-xs font-semibold tracking-wide text-[#f3dec0]">退会理由</p>
-                            <h2 className="text-2xl font-semibold text-white">退会理由（選択式）</h2>
-                            <p className="text-sm leading-7 text-slate-300">
-                                今後の改善の参考にするため、もっとも近い理由を1つ選んでください。
-                            </p>
-                        </div>
-
-                        <div className="space-y-3">
-                            {status?.reason_options.map((option) => {
-                                const isChecked = selectedReasonCode === option.code;
-
-                                return (
-                                    <label
-                                        key={option.code}
-                                        className={`flex cursor-pointer items-start gap-3 rounded-[20px] border px-4 py-4 transition ${
-                                            isChecked
-                                                ? 'border-[#f3dec0]/70 bg-[#f3dec0]/10'
-                                                : 'border-white/10 bg-[#111923] hover:border-white/20'
-                                        }`}
-                                    >
-                                        <input
-                                            type="radio"
-                                            name="withdrawal_reason"
-                                            value={option.code}
-                                            checked={isChecked}
-                                            onChange={(event) => {
-                                                setSelectedReasonCode(event.target.value);
-                                                setError(null);
-                                            }}
-                                            className="mt-1 h-4 w-4 accent-[#f3dec0]"
-                                        />
-                                        <span className="text-sm font-medium text-white">{option.label}</span>
-                                    </label>
-                                );
-                            })}
-                        </div>
-
-                        <div className="flex flex-wrap gap-3 pt-2">
-                            <Link
-                                to="/profile"
-                                className="inline-flex min-h-11 items-center rounded-full border border-white/10 px-5 py-3 text-sm font-semibold text-slate-200 transition hover:border-white/20 hover:bg-white/5"
+        <DashboardListLayout
+            title="退会手続き"
+            role={cast ? 'therapist' : 'user'}
+            back={{ to: '/profile', label: '設定' }}
+        >
+            {error && (
+                <p role="alert" className="rounded-xl bg-rose-50 p-3 leading-6 text-rose-900">
+                    {error}
+                </p>
+            )}
+            {failed ? (
+                <ListLoadError retry={() => setAttempt((n) => n + 1)} />
+            ) : !status ? (
+                <p role="status" className="py-10 text-center">
+                    予約と出金の状況を確認中…
+                </p>
+            ) : (
+                <>
+                    <Restrictions status={status} />
+                    {!canProceed(status) ? (
+                        <>
+                            <button
+                                type="button"
+                                className={secondary}
+                                onClick={() => {
+                                    setError('');
+                                    setAttempt((n) => n + 1);
+                                }}
                             >
-                                アカウント設定へ戻る
+                                最新の状況を確認
+                            </button>
+                            <Link className={primary} to="/profile">
+                                アカウント設定に戻る
                             </Link>
-                            <button
-                                type="button"
-                                disabled={!selectedReasonCode || !status?.can_withdraw}
-                                onClick={() => {
-                                    if (!selectedReasonCode) {
-                                        setError('退会理由を選択してください。');
-                                        return;
-                                    }
-
-                                    setError(null);
-                                    setStep('confirm');
-                                }}
-                                className="inline-flex min-h-11 items-center rounded-full bg-[#f3dec0] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#f7e7cd] disabled:cursor-not-allowed disabled:opacity-50"
-                            >
-                                退会する
-                            </button>
-                        </div>
-                    </section>
-                ) : (
-                    <section className="space-y-5 rounded-[28px] border border-white/10 bg-white/[0.04] p-6">
-                        <div className="space-y-2">
-                            <p className="text-xs font-semibold tracking-wide text-[#f3dec0]">最終確認</p>
-                            <h2 className="text-2xl font-semibold text-white">この内容で退会しますか？</h2>
-                            <p className="text-sm leading-7 text-slate-300">
-                                退会したらアカウントを元に戻すことはできません。内容を確認してから最後のボタンを押してください。
-                            </p>
-                        </div>
-
-                        <div className="space-y-4 rounded-[24px] border border-white/10 bg-[#111923] p-5">
-                            <div>
-                                <p className="text-xs font-semibold tracking-wide text-slate-400">選択した退会理由</p>
-                                <p className="mt-2 text-sm font-medium text-white">{selectedReasonLabel ?? '未選択'}</p>
-                            </div>
-
-                            {hasRemainingBalance ? (
-                                <div className="rounded-[18px] border border-amber-300/20 bg-amber-300/10 px-4 py-4 text-sm text-amber-100">
-                                    退会すると、残高 {formatCurrency(status?.remaining_balance_amount ?? 0)} は引き落とせなくなります。
+                        </>
+                    ) : !confirm ? (
+                        <section className={card}>
+                            <fieldset className="min-w-0">
+                                <legend className="flex items-center gap-2 text-lg font-bold">
+                                    退会理由
+                                    <span className="text-xs font-semibold text-slate-600">1 / 2</span>
+                                </legend>
+                                <p className="mt-1 text-[13px] leading-6 text-slate-600">
+                                    最も近い理由を1つ選んでください。
+                                </p>
+                                <div className="my-4 space-y-2">
+                                    {status.reason_options.map((option) => (
+                                        <label
+                                            key={option.code}
+                                            className={
+                                                'flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border px-3 py-3 font-medium leading-5 ' +
+                                                (reason !== option.code
+                                                    ? 'border-slate-200'
+                                                    : cast
+                                                      ? 'border-[#21664e] bg-emerald-50'
+                                                      : 'border-[#815721] bg-[#fbf3e6]')
+                                            }
+                                        >
+                                            <input
+                                                name="withdrawal_reason"
+                                                type="radio"
+                                                checked={reason === option.code}
+                                                value={option.code}
+                                                onChange={() => {
+                                                    setReason(option.code);
+                                                    setError('');
+                                                }}
+                                                className={
+                                                    'size-5 shrink-0 ' +
+                                                    (cast ? 'accent-[#21664e]' : 'accent-[#815721]')
+                                                }
+                                            />
+                                            {option.label}
+                                        </label>
+                                    ))}
                                 </div>
-                            ) : null}
-
-                            <div className="rounded-[18px] border border-rose-300/20 bg-rose-300/10 px-4 py-4 text-sm text-rose-100">
-                                この操作は取り消せません。退会後はログインできなくなります。
+                            </fieldset>
+                            <button
+                                className={primary}
+                                type="button"
+                                disabled={!selected}
+                                onClick={() => changeStep(true)}
+                            >
+                                確認画面へ進む
+                            </button>
+                            <p className="mt-2 text-center text-xs text-slate-600">この時点では退会は確定しません。</p>
+                        </section>
+                    ) : (
+                        <section className={card + ' space-y-4'}>
+                            <h2 className="flex items-center gap-2 text-lg font-bold">
+                                退会の最終確認<span className="text-xs text-slate-600">2 / 2</span>
+                            </h2>
+                            <div className="rounded-xl bg-slate-50 p-3">
+                                <p className="text-xs font-semibold text-slate-600">選択した退会理由</p>
+                                <p className="mt-1 font-semibold">{selected?.label}</p>
                             </div>
-                        </div>
-
-                        <div className="flex flex-wrap gap-3 pt-2">
+                            <div className="rounded-xl bg-rose-50 p-4 leading-6 text-rose-950">
+                                <p className="font-bold">退会は取り消せません。</p>
+                                <p className="mt-1">このアカウントのすべてのモードでログインできなくなります。</p>
+                                {status.remaining_balance_amount > 0 && (
+                                    <p className="mt-1 font-bold">
+                                        残高 {formatCurrency(status.remaining_balance_amount)} は出金できなくなります。
+                                    </p>
+                                )}
+                            </div>
                             <button
                                 type="button"
-                                onClick={() => setStep('select')}
-                                className="inline-flex min-h-11 items-center rounded-full border border-white/10 px-5 py-3 text-sm font-semibold text-slate-200 transition hover:border-white/20 hover:bg-white/5"
+                                className={secondary}
+                                onClick={() => changeStep(false)}
+                                disabled={busy}
                             >
-                                戻る
+                                理由の選択に戻る
                             </button>
                             <button
                                 type="button"
-                                disabled={isSubmitting}
-                                onClick={() => {
-                                    void handleWithdraw();
-                                }}
-                                className="inline-flex min-h-11 items-center rounded-full bg-[#e7a7a7] px-5 py-3 text-sm font-semibold text-[#2b1414] transition hover:bg-[#ebb6b6] disabled:cursor-not-allowed disabled:opacity-60"
+                                className={actionButton + ' bg-rose-700 text-white'}
+                                disabled={busy || !selected}
+                                onClick={withdraw}
                             >
-                                {isSubmitting ? '退会処理中...' : '本当に退会する'}
+                                {busy ? '処理中…' : '退会を確定する'}
                             </button>
-                        </div>
-                    </section>
-                )}
-            </div>
-        </div>
+                        </section>
+                    )}
+                    {canProceed(status) && !busy && (
+                        <Link
+                            to="/profile"
+                            className="flex min-h-11 items-center justify-center font-semibold underline underline-offset-4"
+                        >
+                            退会せずに設定に戻る
+                        </Link>
+                    )}
+                </>
+            )}
+        </DashboardListLayout>
     );
 }
