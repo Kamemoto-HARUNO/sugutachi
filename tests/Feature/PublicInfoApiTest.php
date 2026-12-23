@@ -250,6 +250,30 @@ class PublicInfoApiTest extends TestCase
         ]);
     }
 
+    public function test_contact_retry_reuses_receipt_and_does_not_notify_twice(): void
+    {
+        $admin = Account::factory()->create();
+        $admin->roleAssignments()->create(['role' => 'admin', 'status' => 'active', 'granted_at' => now()]);
+        $body = [
+            'submission_id' => (string) \Illuminate\Support\Str::uuid(),
+            'name' => 'ゲスト',
+            'email' => 'guest@example.com',
+            'category' => 'booking',
+            'message' => '予約日時について質問があります。',
+        ];
+
+        $id = $this->postJson('/api/contact', $body)->assertCreated()->json('data.public_id');
+        $this->postJson('/api/contact', $body)->assertOk()->assertJsonPath('data.public_id', $id);
+        $this->postJson('/api/contact', ['category' => 'payment'] + $body)->assertConflict();
+        $this->postJson('/api/contact', ['submission_id' => 'invalid'] + $body)->assertUnprocessable();
+        $this->assertDatabaseCount('contact_inquiries', 1);
+        $this->assertSame(1, AppNotification::where('account_id', $admin->id)
+            ->where('notification_type', 'contact_inquiry_received')->where('channel', 'in_app')->count());
+
+        $body['submission_id'] = (string) \Illuminate\Support\Str::uuid();
+        $this->assertNotSame($id, $this->postJson('/api/contact', $body)->assertCreated()->json('data.public_id'));
+    }
+
     public function test_authenticated_user_is_directed_to_support_center_instead_of_contact_form(): void
     {
         $account = Account::factory()->create([

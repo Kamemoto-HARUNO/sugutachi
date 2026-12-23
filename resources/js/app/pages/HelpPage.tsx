@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useLayoutEffect } from 'react';
+import type { HelpContext } from '../layouts/SupportLayout';
+import { Link, useOutletContext } from 'react-router-dom';
 import { BookingIcon } from '../components/booking/BookingIcon';
 import { ListLoadError } from '../components/discovery/DashboardListLayout';
 import { usePageTitle } from '../hooks/usePageTitle';
@@ -29,8 +30,19 @@ function contactPath(category: string) {
 export function HelpPage() {
     usePageTitle('ヘルプ');
     const { data: faqs, failed, retry } = useSupportInfo('/help/faqs');
-    const [query, setQuery] = useState('');
-    const [category, setCategory] = useState('');
+    const { filters, setFilters, scroll } = useOutletContext<HelpContext>();
+    const { query, category, open } = filters;
+
+    // Restore after the FAQ list has loaded, when answers have their final height.
+    useLayoutEffect(() => {
+        if (!faqs) return;
+        if (scroll.current) window.scrollTo(0, scroll.current);
+        const remember = () => {
+            scroll.current = window.scrollY;
+        };
+        window.addEventListener('scroll', remember, { passive: true });
+        return () => window.removeEventListener('scroll', remember);
+    }, [faqs, scroll]);
     const terms = normalize(query).split(/\s+/).filter(Boolean);
     const groups = [...categories];
     for (const faq of faqs ?? []) {
@@ -62,7 +74,7 @@ export function HelpPage() {
                     <input
                         type="search"
                         value={query}
-                        onChange={(e) => setQuery(e.target.value)}
+                        onChange={(e) => setFilters({ ...filters, query: e.target.value })}
                         aria-label="よくある質問を検索"
                         placeholder="予約、本人確認などで検索"
                         className="min-h-11 min-w-0 grow text-base outline-none placeholder:text-sm placeholder:text-slate-500 @max-[16rem]:placeholder:text-[13px]"
@@ -107,7 +119,7 @@ export function HelpPage() {
                                 key={value}
                                 type="button"
                                 aria-pressed={value === category}
-                                onClick={() => setCategory(value)}
+                                onClick={() => setFilters({ ...filters, category: value })}
                                 className="min-h-11 rounded-full border border-slate-200 bg-white px-1 text-[13px] font-semibold hover:border-slate-400 aria-pressed:border-[#17202b] aria-pressed:bg-[#17202b] aria-pressed:text-white"
                             >
                                 {label}
@@ -127,8 +139,7 @@ export function HelpPage() {
                                 type="button"
                                 className="mt-2 min-h-11 font-semibold text-[#815721] underline underline-offset-4"
                                 onClick={() => {
-                                    setCategory('');
-                                    setQuery('');
+                                    setFilters({ category: '', query: '', open: [] });
                                 }}
                             >
                                 検索と絞り込みを解除
@@ -140,7 +151,20 @@ export function HelpPage() {
                             <h2 className="mb-2 px-1 pt-1 text-base font-bold">{group.label}</h2>
                             <div className="divide-y divide-slate-200 rounded-2xl border border-slate-200 bg-white">
                                 {group.items.map((faq) => (
-                                    <Question key={faq.id} faq={faq} />
+                                    <Question
+                                        key={faq.id}
+                                        faq={faq}
+                                        terms={terms}
+                                        open={open.includes(faq.id)}
+                                        toggle={() =>
+                                            setFilters((prev) => ({
+                                                ...prev,
+                                                open: prev.open.includes(faq.id)
+                                                    ? prev.open.filter((id) => id !== faq.id)
+                                                    : [...prev.open, faq.id],
+                                            }))
+                                        }
+                                    />
                                 ))}
                             </div>
                         </section>
@@ -161,14 +185,54 @@ export function HelpPage() {
     );
 }
 
-function Question({ faq }: { faq: HelpFaqItem }) {
+function answerExcerpt(faq: HelpFaqItem, terms: string[]) {
+    if (!terms.length) return null;
+    const question = normalize(faq.question);
+    const answer = faq.answer.normalize('NFKC');
+    const normalized = normalize(answer);
+    const term = terms.find((word) => !question.includes(word) && normalized.includes(word));
+    if (!term) return null;
+    const index = normalized.indexOf(term);
+    const start = Math.max(0, index - 8);
+    const end = index + term.length;
     return (
-        <details className="group">
-            <summary className="flex min-h-14 cursor-pointer list-none items-center gap-[12px] rounded-xl px-[16px] py-3 @max-[16rem]:gap-[6px] @max-[16rem]:px-[10px] font-semibold leading-6 hover:bg-slate-50 sm:px-5 [&::-webkit-details-marker]:hidden">
+        <span className="mt-1 block text-[13px] font-normal leading-5 text-slate-600 group-open:hidden">
+            {start > 0 && '…'}
+            {answer.slice(start, index)}
+            <mark className="rounded-sm bg-[#fae5b7] font-semibold text-[#633d0b]">{answer.slice(index, end)}</mark>
+            {answer.slice(end, end + 14)}
+            {end + 14 < answer.length && '…'}
+        </span>
+    );
+}
+
+function Question({
+    faq,
+    terms,
+    open,
+    toggle,
+}: {
+    faq: HelpFaqItem;
+    terms: string[];
+    open: boolean;
+    toggle: () => void;
+}) {
+    return (
+        <details open={open} className="group">
+            <summary
+                onClick={(event) => {
+                    event.preventDefault();
+                    toggle();
+                }}
+                className="flex min-h-14 cursor-pointer list-none items-center gap-[12px] rounded-xl px-[16px] py-3 @max-[16rem]:gap-[6px] @max-[16rem]:px-[10px] font-semibold leading-6 hover:bg-slate-50 sm:px-5 [&::-webkit-details-marker]:hidden"
+            >
                 <span aria-hidden="true" className="self-start text-base font-bold @max-[16rem]:hidden text-[#946320]">
                     Q
                 </span>
-                <span className="grow">{faq.question}</span>
+                <span className="grow">
+                    {faq.question}
+                    {answerExcerpt(faq, terms)}
+                </span>
                 <BookingIcon name="arrow" className="size-[16px] rotate-90 text-slate-600 group-open:-rotate-90" />
             </summary>
             <div className="px-4 pb-2 pl-10 text-slate-700 @max-[16rem]:px-[12px] sm:px-5 sm:pl-11">

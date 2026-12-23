@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { FormSelect } from '../components/FormSelect';
 import { BookingIcon } from '../components/booking/BookingIcon';
@@ -7,11 +7,8 @@ import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useSupportInfo } from '../hooks/useSupportInfo';
 import { formatRoleLabel } from '../lib/account';
-import { trackContactSubmitComplete } from '../lib/analytics';
-import { apiRequest, getFieldError } from '../lib/api';
-import { emailError, requestMessage, useFormErrors, type FieldErrors } from '../lib/authForm';
+import { useGuestInquiry } from '../lib/guestInquiry';
 import { inquiryCategory, inquiryOptions } from '../lib/supportTickets';
-import type { ApiEnvelope, ContactInquirySubmissionRecord } from '../lib/types';
 
 const button =
     'flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-[#17202b] px-[16px] @max-[18rem]:px-1 py-3 text-center font-bold text-white hover:bg-slate-700 disabled:opacity-60';
@@ -45,7 +42,7 @@ export function ContactPage() {
                     </section>
                 )
             ) : (
-                <GuestContact initialCategory={category ?? 'service'} />
+                <GuestContact initialCategory={category} />
             )}
         </div>
     );
@@ -106,17 +103,16 @@ function MemberContact({ role, category }: { role: 'user' | 'therapist'; categor
     );
 }
 
-function GuestContact({ initialCategory }: { initialCategory: string }) {
+function GuestContact({ initialCategory }: { initialCategory?: string }) {
     const { data, failed, retry } = useSupportInfo('/service-meta');
-    const [category, setCategory] = useState(initialCategory);
-    const [name, setName] = useState('');
-    const [email, setEmail] = useState('');
-    const [message, setMessage] = useState('');
-    const [receipt, setReceipt] = useState<ContactInquirySubmissionRecord>();
-    const [sending, setSending] = useState(false);
-    const pending = useRef(false);
+    const { category, name, email, message, receipt, sending, errors, validation, edit, submit, startAnother } =
+        useGuestInquiry(initialCategory);
     const confirmation = useRef<HTMLHeadingElement>(null);
-    const { errors, clearError, showErrors } = useFormErrors();
+    const form = useRef<HTMLFormElement>(null);
+    useEffect(() => {
+        if (!data || sending || !validation) return;
+        form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+    }, [data, sending, validation]);
     const length = [...message.trim()].length;
     const login = '/login?return_to=' + encodeURIComponent('/contact?category=' + category);
 
@@ -126,48 +122,6 @@ function GuestContact({ initialCategory }: { initialCategory: string }) {
             window.scrollTo(0, 0);
         }
     }, [receipt]);
-
-    async function submit(event: FormEvent<HTMLFormElement>) {
-        event.preventDefault();
-        if (pending.current || receipt || !data?.contact.form_enabled) return;
-        const invalid: FieldErrors = {};
-        if (!name.trim()) invalid.name = 'お名前を入力してください。';
-        const emailIssue = emailError(email.trim());
-        if (emailIssue) invalid.email = emailIssue;
-        if (length < 10 || length > 5000) invalid.message = 'お問い合わせ内容は10〜5,000文字で入力してください。';
-        if (Object.keys(invalid).length) {
-            showErrors(invalid);
-            return;
-        }
-        pending.current = true;
-        setSending(true);
-        showErrors({});
-        try {
-            const { data: record } = await apiRequest<ApiEnvelope<ContactInquirySubmissionRecord>>('/contact', {
-                method: 'POST',
-                body: { name: name.trim(), email: email.trim(), category, message: message.trim() },
-            });
-            if (!record?.public_id) throw new Error();
-            setReceipt(record);
-            setName('');
-            setMessage('');
-            trackContactSubmitComplete({ inquiry_id: record.public_id, category, is_logged_in: false });
-        } catch (error) {
-            const issues: FieldErrors = {};
-            for (const key of ['name', 'email', 'message']) {
-                const issue = getFieldError(error, key);
-                if (issue) issues[key] = issue;
-            }
-            if (!Object.keys(issues).length)
-                issues.form =
-                    getFieldError(error, 'category') ??
-                    requestMessage(error, '送信結果を確認できませんでした。通信状況をご確認ください。');
-            showErrors(issues);
-        } finally {
-            pending.current = false;
-            setSending(false);
-        }
-    }
 
     if (receipt)
         return (
@@ -199,11 +153,7 @@ function GuestContact({ initialCategory }: { initialCategory: string }) {
                 <button
                     type="button"
                     className="min-h-11 w-full font-semibold underline underline-offset-4"
-                    onClick={() => {
-                        setReceipt(undefined);
-                        setEmail('');
-                        setCategory(initialCategory);
-                    }}
+                    onClick={startAnother}
                 >
                     別の問い合わせをする
                 </button>
@@ -220,7 +170,9 @@ function GuestContact({ initialCategory }: { initialCategory: string }) {
                 <span className="grow text-balance">ログインしてチャットで相談</span>
                 <BookingIcon name="arrow" className="size-[16px]" />
             </Link>
-            {failed ? (
+            {sending && !data ? (
+                <p role="status">送信中…</p>
+            ) : failed ? (
                 <ListLoadError retry={retry} />
             ) : !data ? (
                 <p role="status" className="py-6 text-center">
@@ -239,7 +191,15 @@ function GuestContact({ initialCategory }: { initialCategory: string }) {
                     )}
                 </section>
             ) : (
-                <form onSubmit={submit} noValidate className={panel}>
+                <form
+                    ref={form}
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        void submit();
+                    }}
+                    noValidate
+                    className={panel}
+                >
                     <h2 className="text-base font-bold">メールで問い合わせる</h2>
                     <p className="mt-1 text-[13px] text-slate-600">すべての項目を入力してください。</p>
                     <fieldset className="mt-4 min-w-0 space-y-4 text-[13px] font-semibold" disabled={sending}>
@@ -247,10 +207,7 @@ function GuestContact({ initialCategory }: { initialCategory: string }) {
                             label="お問い合わせの種類"
                             value={category}
                             options={inquiryOptions}
-                            onChange={(value) => {
-                                setCategory(value);
-                                clearError('category');
-                            }}
+                            onChange={(value) => edit('category', value)}
                         />
                         <label className="block">
                             お名前
@@ -261,10 +218,7 @@ function GuestContact({ initialCategory }: { initialCategory: string }) {
                                 className={field}
                                 maxLength={120}
                                 value={name}
-                                onChange={(e) => {
-                                    setName(e.target.value);
-                                    clearError('name');
-                                }}
+                                onChange={(e) => edit('name', e.target.value)}
                                 aria-invalid={!!errors.name}
                                 aria-describedby={errors.name ? 'name-error' : undefined}
                             />
@@ -285,10 +239,7 @@ function GuestContact({ initialCategory }: { initialCategory: string }) {
                                 maxLength={255}
                                 placeholder="name@example.com"
                                 value={email}
-                                onChange={(e) => {
-                                    setEmail(e.target.value);
-                                    clearError('email');
-                                }}
+                                onChange={(e) => edit('email', e.target.value)}
                                 aria-invalid={!!errors.email}
                                 aria-describedby={errors.email ? 'email-error' : undefined}
                             />
@@ -308,10 +259,7 @@ function GuestContact({ initialCategory }: { initialCategory: string }) {
                                 rows={4}
                                 placeholder="お困りの内容や発生日時、予約番号などをご記入ください。"
                                 value={message}
-                                onChange={(e) => {
-                                    setMessage(e.target.value);
-                                    clearError('message');
-                                }}
+                                onChange={(e) => edit('message', e.target.value)}
                                 aria-invalid={!!errors.message}
                                 aria-describedby={errors.message ? 'length message-error' : 'length'}
                             />

@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { ApiError, apiRequest, getFieldError } from '../lib/api';
 import type { MessageRole } from '../lib/directMessages';
 import { inquiryCategory, inquiryOptions, notifySupportTicketsChanged } from '../lib/supportTickets';
 import type { ApiEnvelope, SupportTicketRecord } from '../lib/types';
-import { useSupportDraft } from '../lib/supportDrafts';
+import { newInquiryDrafts, useSupportDraft } from '../lib/supportDrafts';
 import { ConversationHeader } from '../components/messages/ConversationHeader';
 import { SupportMark } from '../components/support/SupportInbox';
 import { FormSelect } from '../components/FormSelect';
@@ -14,10 +14,12 @@ import { SupportThread } from '../components/support/SupportThread';
 
 export function SupportTicketPage({ role }: { role?: MessageRole }) {
     const { publicId = '' } = useParams();
+    const location = useLocation();
     const { account, token } = useAuth();
     usePageTitle('運営サポート');
     if (!token || !account) return null;
-    if (role && publicId === 'new') return <NewTicket role={role} token={token} accountId={account.public_id} />;
+    if (role && publicId === 'new')
+        return <NewTicket key={location.key} role={role} token={token} accountId={account.public_id} />;
     return <TicketLoader key={publicId} id={publicId} token={token} role={role} />;
 }
 
@@ -72,7 +74,70 @@ const field =
 function NewTicket({ role, token, accountId }: { role: MessageRole; token: string; accountId: string }) {
     const [params] = useSearchParams();
     const category = inquiryCategory(params.get('category'));
-    const { draft, change, reset } = useSupportDraft(accountId, role, 'new', category);
+    const [choices] = useState(() => newInquiryDrafts(accountId, role));
+    const [slot, setSlot] = useState(() => {
+        if (!choices.length) return 'new:' + crypto.randomUUID();
+        if (choices.length === 1 && (!category || choices[0].category === category)) return choices[0].id;
+        return null;
+    });
+    return (
+        <div className="flex h-full flex-col">
+            <ConversationHeader newInquiry name="新規問い合わせ" role={role} kind="support" avatar={<SupportMark />}>
+                <Link className="block p-3" to="/help">
+                    よくある質問
+                </Link>
+            </ConversationHeader>
+            {slot ? (
+                <TicketForm role={role} accountId={accountId} token={token} slot={slot} category={category} />
+            ) : (
+                <div className="min-h-0 flex-1 overflow-y-auto p-4">
+                    <section className="mx-auto max-w-xl space-y-4 text-sm">
+                        <h2 className="text-base font-bold">書きかけの相談があります</h2>
+                        <p className="leading-6 text-slate-600">新しく相談しても、下書きはこのタブに残ります。</p>
+                        <button
+                            type="button"
+                            className="min-h-12 w-full rounded-full bg-[#17202b] px-4 py-3 font-bold text-white"
+                            onClick={() => setSlot('new:' + crypto.randomUUID())}
+                        >
+                            {category ? inquiryOptions[category] + 'で新しく相談する' : '新しく相談する'}
+                        </button>
+                        <h3 className="font-bold">下書きの続きを書く</h3>
+                        {choices.map((choice) => (
+                            <button
+                                type="button"
+                                key={choice.id}
+                                onClick={() => setSlot(choice.id)}
+                                className="block min-h-12 w-full rounded-2xl border border-slate-300 p-4 text-left font-bold hover:bg-slate-50"
+                            >
+                                <span className="mb-1 block text-[13px] text-[#815721]">
+                                    {inquiryOptions[choice.category]}
+                                </span>
+                                <span className="line-clamp-2 [overflow-wrap:anywhere]">
+                                    {choice.title.trim() || '件名未入力'}
+                                </span>
+                            </button>
+                        ))}
+                    </section>
+                </div>
+            )}
+        </div>
+    );
+}
+
+function TicketForm({
+    role,
+    accountId,
+    token,
+    slot,
+    category,
+}: {
+    role: MessageRole;
+    accountId: string;
+    token: string;
+    slot: string;
+    category?: string;
+}) {
+    const { draft, change, reset } = useSupportDraft(accountId, role, slot, category);
     const navigate = useNavigate();
     const mounted = useRef(false);
     useEffect(() => {
@@ -114,63 +179,56 @@ function NewTicket({ role, token, accountId }: { role: MessageRole; token: strin
         }
     }
     return (
-        <div className="flex h-full flex-col">
-            <ConversationHeader name="新規問い合わせ" role={role} kind="support" avatar={<SupportMark />}>
-                <Link className="block p-3" to="/help">
-                    よくある質問
-                </Link>
-            </ConversationHeader>
-            <form onSubmit={submit} className="min-h-0 flex-1 overflow-y-auto px-5 py-4 text-sm">
-                <fieldset className="mx-auto max-w-xl space-y-4" disabled={!!draft.busy}>
-                    <p className="rounded-xl bg-[#faf5ee] p-3 text-[#745326]">
-                        {role === 'user' ? '利用者' : 'タチキャスト'}として運営に送信します。
-                    </p>
-                    <FormSelect
-                        label="問い合わせの種類"
-                        value={draft.category}
-                        options={inquiryOptions}
-                        onChange={(value) => change({ category: value })}
+        <form onSubmit={submit} className="min-h-0 flex-1 overflow-y-auto px-5 py-4 text-sm">
+            <fieldset className="mx-auto max-w-xl space-y-4" disabled={!!draft.busy}>
+                <p className="rounded-xl bg-[#faf5ee] p-3 text-[#745326]">
+                    {role === 'user' ? '利用者' : 'タチキャスト'}として運営に送信します。
+                </p>
+                <FormSelect
+                    label="問い合わせの種類"
+                    value={draft.category}
+                    options={inquiryOptions}
+                    onChange={(value) => change({ category: value })}
+                />
+                <label className="block font-bold">
+                    件名
+                    <input
+                        className={field}
+                        required
+                        maxLength={160}
+                        placeholder="例：予約日時の変更について"
+                        value={draft.title}
+                        onChange={(e) => change({ title: e.target.value })}
                     />
-                    <label className="block font-bold">
-                        件名
-                        <input
-                            className={field}
-                            required
-                            maxLength={160}
-                            placeholder="例：予約日時の変更について"
-                            value={draft.title}
-                            onChange={(e) => change({ title: e.target.value })}
-                        />
-                    </label>
-                    <label className="block font-bold">
-                        お問い合わせ内容
-                        <textarea
-                            className={field}
-                            rows={6}
-                            minLength={2}
-                            maxLength={5000}
-                            required
-                            placeholder="2文字以上で入力してください"
-                            value={draft.body}
-                            onChange={(e) => change({ body: e.target.value })}
-                        />
-                    </label>
-                    <p className="text-xs text-slate-600">
-                        画像は送信後の会話で添付できます。<span className="float-right">{draft.body.length}/5000</span>
+                </label>
+                <label className="block font-bold">
+                    お問い合わせ内容
+                    <textarea
+                        className={field}
+                        rows={6}
+                        minLength={2}
+                        maxLength={5000}
+                        required
+                        placeholder="2文字以上で入力してください"
+                        value={draft.body}
+                        onChange={(e) => change({ body: e.target.value })}
+                    />
+                </label>
+                <p className="text-xs text-slate-600">
+                    画像は送信後の会話で添付できます。<span className="float-right">{draft.body.length}/5000</span>
+                </p>
+                {draft.error && (
+                    <p role="alert" className="text-red-700">
+                        {draft.error}
                     </p>
-                    {draft.error && (
-                        <p role="alert" className="text-red-700">
-                            {draft.error}
-                        </p>
-                    )}
-                    <button
-                        className="min-h-12 w-full rounded-full bg-[#17202b] font-bold text-white disabled:opacity-50"
-                        disabled={!draft.title.trim() || draft.body.trim().length < 2}
-                    >
-                        {draft.busy ? '送信中…' : '運営に送信する'}
-                    </button>
-                </fieldset>
-            </form>
-        </div>
+                )}
+                <button
+                    className="min-h-12 w-full rounded-full bg-[#17202b] font-bold text-white disabled:opacity-50"
+                    disabled={!draft.title.trim() || draft.body.trim().length < 2}
+                >
+                    {draft.busy ? '送信中…' : '運営に送信する'}
+                </button>
+            </fieldset>
+        </form>
     );
 }

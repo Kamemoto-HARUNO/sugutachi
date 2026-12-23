@@ -1,3 +1,5 @@
+import { useState, useRef, type MutableRefObject } from 'react';
+import { useGuestInquiry } from '../lib/guestInquiry';
 import { Link, Outlet, useMatch, useSearchParams } from 'react-router-dom';
 import { BrandMark } from '../components/brand/BrandMark';
 import { BookingIcon } from '../components/booking/BookingIcon';
@@ -6,11 +8,27 @@ import { getMyPageEntryPath } from '../lib/account';
 import { inquiryCategory } from '../lib/supportTickets';
 import { publicNavItems } from '../lib/navigation';
 
+export type HelpState = {
+    query: string;
+    category: string;
+    open: string[];
+};
+export type HelpContext = {
+    filters: HelpState;
+    setFilters: React.Dispatch<React.SetStateAction<HelpState>>;
+    scroll: MutableRefObject<number>;
+};
+
 export function SupportLayout() {
     const { account, activeRole, isAuthenticated } = useAuth();
     const help = useMatch('/help');
     const [params] = useSearchParams();
-    const category = inquiryCategory(params.get('category'));
+    const [filters, setFilters] = useState<HelpState>({ query: '', category: '', open: [] });
+    const scroll = useRef(0);
+    const requested = inquiryCategory(params.get('category'));
+    const guest = useGuestInquiry(requested);
+    const category = isAuthenticated ? requested : guest.category;
+    const contact = inquiryCategory(filters.category);
     const returnTo = encodeURIComponent(help ? '/help' : '/contact' + (category ? '?category=' + category : ''));
 
     return (
@@ -19,7 +37,7 @@ export function SupportLayout() {
                 <div className="mx-auto flex min-h-[60px] max-w-5xl items-center justify-between gap-2 px-4 @max-[18rem]:px-[12px] sm:min-h-17 sm:px-8">
                     <BrandMark compact />
                     <Link
-                        to={help ? '/contact' : '/help'}
+                        to={help ? (contact ? '/contact?category=' + contact : '/contact') : '/help'}
                         className="flex min-h-[44px] items-center gap-1.5 @max-[18rem]:text-[18px] font-semibold text-slate-700 hover:underline"
                     >
                         <BookingIcon name={help ? 'support' : 'back'} className="size-5 @max-[18rem]:hidden" />
@@ -28,7 +46,7 @@ export function SupportLayout() {
                 </div>
             </header>
             <main className="mx-auto max-w-2xl px-[12px] pt-4 sm:px-6 sm:pt-8">
-                <Outlet />
+                <Outlet context={{ filters, setFilters, scroll } satisfies HelpContext} />
             </main>
             <footer className="mx-auto max-w-2xl px-4 pt-4 pb-8 text-center text-slate-600">
                 <div className="flex flex-wrap justify-center gap-x-6 font-semibold">

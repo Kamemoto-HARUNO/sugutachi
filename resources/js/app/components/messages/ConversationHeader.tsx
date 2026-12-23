@@ -11,6 +11,7 @@ export function ConversationHeader({
     avatar,
     kind,
     subtitle,
+    newInquiry = false,
     profileUrl,
     children,
 }: {
@@ -21,6 +22,7 @@ export function ConversationHeader({
     avatar?: ReactNode;
     kind: 'dm' | 'bookings' | 'support';
     subtitle?: string;
+    newInquiry?: boolean;
     profileUrl?: string | null;
     children: ReactNode;
 }) {
@@ -67,7 +69,7 @@ export function ConversationHeader({
     }, [open]);
     const identity = (
         <>
-            {avatar ?? (
+            {newInquiry ? <span className="hidden @min-[21rem]:contents">{avatar}</span> : avatar ?? (
                 <span
                     aria-hidden="true"
                     className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#f3e5d1] font-semibold text-[#6f4b26]"
@@ -77,10 +79,10 @@ export function ConversationHeader({
             )}
             <div className="min-w-0 flex-1">
                 <h1 className="flex items-center gap-2 text-base font-bold">
-                    <span className="truncate">{name}</span>
+                    <span className={newInquiry ? 'text-balance leading-tight @max-[16rem]:text-[20px]' : 'truncate'}>{name}</span>
                     {blockedByMe && <BlockedBadge />}
                 </h1>
-                <p className="truncate text-xs text-slate-500">
+                <p className={'truncate text-xs text-slate-500' + (newInquiry ? ' @max-[18rem]:hidden' : '')}>
                     {kind === 'support' ? '運営サポート' : (
                         <>{role === 'user' ? '利用者' : 'タチキャスト'}として・{kind === 'dm' ? 'DM' : '予約の連絡'}</>
                     )}
@@ -90,8 +92,8 @@ export function ConversationHeader({
         </>
     );
     return (
-        <div className="relative z-20 shrink-0 border-b border-slate-200 bg-white">
-            <header className="flex min-h-[76px] items-center gap-3 px-3 py-2 sm:px-5">
+        <div className={'relative z-20 shrink-0 border-b border-slate-200 bg-white' + (newInquiry ? ' @container' : '')}>
+            <header className={'flex min-h-[76px] items-center gap-3 px-3 py-2 sm:px-5' + (newInquiry ? ' @max-[21rem]:gap-[6px] @max-[21rem]:px-[8px] @max-[21rem]:[&>button]:size-[44px] @max-[21rem]:[&>a]:size-[44px]' : '')}>
                 <Link
                     to={`/${role}/messages?tab=${kind}`}
                     aria-label="メッセージ一覧に戻る"

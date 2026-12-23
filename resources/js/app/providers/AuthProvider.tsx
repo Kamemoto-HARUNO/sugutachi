@@ -1,3 +1,4 @@
+import { clearGuestInquiry } from '../lib/guestInquiry';
 import { clearSupportDrafts } from '../lib/supportDrafts';
 import {clearDirectMessageDrafts} from '../lib/directMessageDrafts';
 import {
@@ -94,6 +95,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
         setAddingRole(null);
         clearDirectMessageDrafts();
         clearSupportDrafts();
+        clearGuestInquiry();
         setToken(null);
         setAccount(null);
         setActiveRole(null);
@@ -152,6 +154,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
 
     const applySession = useCallback(
         (nextToken: string, nextAccount: Account, preferredRole?: RoleName | null) => {
+            clearGuestInquiry();
             const resolvedRole = resolveRole(nextAccount, preferredRole);
 
             activeSession.current = { token: nextToken, accountId: nextAccount.public_id };
