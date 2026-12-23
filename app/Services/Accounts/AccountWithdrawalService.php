@@ -29,14 +29,15 @@ class AccountWithdrawalService
      *     next_blocking_booking: array{public_id: string, role: string, status: string, scheduled_start_at: string|null}|null,
      *     has_processing_payout_request: bool,
      *     remaining_balance_amount: int,
-     *     balance: array{pending_amount: int, available_amount: int, payout_requested_amount: int, held_amount: int}
+     *     balance: array{pending_amount: int, available_amount: int, payout_requested_amount: int, held_amount: int, cancelable_payout_count: int, cancelable_payout_amount: int}
      * }
      */
     public function summary(Account $account): array
     {
         $nextBlockingBooking = $this->nextBlockingBooking($account);
-        $balance = $this->balanceSummary($account);
-        $hasProcessingPayoutRequest = $this->hasProcessingPayoutRequest($account);
+        $payouts = $this->openPayouts($account);
+        $balance = $this->balanceSummary($account, $payouts);
+        $hasProcessingPayoutRequest = $payouts->contains('status', PayoutRequest::STATUS_PROCESSING);
 
         return [
             'can_withdraw' => $nextBlockingBooking === null && ! $hasProcessingPayoutRequest,
@@ -67,14 +68,11 @@ class AccountWithdrawalService
                 ->firstOrFail();
 
             // Keep payout state and the displayed balance stable until withdrawal commits.
-            $payouts = $lockedAccount->payoutRequests()
-                ->whereIn('status', [PayoutRequest::STATUS_REQUESTED, PayoutRequest::STATUS_HELD, PayoutRequest::STATUS_PROCESSING])
-                ->lockForUpdate()
-                ->get(['id', 'status']);
+            $payouts = $this->openPayouts($lockedAccount, lock: true);
             $this->assertCanWithdraw($lockedAccount, $payouts->contains('status', PayoutRequest::STATUS_PROCESSING));
             $cancelablePayoutRequestIds = $payouts->pluck('id');
 
-            foreach ($this->balanceSummary($lockedAccount, lock: true) as $key => $amount) {
+            foreach ($this->balanceSummary($lockedAccount, $payouts, lock: true) as $key => $amount) {
                 abort_if(
                     $amount !== (int) $expectedBalance[$key],
                     409,
@@ -155,10 +153,11 @@ class AccountWithdrawalService
     }
 
     /**
-     * @return array{pending_amount: int, available_amount: int, payout_requested_amount: int, held_amount: int}
+     * @return array{pending_amount: int, available_amount: int, payout_requested_amount: int, held_amount: int, cancelable_payout_count: int, cancelable_payout_amount: int}
      */
-    private function balanceSummary(Account $account, bool $lock = false): array
+    private function balanceSummary(Account $account, Collection $payouts, bool $lock = false): array
     {
+        $cancelable = $payouts->whereIn('status', [PayoutRequest::STATUS_REQUESTED, PayoutRequest::STATUS_HELD]);
         $entries = $account->ledgerEntries()
             ->when($lock, fn ($query) => $query->lockForUpdate())
             ->get(['status', 'amount_signed']);
@@ -167,6 +166,8 @@ class AccountWithdrawalService
             'pending_amount' => $this->sumLedgerEntries($entries, TherapistLedgerEntry::STATUS_PENDING),
             'available_amount' => $this->sumLedgerEntries($entries, TherapistLedgerEntry::STATUS_AVAILABLE),
             'payout_requested_amount' => $this->sumLedgerEntries($entries, TherapistLedgerEntry::STATUS_PAYOUT_REQUESTED),
+            'cancelable_payout_count' => $cancelable->count(),
+            'cancelable_payout_amount' => (int) $cancelable->sum('requested_amount'),
             'held_amount' => $this->sumLedgerEntries($entries, TherapistLedgerEntry::STATUS_HELD),
         ];
     }
@@ -212,11 +213,12 @@ class AccountWithdrawalService
         ];
     }
 
-    private function hasProcessingPayoutRequest(Account $account): bool
+    private function openPayouts(Account $account, bool $lock = false): Collection
     {
         return $account->payoutRequests()
-            ->where('status', PayoutRequest::STATUS_PROCESSING)
-            ->exists();
+            ->whereIn('status', [PayoutRequest::STATUS_REQUESTED, PayoutRequest::STATUS_HELD, PayoutRequest::STATUS_PROCESSING])
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->get(['id', 'status', 'requested_amount']);
     }
 
     private function sumLedgerEntries(Collection $entries, string $status): int

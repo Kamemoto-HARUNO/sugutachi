@@ -28,10 +28,12 @@ class AccountWithdrawalController extends Controller
 
         $validated = $request->validate([
             'confirmed' => ['accepted'],
-            'expected_balance' => ['required', 'array:pending_amount,available_amount,payout_requested_amount,held_amount'],
+            'expected_balance' => ['required', 'array:pending_amount,available_amount,payout_requested_amount,held_amount,cancelable_payout_count,cancelable_payout_amount'],
             'expected_balance.pending_amount' => ['required', 'integer'],
             'expected_balance.available_amount' => ['required', 'integer'],
             'expected_balance.payout_requested_amount' => ['required', 'integer'],
+            'expected_balance.cancelable_payout_count' => ['required', 'integer', 'min:0'],
+            'expected_balance.cancelable_payout_amount' => ['required', 'integer', 'min:0'],
             'expected_balance.held_amount' => ['required', 'integer'],
             'reason_code' => ['required', 'string', Rule::in(array_keys(Account::withdrawalReasonOptions()))],
         ]);

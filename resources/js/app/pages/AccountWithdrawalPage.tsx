@@ -21,6 +21,7 @@ function canProceed(status: Status) {
 function Restrictions({ status }: { status: Status }) {
     const booking = status.next_blocking_booking;
     const hasBalance = status.remaining_balance_amount > 0;
+    const { cancelable_payout_count: count, cancelable_payout_amount: amount } = status.balance;
     return (
         <>
             {!canProceed(status) && (
@@ -54,7 +55,7 @@ function Restrictions({ status }: { status: Status }) {
                     )}
                 </section>
             )}
-            {(hasBalance || status.has_processing_payout_request) && (
+            {(hasBalance || count > 0 || status.has_processing_payout_request) && (
                 <section className="rounded-2xl border border-amber-200 bg-amber-50 px-4 pt-4 pb-1 text-amber-950">
                     <h2 className="flex items-center gap-2 font-bold">
                         <BookingIcon name="money" />
@@ -68,8 +69,10 @@ function Restrictions({ status }: { status: Status }) {
                             退会後は残高を出金できません。出金を希望する場合は、手続きが完了してから退会してください。
                         </p>
                     )}
-                    {status.balance.payout_requested_amount > 0 && !status.has_processing_payout_request && (
-                        <p className="mt-2 font-semibold">退会すると、処理前の出金申請は取り消されます。</p>
+                    {count > 0 && (
+                        <p className="mt-2 font-semibold leading-6">
+                            退会すると、出金申請{count}件（申請額合計 {formatCurrency(amount)}）が取り消されます。
+                        </p>
                     )}
                     <Link
                         to="/therapist/balance"
@@ -116,11 +119,12 @@ function WithdrawalProgress() {
 
 export function AccountWithdrawalPage() {
     usePageTitle('退会手続き');
-    const { activeRole, finishWithdrawal, token } = useAuth();
+    const { activeRole, submitWithdrawal, token } = useAuth();
     const [status, setStatus] = useState<Status>();
     const [reason, setReason] = useState('');
     const [confirm, setConfirm] = useState(false);
     const [acknowledged, setAcknowledged] = useState(false);
+    const [canAcknowledge, setCanAcknowledge] = useState(false);
     const confirmHeading = useRef<HTMLHeadingElement>(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -151,11 +155,16 @@ export function AccountWithdrawalPage() {
     }, [token, attempt]);
 
     useLayoutEffect(() => {
-        if (confirm) confirmHeading.current?.focus({ preventScroll: true });
+        if (!confirm) return;
+        confirmHeading.current?.focus({ preventScroll: true });
+        // A second tap on the previous button can land on the new checkbox.
+        const timer = window.setTimeout(() => setCanAcknowledge(true), 400);
+        return () => window.clearTimeout(timer);
     }, [confirm]);
 
     function changeStep(next: boolean) {
         setAcknowledged(false);
+        setCanAcknowledge(false);
         setConfirm(next);
         setError('');
         window.scrollTo(0, 0);
@@ -188,6 +197,8 @@ export function AccountWithdrawalPage() {
                 !canProceed(data) ||
                 !data.reason_options.some((r) => r.code === reason && r.label === selected.label) ||
                 data.remaining_balance_amount !== status.remaining_balance_amount ||
+                data.balance.cancelable_payout_count !== status.balance.cancelable_payout_count ||
+                data.balance.cancelable_payout_amount !== status.balance.cancelable_payout_amount ||
                 data.balance.payout_requested_amount !== status.balance.payout_requested_amount ||
                 data.balance.available_amount !== status.balance.available_amount ||
                 data.balance.held_amount !== status.balance.held_amount ||
@@ -198,13 +209,8 @@ export function AccountWithdrawalPage() {
                 return;
             }
             submitted = true;
-            await apiRequest(path, {
-                method: 'POST',
-                token,
-                body: { reason_code: reason, confirmed: acknowledged, expected_balance: status.balance },
-            });
+            await submitWithdrawal(reason, status.balance);
             completed = true;
-            finishWithdrawal(token);
         } catch (err) {
             if (signal.aborted) return;
             changeStep(false);
@@ -349,12 +355,14 @@ export function AccountWithdrawalPage() {
                                     type="checkbox"
                                     className="size-5 shrink-0 accent-rose-700"
                                     checked={acknowledged}
-                                    disabled={busy}
+                                    disabled={busy || !canAcknowledge}
                                     onChange={(event) => setAcknowledged(event.target.checked)}
                                 />
-                                {status.remaining_balance_amount > 0
-                                    ? '退会すると残高を出金できず、元に戻せないことを確認しました'
-                                    : '退会を取り消せないことを確認しました'}
+                                {status.balance.cancelable_payout_count > 0
+                                    ? '退会は取り消せず、出金申請も無効になることを確認しました'
+                                    : status.remaining_balance_amount > 0
+                                      ? '退会すると残高を出金できず、元に戻せないことを確認しました'
+                                      : '退会を取り消せないことを確認しました'}
                             </label>
                             <button
                                 type="button"

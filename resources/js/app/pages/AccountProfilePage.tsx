@@ -15,12 +15,13 @@ const field =
     'mt-1.5 block min-h-12 w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 text-base font-normal focus:border-slate-700 focus:outline-2 focus:outline-slate-200';
 const heading = 'flex items-center gap-2 text-base font-bold';
 const toggle = 'flex min-h-11 shrink-0 items-center gap-1 font-bold underline underline-offset-4';
+type ProfileResponse = ApiEnvelope<MeProfileRecord> & { password_reset_retry_after: number };
 type Action = 'profile' | 'email' | 'reset';
 type Notice = { action: Action; message: string; error?: boolean };
 
 export function AccountProfilePage() {
     const { account, activeRole, token } = useAuth();
-    const [initial, setInitial] = useState<MeProfileRecord>();
+    const [initial, setInitial] = useState<ProfileResponse>();
     const [failed, setFailed] = useState(false);
     const [attempt, setAttempt] = useState(0);
     usePageTitle('アカウント設定');
@@ -30,9 +31,9 @@ export function AccountProfilePage() {
         const controller = new AbortController();
         const { signal } = controller;
         setFailed(false);
-        apiRequest<ApiEnvelope<MeProfileRecord>>('/me/profile', { token, signal })
-            .then(({ data }) => {
-                if (!signal.aborted) setInitial(data);
+        apiRequest<ProfileResponse>('/me/profile', { token, signal })
+            .then((response) => {
+                if (!signal.aborted) setInitial(response);
             })
             .catch(() => {
                 if (!signal.aborted) setFailed(true);
@@ -52,7 +53,11 @@ export function AccountProfilePage() {
             {failed ? (
                 <ListLoadError retry={() => setAttempt((n) => n + 1)} />
             ) : initial ? (
-                <Settings initial={initial} />
+                <Settings
+                    key={initial.data.public_id}
+                    initial={initial.data}
+                    retryAfter={initial.password_reset_retry_after}
+                />
             ) : (
                 <p role="status" className="py-10 text-center">
                     読み込み中…
@@ -62,7 +67,7 @@ export function AccountProfilePage() {
     );
 }
 
-function Settings({ initial }: { initial: MeProfileRecord }) {
+function Settings({ initial, retryAfter = 0 }: { initial: MeProfileRecord; retryAfter: number }) {
     const { account, activeRole, refreshAccount, token } = useAuth();
     const [profile, setProfile] = useState(initial);
     const [name, setName] = useState(initial.display_name ?? '');
@@ -73,8 +78,13 @@ function Settings({ initial }: { initial: MeProfileRecord }) {
     const [busy, setBusy] = useState<Action>();
     const [notice, setNotice] = useState<Notice>();
     const feedbackElement = useRef<HTMLParagraphElement>(null);
-    const [resetWait, setResetWait] = useState(0);
-    const [resetDeadline, setResetDeadline] = useState(0);
+    const [resetWait, setResetWait] = useState(retryAfter);
+    const [resetDeadline, setResetDeadline] = useState(() => (retryAfter ? Date.now() + retryAfter * 1000 : 0));
+
+    function setCooldown(seconds: number) {
+        setResetWait(seconds);
+        setResetDeadline(seconds > 0 ? Date.now() + seconds * 1000 : 0);
+    }
 
     useEffect(() => {
         if (!resetDeadline) return;
@@ -163,10 +173,7 @@ function Settings({ initial }: { initial: MeProfileRecord }) {
                     method: 'POST',
                     token,
                 });
-                if (result.resend_interval > 0) {
-                    setResetWait(result.resend_interval);
-                    setResetDeadline(Date.now() + result.resend_interval * 1000);
-                }
+                setCooldown(result.resend_interval);
                 setNotice({
                     action,
                     message: '再設定リンクを送信しました。登録メールアドレスの受信箱をご確認ください。',
@@ -174,7 +181,7 @@ function Settings({ initial }: { initial: MeProfileRecord }) {
                 setEditor(undefined);
                 return;
             }
-            const { data } = await apiRequest<ApiEnvelope<MeProfileRecord>>(
+            const { data, password_reset_retry_after } = await apiRequest<ProfileResponse>(
                 action === 'profile' ? '/me/profile' : '/me/profile/email',
                 {
                     token,
@@ -182,9 +189,8 @@ function Settings({ initial }: { initial: MeProfileRecord }) {
                     body: action === 'profile' ? patch : { email: email.trim(), current_password: password },
                 },
             );
-            if (data.email !== profile.email) {
-                setResetWait(0);
-                setResetDeadline(0);
+            if (typeof password_reset_retry_after === 'number' || data.email !== profile.email) {
+                setCooldown(password_reset_retry_after ?? 0);
             }
             setProfile(data);
             if (action === 'profile') {
@@ -209,6 +215,10 @@ function Settings({ initial }: { initial: MeProfileRecord }) {
                 });
             });
         } catch (err) {
+            if (action === 'reset' && err instanceof ApiError && err.status === 429) {
+                const retry = (err.payload as { retry_after?: number } | undefined)?.retry_after;
+                if (typeof retry === 'number') setCooldown(retry);
+            }
             const message =
                 getFieldError(err, 'current_password') ??
                 getFieldError(err, 'email') ??

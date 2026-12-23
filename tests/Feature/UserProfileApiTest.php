@@ -182,12 +182,18 @@ class UserProfileApiTest extends TestCase
         Notification::fake();
         $account = Account::factory()->create();
         $this->withToken($account->createToken('api')->plainTextToken);
+        $this->freezeTime();
+        $this->getJson('/api/me/profile')->assertJsonPath('password_reset_retry_after', 0);
         $path = '/api/me/profile/password-reset-link';
         $interval = $this->postJson($path)->assertOk()->json('resend_interval');
         $this->assertSame(60, $interval);
         $this->postJson($path)->assertStatus(429)->assertJsonPath('message', '今回は再送していません。前回の送信から60秒後に再送できます。');
         Notification::assertSentToTimes($account, AccountPasswordResetNotification::class, 1);
-        $this->travel($interval + 1)->seconds();
+        $this->travel(20)->seconds();
+        $this->getJson('/api/me/profile')->assertJsonPath('password_reset_retry_after', 40);
+        $this->postJson($path)->assertStatus(429)->assertHeader('Retry-After', '40')->assertJsonPath('retry_after', 40);
+        $this->travel($interval - 20)->seconds();
+        $this->getJson('/api/me/profile')->assertJsonPath('password_reset_retry_after', 0);
         $this->postJson($path)->assertOk();
         Notification::assertSentToTimes($account, AccountPasswordResetNotification::class, 2);
     }

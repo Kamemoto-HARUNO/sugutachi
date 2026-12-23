@@ -4,13 +4,19 @@ namespace Tests\Feature;
 
 use App\Contracts\Payments\CreatedPayout;
 use App\Contracts\Payments\PayoutGateway;
+use App\Contracts\Payments\PayoutNotSubmitted;
 use App\Models\Account;
 use App\Models\PayoutRequest;
 use App\Models\StripeConnectedAccount;
 use App\Models\TherapistLedgerEntry;
 use App\Models\TherapistProfile;
+use App\Services\Accounts\AccountWithdrawalService;
+use App\Services\Payments\StripeWebhookHandler;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Assert;
+use RuntimeException;
+use Stripe\Event;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
 class AdminPayoutRequestTest extends TestCase
@@ -127,6 +133,88 @@ class AdminPayoutRequestTest extends TestCase
         $this->withToken($therapist->createToken('api')->plainTextToken)
             ->postJson("/api/admin/payout-requests/{$payoutRequest->public_id}/hold")
             ->assertForbidden();
+    }
+
+    public function test_stripe_dispatch_blocks_withdrawal_and_cannot_overwrite_an_early_webhook(): void
+    {
+        [$admin, $payout, $entry, $account] = $this->createAdminPayoutFixture();
+        $service = app(AccountWithdrawalService::class);
+        $balance = $service->summary($account)['balance'];
+        $this->mock(PayoutGateway::class)->shouldReceive('create')->once()
+            ->andReturnUsing(function (PayoutRequest $reserved) use ($service, $account, $balance) {
+                $this->assertSame(PayoutRequest::STATUS_PROCESSING, $reserved->fresh()->status);
+                $this->assertFalse($service->summary($account)['can_withdraw']);
+                try {
+                    $service->withdraw($account, Account::WITHDRAWAL_REASON_NOT_NEEDED, $balance);
+                    $this->fail('Withdrawal must not cancel a dispatched payment.');
+                } catch (HttpException $error) {
+                    $this->assertSame(409, $error->getStatusCode());
+                }
+                $this->sendPayoutEvent($reserved, 'payout.paid');
+
+                return new CreatedPayout(id: 'po_early', status: 'pending');
+            });
+
+        $this->withToken($admin->createToken('api')->plainTextToken)
+            ->postJson("/api/admin/payout-requests/{$payout->public_id}/process")
+            ->assertOk()->assertJsonPath('data.status', PayoutRequest::STATUS_PAID);
+        $this->assertSame('po_early', $payout->fresh()->stripe_payout_id);
+        $this->assertSame(TherapistLedgerEntry::STATUS_PAID, $entry->fresh()->status);
+        $this->assertNull($account->fresh()->withdrawn_at);
+    }
+
+    public function test_uncertain_dispatch_blocks_resubmission_until_a_matching_webhook(): void
+    {
+        [$admin, $payout, $entry] = $this->createAdminPayoutFixture();
+        $this->mock(PayoutGateway::class)->shouldReceive('create')->once()->andThrow(new RuntimeException('timeout'));
+        $path = "/api/admin/payout-requests/{$payout->public_id}/process";
+        $this->withToken($admin->createToken('api')->plainTextToken)->postJson($path)->assertStatus(502);
+        $this->postJson($path)->assertConflict();
+        try {
+            $this->sendPayoutEvent($payout, 'payout.paid', 'acct_other');
+            $this->fail('A different connected account must not resolve the payout.');
+        } catch (RuntimeException $error) {
+            $this->assertStringContainsString('was not found', $error->getMessage());
+        }
+        $this->assertSame(PayoutRequest::STATUS_PROCESSING, $payout->refresh()->status);
+        $this->assertNull($payout->stripe_payout_id);
+        $this->assertSame(TherapistLedgerEntry::STATUS_PAYOUT_REQUESTED, $entry->fresh()->status);
+        $this->sendPayoutEvent($payout, 'payout.failed');
+        $this->assertSame(PayoutRequest::STATUS_FAILED, $payout->fresh()->status);
+        $this->assertSame(TherapistLedgerEntry::STATUS_AVAILABLE, $entry->fresh()->status);
+        $this->assertNull($entry->fresh()->payout_request_id);
+    }
+
+    public function test_definite_pre_dispatch_failure_allows_retry(): void
+    {
+        [$admin, $payout, $entry] = $this->createAdminPayoutFixture();
+        $gateway = $this->mock(PayoutGateway::class);
+        $gateway->shouldReceive('create')->once()->andThrow(new PayoutNotSubmitted('configuration missing'));
+        $gateway->shouldReceive('create')->once()->andReturn(new CreatedPayout('po_retry', 'paid'));
+        $path = "/api/admin/payout-requests/{$payout->public_id}/process";
+        $this->withToken($admin->createToken('api')->plainTextToken)->postJson($path)->assertStatus(502);
+        $this->assertSame(PayoutRequest::STATUS_REQUESTED, $payout->fresh()->status);
+        $this->postJson($path)->assertOk();
+        $this->assertSame(TherapistLedgerEntry::STATUS_PAID, $entry->fresh()->status);
+    }
+
+    private function sendPayoutEvent(PayoutRequest $payout, string $type, string $account = 'acct_admin_payout'): void
+    {
+        app(StripeWebhookHandler::class)->handle(Event::constructFrom([
+            'id' => 'evt_'.$type,
+            'type' => $type,
+            'account' => $account,
+            'data' => ['object' => [
+                'id' => 'po_early',
+                'object' => 'payout',
+                'amount' => $payout->net_amount,
+                'currency' => 'jpy',
+                'metadata' => [
+                    'payout_request_public_id' => $payout->public_id,
+                    'therapist_account_id' => (string) $payout->therapist_account_id,
+                ],
+            ]],
+        ]));
     }
 
     private function createAdminPayoutFixture(bool $manual = false): array
