@@ -182,12 +182,13 @@ function AppRoutes() {
                     <Route path="/contact" element={<ContactPage />} />
                 </Route>
 
+                <Route path="/terms" element={<LegalDocumentPage documentType="terms" title="利用規約" />} />
+                <Route path="/privacy" element={<LegalDocumentPage documentType="privacy" title="プライバシーポリシー" />} />
+                <Route path="/commerce" element={<LegalDocumentPage documentType="commerce" title="特定商取引法に基づく表記" />} />
+
                 <Route element={<PublicLayout />}>
                     <Route path="/blog" element={<BlogIndexPage />} />
                     <Route path="/blog/:slug" element={<BlogDetailPage />} />
-                    <Route path="/terms" element={<LegalDocumentPage documentType="terms" title="利用規約" />} />
-                    <Route path="/privacy" element={<LegalDocumentPage documentType="privacy" title="プライバシーポリシー" />} />
-                    <Route path="/commerce" element={<LegalDocumentPage documentType="commerce" title="特定商取引法に基づく表記" />} />
                     <Route element={<ProtectedRoute isAuthenticated={isAuthenticated} />}>
                         <Route path="/notifications" element={<NotificationsEntryRedirect account={account} activeRole={activeRole} />} />
                         <Route path="/messages" element={<MessagesEntryRedirect account={account} activeRole={activeRole} />} />
