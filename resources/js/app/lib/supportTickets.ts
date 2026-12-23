@@ -12,6 +12,16 @@ export const supportCategories = [
     { value: 'other', label: 'その他' },
 ] as const;
 
+export const inquiryOptions: Record<string, string> = {
+    ...Object.fromEntries(supportCategories.map(({ value, label }) => [value, label])),
+    payment: '支払い',
+    safety: '安全・通報',
+};
+
+export function inquiryCategory(value: string | null) {
+    return supportCategories.find(category => category.value === value)?.value;
+}
+
 export function formatSupportCategory(value: string | null | undefined): string {
     return supportCategories.find((category) => category.value === value)?.label ?? 'その他';
 }

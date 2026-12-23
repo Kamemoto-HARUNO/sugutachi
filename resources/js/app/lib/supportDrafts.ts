@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 import type { PreparedBookingMessageImage } from './bookingMessageImages';
 
 interface Draft {
@@ -25,9 +25,23 @@ export function clearSupportDrafts() {
     listeners.forEach((listener) => listener());
 }
 
-export function useSupportDraft(account: string, role: string, id: string) {
+// Only unsent member inquiries can be offered for resumption, never messages in an existing thread.
+export function newInquiryDrafts(account: string, role: string) {
+    const result: { id: string; category: string; title: string }[] = [];
+    for (const [key, draft] of drafts) {
+        const [owner, mode, id] = JSON.parse(key);
+        if (owner === account && mode === role && typeof id === 'string' && id.startsWith('new:')) {
+            result.push({ id, category: draft.category, title: draft.title });
+        }
+    }
+    return result;
+}
+
+export function useSupportDraft(account: string, role: string, id: string, category = initial.category) {
     const key = JSON.stringify([account, role, id]);
-    const current = () => drafts.get(key) ?? initial;
+    // A category from Help only applies until the member starts editing their own draft.
+    const empty = useMemo(() => (category === initial.category ? initial : { ...initial, category }), [category]);
+    const current = () => drafts.get(key) ?? empty;
     const draft = useSyncExternalStore(subscribe, current);
     function change(patch: Partial<Draft>, expected = draft) {
         if (current() !== expected) return;
@@ -38,12 +52,12 @@ export function useSupportDraft(account: string, role: string, id: string) {
             !value.title &&
             !value.busy &&
             !value.error &&
-            value.category === 'service'
+            value.category === empty.category
         ) {
             drafts.delete(key);
         } else drafts.set(key, value);
         listeners.forEach((listener) => listener());
         return value;
     }
-    return { draft, change, reset: (expected: Draft) => change(initial, expected) };
+    return { draft, change, reset: (expected: Draft) => change(empty, expected) };
 }
