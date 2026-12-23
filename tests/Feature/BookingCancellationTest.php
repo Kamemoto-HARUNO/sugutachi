@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Contracts\Payments\CreatedPaymentIntent;
 use App\Contracts\Payments\CreatedRefund;
 use App\Contracts\Payments\PaymentIntentGateway;
+use App\Contracts\Payments\PaymentStateGateway;
 use App\Contracts\Payments\RefundGateway;
 use App\Models\Account;
 use App\Models\AppNotification;
@@ -18,6 +19,9 @@ use App\Models\TherapistMenu;
 use App\Models\TherapistProfile;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Crypt;
+use Stripe\ApiRequestor;
+use Stripe\HttpClient\ClientInterface;
+use Stripe\HttpClient\CurlClient;
 use Tests\TestCase;
 
 class BookingCancellationTest extends TestCase
@@ -163,6 +167,7 @@ class BookingCancellationTest extends TestCase
             'approved_amount' => 6000,
             'stripe_refund_id' => 're_'.$booking->public_id,
         ]);
+        $this->assertSame(12300, $gatewayState->captureAmount);
         $this->assertSame([$paymentIntent->stripe_payment_intent_id], $gatewayState->capturedStripeIds);
         $this->assertSame([], $gatewayState->canceledStripeIds);
         $this->assertSame([
@@ -233,6 +238,7 @@ class BookingCancellationTest extends TestCase
         $this->assertDatabaseMissing('refunds', [
             'booking_id' => $booking->id,
         ]);
+        $this->assertSame(12300, $gatewayState->captureAmount);
         $this->assertSame([$paymentIntent->stripe_payment_intent_id], $gatewayState->capturedStripeIds);
         $this->assertSame([], $gatewayState->canceledStripeIds);
         $this->assertSame([], $gatewayState->refundCalls);
@@ -315,6 +321,73 @@ class BookingCancellationTest extends TestCase
             ->assertJsonPath('data.canceled_by_profile.public_id', $therapist->therapistProfile->public_id)
             ->assertJsonPath('data.current_payment_intent.status', PaymentIntent::STRIPE_STATUS_CANCELED)
             ->assertJsonPath('data.refund_breakdown.refund_count', 0);
+    }
+
+    public function test_paid_therapist_cancellation_refunds_the_remaining_balance_once_without_recapture(): void
+    {
+        $gateway = $this->bindPaymentGateways();
+        [, $therapist, $booking, $payment] = $this->createBookingFixture(Booking::STATUS_ACCEPTED, now()->addHour(), true);
+        $payment->update(['status' => PaymentIntent::STRIPE_STATUS_SUCCEEDED, 'amount' => 24300, 'captured_at' => now()]);
+        $states = $this->createMock(PaymentStateGateway::class);
+        $states->expects($this->exactly(3))->method('retrieve')->willReturnOnConsecutiveCalls(
+            ['status' => 'succeeded', 'refundable_amount' => 12300],
+            ['status' => 'succeeded', 'refundable_amount' => 10300],
+            ['status' => 'succeeded', 'refundable_amount' => 10300],
+        );
+        $this->app->instance(PaymentStateGateway::class, $states);
+        $this->withToken($therapist->createToken('api')->plainTextToken);
+        $url = "/api/bookings/{$booking->public_id}/cancel";
+        $this->postJson($url.'-preview')->assertOk()
+            ->assertJsonPath('data.payment_action', 'refund_full_amount')
+            ->assertJsonPath('data.refund_amount', 12300);
+        $body = ['reason_code' => 'health_issue', 'reason_note' => '体調不良です。', 'expected_cancel_fee_amount' => 0];
+        $this->postJson($url, $body + ['expected_refund_amount' => 12300])->assertConflict();
+        $this->assertSame(Booking::STATUS_ACCEPTED, $booking->refresh()->status);
+        $this->assertSame([], $gateway->refundCalls);
+        $this->postJson($url, $body + ['expected_refund_amount' => 10300])->assertOk()
+            ->assertJsonPath('data.booking.status', Booking::STATUS_CANCELED)
+            ->assertJsonPath('data.booking.refund_breakdown.processed_amount_total', 10300);
+        $this->postJson($url, $body)->assertConflict();
+        $this->assertSame([['payment_intent_id' => $payment->stripe_payment_intent_id, 'amount' => 10300]], $gateway->refundCalls);
+        $this->assertSame([], $gateway->capturedStripeIds);
+        $this->assertSame([], $gateway->canceledStripeIds);
+    }
+
+    public function test_paid_destination_charge_refunds_and_reverses_the_transfer_only_after_reconfirmation(): void
+    {
+        [, $therapist, $booking, $payment] = $this->createBookingFixture(Booking::STATUS_ACCEPTED, now()->addHour(), true);
+        $account = StripeConnectedAccount::create([
+            'account_id' => $therapist->id, 'therapist_profile_id' => $booking->therapist_profile_id,
+            'stripe_account_id' => 'acct_cancel_fixture',
+        ]);
+        $payment->update(['status' => 'succeeded', 'stripe_connected_account_id' => $account->id]);
+        config(['services.stripe.secret' => 'test_fixture_only', 'services.stripe.local_simulation' => false]);
+        $client = $this->createMock(ClientInterface::class);
+        $client->expects($this->exactly(3))->method('request')->willReturnCallback(function ($method, $url, $headers, $params) use ($payment): array {
+            if ($method === 'get') {
+                $this->assertStringEndsWith('/v1/payment_intents/'.$payment->stripe_payment_intent_id, $url);
+                return [json_encode(['object' => 'payment_intent', 'id' => $payment->stripe_payment_intent_id,
+                    'status' => 'succeeded', 'amount_received' => 12300, 'latest_charge' => ['object' => 'charge', 'amount_refunded' => 0]]), 200, []];
+            }
+            $this->assertStringEndsWith('/v1/refunds', $url);
+            $this->assertSame(12300, $params['amount']);
+            $this->assertSame('true', $params['reverse_transfer']);
+            $this->assertSame('true', $params['refund_application_fee']);
+
+            return [json_encode(['object' => 'refund', 'id' => 're_fixture', 'status' => 'succeeded']), 200, []];
+        });
+        ApiRequestor::setHttpClient($client);
+        try {
+            $this->withToken($therapist->createToken('api')->plainTextToken);
+            $url = "/api/bookings/{$booking->public_id}/cancel";
+            $body = ['reason_code' => 'other', 'reason_note' => '対応できません。', 'expected_cancel_fee_amount' => 0, 'expected_refund_amount' => 12300];
+            $this->postJson($url, $body + ['expected_payment_action' => 'void_authorization'])->assertConflict();
+            $this->assertSame(Booking::STATUS_ACCEPTED, $booking->refresh()->status);
+            $this->postJson($url, $body + ['expected_payment_action' => 'refund_full_amount'])->assertOk()
+                ->assertJsonPath('data.booking.refund_breakdown.processed_amount_total', 12300);
+        } finally {
+            ApiRequestor::setHttpClient(CurlClient::instance());
+        }
     }
 
     public function test_therapist_cannot_cancel_before_acceptance(): void
@@ -462,6 +535,7 @@ class BookingCancellationTest extends TestCase
                 ?int $applicationFeeAmount = null,
                 ?int $transferAmount = null,
             ): string {
+                $this->gatewayState->captureAmount = $amountToCapture;
                 $this->gatewayState->capturedStripeIds[] = $paymentIntent->stripe_payment_intent_id;
 
                 return PaymentIntent::STRIPE_STATUS_SUCCEEDED;

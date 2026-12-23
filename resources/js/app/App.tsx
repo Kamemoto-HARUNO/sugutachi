@@ -64,8 +64,7 @@ import { AccountIdentityVerificationPage } from './pages/AccountIdentityVerifica
 import { AccountProfilePage } from './pages/AccountProfilePage';
 import { AccountWithdrawalCompletePage } from './pages/AccountWithdrawalCompletePage';
 import { AccountWithdrawalPage } from './pages/AccountWithdrawalPage';
-import { TherapistBookingInterruptPage, UserBookingInterruptPage } from './pages/BookingInterruptPage';
-import { TherapistBookingNoShowPage, UserBookingNoShowPage } from './pages/BookingNoShowPage';
+import { BookingSafetyPage } from './pages/BookingSafetyPage';
 import { ContactPage } from './pages/ContactPage';
 import { FirstTimeGuidePage } from './pages/FirstTimeGuidePage';
 import { GayMassageAreaPage, GayMassageIndexPage } from './pages/GayMassageAreaPage';
@@ -98,7 +97,7 @@ import { TherapistTravelRequestsPage } from './pages/TherapistTravelRequestsPage
 import { TherapistFavoritesPage } from './pages/TherapistFavoritesPage';
 import { UserBookingDetailPage } from './pages/UserBookingDetailPage';
 import { UserBookingMessagesPage } from './pages/UserBookingMessagesPage';
-import { UserBookingCancelPage } from './pages/UserBookingCancelPage';
+import { BookingCancelPage } from './pages/BookingCancelPage';
 import { UserBookingPaymentPage } from './pages/UserBookingPaymentPage';
 import { BookingReviewPage } from './pages/BookingReviewPage';
 import { UserBookingQuotePage } from './pages/UserBookingQuotePage';
@@ -198,8 +197,10 @@ function AppRoutes() {
                 <Route path="/user/identity-verification" element={<IdentityVerificationPage role="user" />} />
                 <Route path="/user/service-addresses" element={<UserServiceAddressesPage />} />
                 <Route path="/user/reports" element={<ReportsPage key="user" role="user" />} />
+                <Route path="/user/bookings/:publicId/cancel" element={<BookingCancelPage role="user" />} />
+                <Route path="/user/bookings/:publicId/no-show" element={<BookingSafetyPage role="user" kind="no-show" />} />
+                <Route path="/user/bookings/:publicId/interrupt" element={<BookingSafetyPage role="user" kind="interrupt" />} />
                 <Route path="/user/bookings/:publicId/report" element={<BookingReportPage role="user" />} />
-                <Route path="/user/bookings/:publicId/cancel" element={<UserBookingCancelPage />} />
                 <Route path="/user/bookings/:publicId/refund" element={<UserBookingRefundPage />} />
                 <Route path="/user/bookings/:publicId/review" element={<BookingReviewPage role="user" />} />
                 <Route path="/user/blocks" element={<BlocksPage key="user" role="user" />} />
@@ -222,8 +223,6 @@ function AppRoutes() {
                         index
                         element={<RoleEntryRedirect role="user" account={account} />}
                     />
-                    <Route path="bookings/:publicId/interrupt" element={<UserBookingInterruptPage />} />
-                    <Route path="bookings/:publicId/no-show" element={<UserBookingNoShowPage />} />
                     <Route path="therapists/:publicId/travel-request" element={<UserTherapistTravelRequestPage />} />
                     {userPlaceholderRoutes
                         .filter(
@@ -276,6 +275,9 @@ function AppRoutes() {
                 <Route path="/therapist/menus" element={<TherapistMenusPage />} />
                 <Route path="/therapist/pricing" element={<TherapistPricingPage />} />
                 <Route path="/therapist/reports" element={<ReportsPage key="therapist" role="therapist" />} />
+                <Route path="/therapist/bookings/:publicId/cancel" element={<BookingCancelPage role="therapist" />} />
+                <Route path="/therapist/bookings/:publicId/no-show" element={<BookingSafetyPage role="therapist" kind="no-show" />} />
+                <Route path="/therapist/bookings/:publicId/interrupt" element={<BookingSafetyPage role="therapist" kind="interrupt" />} />
                 <Route path="/therapist/bookings/:publicId/report" element={<BookingReportPage role="therapist" />} />
                 <Route path="/therapist/reviews" element={<TherapistReviewsPage />} />
                 <Route path="/therapist/bookings/:publicId/review" element={<BookingReviewPage role="therapist" />} />
@@ -305,8 +307,6 @@ function AppRoutes() {
                     />
                     <Route path="bases" element={<TherapistAvailabilityPage tab="bases" />} />
                     <Route path="requests" element={<Navigate to="/therapist/bookings?group=requested" replace />} />
-                    <Route path="bookings/:publicId/interrupt" element={<TherapistBookingInterruptPage />} />
-                    <Route path="bookings/:publicId/no-show" element={<TherapistBookingNoShowPage />} />
                     <Route path="travel-requests" element={<TherapistTravelRequestsPage />} />
                     <Route path="travel-requests/:publicId" element={<TherapistTravelRequestsPage />} />
                     <Route path="payouts" element={<Navigate to="/therapist/balance" replace />} />

@@ -4,6 +4,7 @@ namespace App\Services\Payments;
 
 use App\Contracts\Payments\CreatedRefund;
 use App\Contracts\Payments\RefundGateway;
+use App\Models\Booking;
 use App\Models\PaymentIntent;
 use App\Models\Refund;
 use RuntimeException;
@@ -19,6 +20,13 @@ class StripeRefundGateway implements RefundGateway
             throw new RuntimeException('Stripe secret key is not configured.');
         }
 
+        $reverseTransfer = $paymentIntent->stripe_connected_account_id && (
+            $refund->reason_code === 'therapist_relationship_block' ||
+            ($refund->reason_code === Refund::REASON_CODE_BOOKING_CANCELLATION_AUTO
+                && $paymentIntent->booking->status === Booking::STATUS_CANCELED
+                && $refund->requested_by_account_id === $paymentIntent->booking->therapist_account_id)
+        );
+
         $stripeRefund = (new StripeClient($secret))->refunds->create([
             'payment_intent' => $paymentIntent->stripe_payment_intent_id,
             'amount' => $amount,
@@ -27,7 +35,7 @@ class StripeRefundGateway implements RefundGateway
                 'booking_id' => (string) $refund->booking_id,
                 'payment_intent_id' => (string) $paymentIntent->id,
             ],
-            ...($refund->reason_code === 'therapist_relationship_block' && $paymentIntent->stripe_connected_account_id ? ['reverse_transfer' => true, 'refund_application_fee' => true] : []),
+            ...($reverseTransfer ? ['reverse_transfer' => true, 'refund_application_fee' => true] : []),
         ], ['idempotency_key' => 'refund:'.$refund->public_id]);
 
         return new CreatedRefund(

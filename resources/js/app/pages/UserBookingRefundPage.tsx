@@ -265,7 +265,7 @@ function Refunds({ booking, retry, draft }: { booking: BookingDetailRecord; retr
                     )}
                 </section>
             )}
-            <BookingSummary booking={booking} />
+            <BookingSummary role="user" booking={booking} />
             {free ? (
                 <section className={card}>
                     <h2 className="font-bold">無料予約のため返金はありません</h2>
@@ -318,7 +318,7 @@ function Refunds({ booking, retry, draft }: { booking: BookingDetailRecord; retr
 function RefundPage() {
     const draft = useRefundDraft();
     return (
-        <BookingActionPage title="返金申請">
+        <BookingActionPage role="user" title="返金申請">
             {(booking, retry) => <Refunds booking={booking} retry={retry} draft={draft} />}
         </BookingActionPage>
     );

@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { bookingStatusLabel, bookingStatusTone } from '../../lib/bookingStatus';
-import { canOpenBookingInterruptFlow, canOpenBookingNoShowFlow } from '../../lib/bookingTrouble';
+import { useNoShowAvailability } from '../../hooks/useNoShowAvailability';
+import { canCancelBooking, canOpenBookingInterruptFlow } from '../../lib/bookingTrouble';
 import { bookingTime } from '../../lib/bookingTime';
 import { useAuth } from '../../hooks/useAuth';
 import { useNotifications } from '../../hooks/useNotifications';
@@ -115,15 +116,15 @@ function History({ booking }: { booking: BookingDetailRecord }) {
 function BookingHelp({
     booking,
     role,
-    cancellation,
 }: {
     booking: BookingDetailRecord;
     role: Role;
-    cancellation?: ReactNode;
 }) {
     const url = `/${role}/bookings/${booking.public_id}`;
+    const noShow = useNoShowAvailability(booking, role);
+    const canCancel = canCancelBooking(booking, role);
     const links = [
-        ...(canOpenBookingNoShowFlow(booking, role) ? [['no-show', '来ない・連絡が取れない']] : []),
+        ...(noShow.available ? [['no-show', '未着申告（来ない・連絡が取れない）']] : []),
         ...(canOpenBookingInterruptFlow(booking) ? [['interrupt', '対応を中断する']] : []),
         ...(role === 'user' &&
         ['therapist_completed', 'completed', 'canceled'].includes(booking.status) &&
@@ -137,7 +138,13 @@ function BookingHelp({
             aria-label="予約の変更とサポート"
             className="overflow-hidden rounded-2xl border border-slate-200 bg-white"
         >
-            {cancellation}
+            {canCancel && (
+                <Link to={url + '/cancel'} className="flex min-h-14 items-center gap-3 border-b border-slate-100 px-4 text-sm font-semibold hover:bg-slate-50 sm:px-5">
+                    <BookingIcon name="cancel" className="size-5 text-slate-500" />
+                    キャンセル条件を確認
+                    <BookingIcon name="arrow" className="ml-auto size-4 text-slate-400" />
+                </Link>
+            )}
             <div className="divide-y divide-slate-100 px-4 sm:px-5">
                 {links.map(([path, label]) => (
                     <Link
@@ -177,7 +184,6 @@ export function BookingDetailView({
     mapUrl,
     children,
     details,
-    cancellation,
 }: {
     booking: BookingDetailRecord;
     role: Role;
@@ -185,7 +191,6 @@ export function BookingDetailView({
     mapUrl?: string | null;
     children: ReactNode;
     details: ReactNode;
-    cancellation?: ReactNode;
 }) {
     const { state } = useLocation();
     const { token } = useAuth();
@@ -312,7 +317,14 @@ export function BookingDetailView({
                                 <p>返答期限　{formatJstDateTime(booking.request_expires_at)}</p>
                             )}
                             {booking.cancel_reason_note && (
-                                <p className="whitespace-pre-wrap">キャンセル理由　{booking.cancel_reason_note}</p>
+                                <div className="mt-2 rounded-xl bg-slate-50 p-3 text-sm">
+                                    <p className="text-xs font-bold">
+                                        {booking.status === 'interrupted' ? '中断理由' : 'キャンセル理由'}
+                                    </p>
+                                    <p className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">
+                                        {booking.cancel_reason_note}
+                                    </p>
+                                </div>
                             )}
                         </div>
                         <div className="-mx-2 border-t border-slate-100">
@@ -338,7 +350,7 @@ export function BookingDetailView({
                         <History booking={booking} />
                         <SafetyRecords booking={booking} />
                     </section>
-                    <BookingHelp booking={booking} role={role} cancellation={cancellation} />
+                    <BookingHelp booking={booking} role={role} />
                 </aside>
             </div>
         </main>

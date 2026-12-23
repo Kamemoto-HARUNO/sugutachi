@@ -2,7 +2,9 @@
 
 namespace App\Services\Bookings;
 
+use App\Contracts\Payments\PaymentStateGateway;
 use App\Models\Booking;
+use App\Models\PaymentIntent;
 use Carbon\CarbonInterface;
 
 class BookingCancellationPolicy
@@ -16,12 +18,22 @@ class BookingCancellationPolicy
         $serviceAmount = max(0, $totalAmount - $matchingFeeAmount);
 
         if ($actorRole === 'therapist') {
-            return $this->result(
+            $preview = $this->result(
                 cancelFeeAmount: 0,
                 totalAmount: $totalAmount,
                 policyCode: 'therapist_cancel_full_refund',
                 policyLabel: 'タチキャスト都合キャンセル',
             );
+            $payment = $booking->currentPaymentIntent;
+            if ($payment?->status === PaymentIntent::STRIPE_STATUS_SUCCEEDED) {
+                // The authorization can include extra time, and a previous refund may already exist.
+                $state = app(PaymentStateGateway::class)->retrieve($payment);
+                abort_unless($state['status'] === PaymentIntent::STRIPE_STATUS_SUCCEEDED, 409, '決済状況が変わりました。予約詳細をご確認ください。');
+                $preview['payment_action'] = 'refund_full_amount';
+                $preview['refund_amount'] = $state['refundable_amount'];
+            }
+
+            return $preview;
         }
 
         if (in_array($booking->status, [Booking::STATUS_PAYMENT_AUTHORIZING, Booking::STATUS_REQUESTED], true)) {
