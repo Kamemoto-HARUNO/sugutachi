@@ -177,6 +177,21 @@ class UserProfileApiTest extends TestCase
         );
     }
 
+    public function test_password_reset_reports_throttling_and_allows_resend_after_the_interval(): void
+    {
+        Notification::fake();
+        $account = Account::factory()->create();
+        $this->withToken($account->createToken('api')->plainTextToken);
+        $path = '/api/me/profile/password-reset-link';
+        $interval = $this->postJson($path)->assertOk()->json('resend_interval');
+        $this->assertSame(60, $interval);
+        $this->postJson($path)->assertStatus(429)->assertJsonPath('message', '今回は再送していません。前回の送信から60秒後に再送できます。');
+        Notification::assertSentToTimes($account, AccountPasswordResetNotification::class, 1);
+        $this->travel($interval + 1)->seconds();
+        $this->postJson($path)->assertOk();
+        Notification::assertSentToTimes($account, AccountPasswordResetNotification::class, 2);
+    }
+
     public function test_account_can_create_update_and_read_user_profile(): void
     {
         $account = Account::factory()->create([

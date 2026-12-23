@@ -2,6 +2,7 @@ import { clearSupportDrafts } from '../lib/supportDrafts';
 import {clearDirectMessageDrafts} from '../lib/directMessageDrafts';
 import {
     createContext,
+    startTransition,
     useCallback,
     useEffect,
     useLayoutEffect,
@@ -10,6 +11,7 @@ import {
     useRef,
     type PropsWithChildren,
 } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { SessionExpiredDialog } from '../components/account/SessionExpiredDialog';
 import { ApiError, apiRequest, onUnauthorized, unwrapData } from '../lib/api';
 import {
@@ -49,7 +51,7 @@ interface AuthContextValue {
     register: (payload: RegisterPayload) => Promise<Account>;
     addRole: (role: 'user' | 'therapist') => Promise<Account>;
     logout: () => Promise<void>;
-    clearSession: () => void;
+    finishWithdrawal: (requestToken: string) => void;
     refreshAccount: () => Promise<void>;
     selectRole: (role: RoleName) => void;
     hasRole: (role: RoleName) => boolean;
@@ -99,6 +101,16 @@ export function AuthProvider({ children }: PropsWithChildren) {
             window.localStorage.removeItem(ACTIVE_ROLE_STORAGE_KEY);
         }
     }, []);
+
+    // The POST can complete after the user has left the withdrawal screen.
+    const navigate = useNavigate();
+    const finishWithdrawal = useCallback((requestToken: string) => {
+        if (activeSession.current?.token !== requestToken) return;
+        startTransition(() => {
+            clearSession(requestToken);
+            navigate('/withdrawal/completed', { replace: true });
+        });
+    }, [clearSession, navigate]);
 
     useLayoutEffect(() => onUnauthorized((requestToken) => {
         // Only a previously authenticated session can expire. Ignore duplicates and late responses.
@@ -280,12 +292,12 @@ export function AuthProvider({ children }: PropsWithChildren) {
             register,
             addRole,
             logout,
-            clearSession,
+            finishWithdrawal,
             refreshAccount,
             selectRole,
             hasRole,
         }),
-        [account, token, activeRole, isBootstrapping, login, register, addRole, logout, clearSession, refreshAccount, selectRole, hasRole],
+        [account, token, activeRole, isBootstrapping, login, register, addRole, logout, finishWithdrawal, refreshAccount, selectRole, hasRole],
     );
 
     if (expiredFor) {

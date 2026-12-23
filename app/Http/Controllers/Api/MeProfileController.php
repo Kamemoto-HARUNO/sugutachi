@@ -98,9 +98,20 @@ class MeProfileController extends Controller
     public function sendPasswordResetLink(Request $request)
     {
         $account = $request->user();
-        Password::broker()->sendResetLink(['email' => $account->email]);
+        $status = Password::broker()->sendResetLink(['email' => $account->email]);
+        $interval = (int) config('auth.passwords.'.config('auth.defaults.passwords').'.throttle');
+
+        if ($status === Password::RESET_THROTTLED) {
+            return response()->json([
+                'message' => "今回は再送していません。前回の送信から{$interval}秒後に再送できます。",
+            ], 429);
+        }
+        if ($status !== Password::RESET_LINK_SENT) {
+            return response()->json(['message' => '再設定リンクを送信できませんでした。登録メールアドレスをご確認ください。'], 422);
+        }
 
         return response()->json([
+            'resend_interval' => $interval,
             'message' => '登録メールアドレスにパスワード再設定リンクを送信しました。',
         ]);
     }

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { actionButton, card } from '../components/booking/BookingAction';
 import { BookingIcon } from '../components/booking/BookingIcon';
@@ -72,12 +72,42 @@ function Settings({ initial }: { initial: MeProfileRecord }) {
     const [editor, setEditor] = useState<'email' | 'reset'>();
     const [busy, setBusy] = useState<Action>();
     const [notice, setNotice] = useState<Notice>();
+    const feedbackElement = useRef<HTMLParagraphElement>(null);
+    const [resetWait, setResetWait] = useState(0);
+    const [resetDeadline, setResetDeadline] = useState(0);
+
+    useEffect(() => {
+        if (!resetDeadline) return;
+        function tick() {
+            const seconds = Math.max(0, Math.ceil((resetDeadline - Date.now()) / 1000));
+            setResetWait(seconds);
+            if (!seconds) setResetDeadline(0);
+        }
+        tick();
+        const timer = window.setInterval(tick, 1000);
+        return () => window.clearInterval(timer);
+    }, [resetDeadline]);
+
+    useLayoutEffect(() => {
+        if (!notice) return;
+        // Collapsing the email form can leave its result behind the sticky header.
+        const frame = requestAnimationFrame(() => feedbackElement.current?.scrollIntoView({ block: 'nearest' }));
+        return () => cancelAnimationFrame(frame);
+    }, [notice]);
+
     const cast = activeRole === 'therapist';
     const primary = actionButton + (cast ? ' bg-[#21664e] text-white' : ' bg-[#815721] text-white');
     const accent = cast ? 'text-[#185740]' : 'text-[#815721]';
     const identity = profile.latest_identity_verification;
     const verified = identity?.status === 'approved';
     const checkedAt = identity?.reviewed_at ?? identity?.submitted_at;
+    const dateLabel = !identity?.reviewed_at
+        ? '申請日'
+        : verified
+          ? '承認日'
+          : identity.status === 'rejected'
+            ? '差し戻し日'
+            : '審査日';
     const phoneChanged = phone !== toDisplayPhoneNumber(profile.phone_e164);
     const nameChanged = name.trim() !== (profile.display_name ?? '');
     const emailChanged = email.trim().toLowerCase() !== profile.email.toLowerCase();
@@ -86,9 +116,10 @@ function Settings({ initial }: { initial: MeProfileRecord }) {
         if (notice?.action !== action) return null;
         return (
             <p
+                ref={feedbackElement}
                 role={notice.error ? 'alert' : 'status'}
                 className={
-                    'mt-3 rounded-xl p-3 leading-5 ' +
+                    'mt-3 scroll-mt-[calc(var(--mode-bar-height,0px)+76px)] scroll-mb-4 rounded-xl p-3 leading-5 ' +
                     (notice.error ? 'bg-rose-50 text-rose-900' : 'bg-emerald-50 text-emerald-900')
                 }
             >
@@ -99,7 +130,6 @@ function Settings({ initial }: { initial: MeProfileRecord }) {
 
     function toggleEditor(next: 'email' | 'reset') {
         setPassword('');
-        setEmail('');
         setNotice(undefined);
         setEditor(editor === next ? undefined : next);
     }
@@ -128,10 +158,18 @@ function Settings({ initial }: { initial: MeProfileRecord }) {
         setNotice(undefined);
         try {
             if (action === 'reset') {
-                await apiRequest('/me/profile/password-reset-link', { method: 'POST', token });
+                if (resetDeadline > Date.now()) return;
+                const result = await apiRequest<{ resend_interval: number }>('/me/profile/password-reset-link', {
+                    method: 'POST',
+                    token,
+                });
+                if (result.resend_interval > 0) {
+                    setResetWait(result.resend_interval);
+                    setResetDeadline(Date.now() + result.resend_interval * 1000);
+                }
                 setNotice({
                     action,
-                    message: '再設定リンクの送信を受け付けました。登録メールアドレスの受信箱をご確認ください。',
+                    message: '再設定リンクを送信しました。登録メールアドレスの受信箱をご確認ください。',
                 });
                 setEditor(undefined);
                 return;
@@ -144,6 +182,10 @@ function Settings({ initial }: { initial: MeProfileRecord }) {
                     body: action === 'profile' ? patch : { email: email.trim(), current_password: password },
                 },
             );
+            if (data.email !== profile.email) {
+                setResetWait(0);
+                setResetDeadline(0);
+            }
             setProfile(data);
             if (action === 'profile') {
                 setName(data.display_name ?? '');
@@ -341,8 +383,17 @@ function Settings({ initial }: { initial: MeProfileRecord }) {
                             <strong className="break-all">{profile.email}</strong>{' '}
                             にパスワード再設定用のリンクを送ります。
                         </p>
-                        <button type="button" className={primary} disabled={!!busy} onClick={() => save('reset')}>
-                            {busy === 'reset' ? '送信中…' : '再設定リンクを送る'}
+                        <button
+                            type="button"
+                            className={primary}
+                            disabled={!!busy || resetWait > 0}
+                            onClick={() => save('reset')}
+                        >
+                            {busy === 'reset'
+                                ? '送信中…'
+                                : resetWait > 0
+                                  ? 'あと' + resetWait + '秒で再送できます'
+                                  : '再設定リンクを送る'}
                         </button>
                     </div>
                 )}
@@ -358,7 +409,11 @@ function Settings({ initial }: { initial: MeProfileRecord }) {
             >
                 <div className="min-w-0 flex-1">
                     <h2 className="text-base font-bold">本人確認</h2>
-                    {checkedAt && <p className="mt-1 text-xs text-slate-600">{formatDateTime(checkedAt)}</p>}
+                    {checkedAt && (
+                        <p className="mt-1 text-xs text-slate-600">
+                            {dateLabel}　{formatDateTime(checkedAt)}
+                        </p>
+                    )}
                 </div>
                 <span
                     className={

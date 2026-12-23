@@ -14,10 +14,9 @@ export function AccountWithdrawalCompletePage() {
                     <BookingIcon name="check" className="size-7" />
                 </span>
                 <h1 className="mt-4 text-xl font-bold">退会が完了しました</h1>
-                <p className="mt-3 leading-6 text-slate-600">
-                    ご利用ありがとうございました。
-                    <br />
-                    再びご利用の際は、新規登録をお願いします。
+                <p className="mt-3 leading-6 text-slate-600">ご利用ありがとうございました。</p>
+                <p className="mt-5 rounded-xl bg-slate-50 p-3 text-left text-[13px] leading-6 text-slate-700">
+                    再登録には別のメールアドレスが必要です。以前の電話番号は使えません。電話番号は空欄でも登録できます。
                 </p>
                 <Link className={actionButton + ' mt-6 bg-[#815721] text-white'} to="/">
                     トップに戻る

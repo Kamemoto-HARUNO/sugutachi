@@ -1,5 +1,5 @@
-import { startTransition, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { actionButton, card } from '../components/booking/BookingAction';
 import { BookingIcon } from '../components/booking/BookingIcon';
 import { DashboardListLayout, ListLoadError } from '../components/discovery/DashboardListLayout';
@@ -84,13 +84,44 @@ function Restrictions({ status }: { status: Status }) {
     );
 }
 
+function WithdrawalProgress() {
+    const dialog = useRef<HTMLDialogElement>(null);
+    useLayoutEffect(() => {
+        const element = dialog.current!;
+        const warn = (event: BeforeUnloadEvent) => {
+            event.preventDefault();
+            event.returnValue = true;
+        };
+        element.showModal();
+        window.addEventListener('beforeunload', warn);
+        return () => {
+            window.removeEventListener('beforeunload', warn);
+            element.close();
+        };
+    }, []);
+    return (
+        <dialog
+            ref={dialog}
+            onCancel={(event) => event.preventDefault()}
+            aria-labelledby="withdraw-progress"
+            className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-sm rounded-2xl bg-white p-6 text-center text-sm text-slate-800 backdrop:bg-slate-900/45"
+        >
+            <p id="withdraw-progress" className="font-bold">
+                退会手続きを処理しています
+            </p>
+            <p className="mt-2">この画面を閉じずにお待ちください。</p>
+        </dialog>
+    );
+}
+
 export function AccountWithdrawalPage() {
     usePageTitle('退会手続き');
-    const navigate = useNavigate();
-    const { activeRole, clearSession, token } = useAuth();
+    const { activeRole, finishWithdrawal, token } = useAuth();
     const [status, setStatus] = useState<Status>();
     const [reason, setReason] = useState('');
     const [confirm, setConfirm] = useState(false);
+    const [acknowledged, setAcknowledged] = useState(false);
+    const confirmHeading = useRef<HTMLHeadingElement>(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const [failed, setFailed] = useState(false);
@@ -108,6 +139,7 @@ export function AccountWithdrawalPage() {
         setFailed(false);
         setStatus(undefined);
         setConfirm(false);
+        setAcknowledged(false);
         apiRequest<ApiEnvelope<Status>>(path, { token, signal })
             .then(({ data }) => {
                 if (!signal.aborted) setStatus(data);
@@ -118,7 +150,12 @@ export function AccountWithdrawalPage() {
         return () => controller.abort();
     }, [token, attempt]);
 
+    useLayoutEffect(() => {
+        if (confirm) confirmHeading.current?.focus({ preventScroll: true });
+    }, [confirm]);
+
     function changeStep(next: boolean) {
+        setAcknowledged(false);
         setConfirm(next);
         setError('');
         window.scrollTo(0, 0);
@@ -126,10 +163,22 @@ export function AccountWithdrawalPage() {
 
     async function withdraw() {
         const signal = session.current?.signal;
-        if (!signal || signal.aborted || !token || busy || !confirm || !status || !selected || !canProceed(status))
+        if (
+            !signal ||
+            signal.aborted ||
+            !token ||
+            busy ||
+            !confirm ||
+            !acknowledged ||
+            !status ||
+            !selected ||
+            !canProceed(status)
+        )
             return;
         setBusy(true);
         setError('');
+        let submitted = false;
+        let completed = false;
         try {
             // Do not submit if the balance or eligibility changed while the user was reading.
             const { data } = await apiRequest<ApiEnvelope<Status>>(path, { token, signal });
@@ -139,30 +188,38 @@ export function AccountWithdrawalPage() {
                 !canProceed(data) ||
                 !data.reason_options.some((r) => r.code === reason && r.label === selected.label) ||
                 data.remaining_balance_amount !== status.remaining_balance_amount ||
-                data.balance.payout_requested_amount !== status.balance.payout_requested_amount
+                data.balance.payout_requested_amount !== status.balance.payout_requested_amount ||
+                data.balance.available_amount !== status.balance.available_amount ||
+                data.balance.held_amount !== status.balance.held_amount ||
+                data.balance.pending_amount !== status.balance.pending_amount
             ) {
                 changeStep(false);
                 setError('退会に関する情報が変わりました。最新の内容をご確認ください。');
                 return;
             }
-            await apiRequest(path, { method: 'POST', token, body: { reason_code: reason } });
-            if (signal.aborted) return;
-            // Leave the protected route in the same transition as clearing authentication.
-            startTransition(() => {
-                clearSession();
-                navigate('/withdrawal/completed', { replace: true });
+            submitted = true;
+            await apiRequest(path, {
+                method: 'POST',
+                token,
+                body: { reason_code: reason, confirmed: acknowledged, expected_balance: status.balance },
             });
+            completed = true;
+            finishWithdrawal(token);
         } catch (err) {
             if (signal.aborted) return;
             changeStep(false);
-            if (err instanceof ApiError && err.status === 409) {
+            if (!submitted) {
+                setError(
+                    '最新の予約と残高を確認できなかったため、退会手続きを中止しました。通信状況をご確認ください。',
+                );
+            } else if (err instanceof ApiError && err.status === 409) {
                 setError(err.message);
                 setAttempt((n) => n + 1);
             } else {
                 setError('退会手続きの結果を確認できませんでした。通信状況とアカウントの状態をご確認ください。');
             }
         } finally {
-            if (!signal.aborted) setBusy(false);
+            if (!signal.aborted && !completed) setBusy(false);
         }
     }
 
@@ -172,6 +229,7 @@ export function AccountWithdrawalPage() {
             role={cast ? 'therapist' : 'user'}
             back={{ to: '/profile', label: '設定' }}
         >
+            {busy && <WithdrawalProgress />}
             {error && (
                 <p role="alert" className="rounded-xl bg-rose-50 p-3 leading-6 text-rose-900">
                     {error}
@@ -256,12 +314,26 @@ export function AccountWithdrawalPage() {
                         </section>
                     ) : (
                         <section className={card + ' space-y-4'}>
-                            <h2 className="flex items-center gap-2 text-lg font-bold">
+                            <h2
+                                ref={confirmHeading}
+                                tabIndex={-1}
+                                className="flex items-center gap-2 text-lg font-bold outline-none"
+                            >
                                 退会の最終確認<span className="text-xs text-slate-600">2 / 2</span>
                             </h2>
-                            <div className="rounded-xl bg-slate-50 p-3">
-                                <p className="text-xs font-semibold text-slate-600">選択した退会理由</p>
-                                <p className="mt-1 font-semibold">{selected?.label}</p>
+                            <div className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 p-3">
+                                <div>
+                                    <p className="text-xs font-semibold text-slate-600">選択した退会理由</p>
+                                    <p className="mt-1 font-semibold">{selected?.label}</p>
+                                </div>
+                                <button
+                                    type="button"
+                                    className="min-h-11 shrink-0 text-[13px] font-semibold underline underline-offset-4"
+                                    onClick={() => changeStep(false)}
+                                    disabled={busy}
+                                >
+                                    選び直す
+                                </button>
                             </div>
                             <div className="rounded-xl bg-rose-50 p-4 leading-6 text-rose-950">
                                 <p className="font-bold">退会は取り消せません。</p>
@@ -272,18 +344,22 @@ export function AccountWithdrawalPage() {
                                     </p>
                                 )}
                             </div>
-                            <button
-                                type="button"
-                                className={secondary}
-                                onClick={() => changeStep(false)}
-                                disabled={busy}
-                            >
-                                理由の選択に戻る
-                            </button>
+                            <label className="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border border-slate-300 p-3 font-semibold leading-5">
+                                <input
+                                    type="checkbox"
+                                    className="size-5 shrink-0 accent-rose-700"
+                                    checked={acknowledged}
+                                    disabled={busy}
+                                    onChange={(event) => setAcknowledged(event.target.checked)}
+                                />
+                                {status.remaining_balance_amount > 0
+                                    ? '退会すると残高を出金できず、元に戻せないことを確認しました'
+                                    : '退会を取り消せないことを確認しました'}
+                            </label>
                             <button
                                 type="button"
                                 className={actionButton + ' bg-rose-700 text-white'}
-                                disabled={busy || !selected}
+                                disabled={busy || !selected || !acknowledged}
                                 onClick={withdraw}
                             >
                                 {busy ? '処理中…' : '退会を確定する'}
