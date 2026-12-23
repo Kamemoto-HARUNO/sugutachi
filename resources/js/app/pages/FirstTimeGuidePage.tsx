@@ -1,4 +1,5 @@
-import { Link, useSearchParams } from 'react-router-dom';
+import { useLayoutEffect } from 'react';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { actionButton, card } from '../components/booking/BookingAction';
 import { BookingIcon } from '../components/booking/BookingIcon';
 import { BrandMark } from '../components/brand/BrandMark';
@@ -7,10 +8,15 @@ import { usePageTitle } from '../hooks/usePageTitle';
 import { useSupportInfo } from '../hooks/useSupportInfo';
 import { formatRoleLabel, getMyPageEntryPath } from '../lib/account';
 import { publicNavItems } from '../lib/navigation';
-import { modes } from '../lib/registrationModes';
+import { modes, registrationAge } from '../lib/registrationModes';
 import { userVerificationPath, verificationState } from '../lib/userVerification';
 
 type GuideRole = (typeof modes)[number]['role'];
+
+const sectionCard = card + ' @max-[18rem]:p-[14px]';
+const sectionTitle = 'text-lg font-bold @max-[18rem]:text-base @max-[18rem]:text-balance';
+const guideRow = 'flex gap-3 @max-[18rem]:grid @max-[18rem]:grid-cols-[auto_1fr] @max-[18rem]:gap-[10px]';
+const rowBody = 'leading-6 text-slate-600 @max-[18rem]:col-span-2 @max-[18rem]:mt-0';
 
 const guides = {
     user: {
@@ -53,7 +59,15 @@ const guides = {
             ],
             [
                 '予約を受け付ける',
-                '対応できる日時やエリアを設定します。届いた依頼の内容を確認し、承諾すると予約が確定します。',
+                <>
+                    <span className="block">
+                        マイページで「<strong>今すぐ受付</strong>」をオンにし、現在地の取得を許可します。
+                    </span>
+                    <span className="my-2 block">
+                        <strong>予定予約</strong>は、「空き枠」で拠点を設定し、対応できる日時の枠を公開します。
+                    </span>
+                    届いた依頼を確認し、承諾すると予約が確定します。
+                </>,
             ],
         ],
         options: [
@@ -88,14 +102,39 @@ function useGuideAction(role: GuideRole) {
         };
     }
     if (cast) return { label: '公開準備状況を見る', to: start };
-    if (verify) return { label: verification.action, to: destination };
+    if (verify) {
+        const status = account.latest_identity_verification?.status;
+        if (status === 'rejected') return { label: '本人確認の差し戻し理由を見る', to: destination };
+        return { label: status ? '本人確認の審査状況を見る' : verification.action, to: destination };
+    }
     return { label: 'タチキャストを探す', to: '/therapists' };
+}
+
+function RetryNotice({ subject, retry }: { subject: string; retry: () => void }) {
+    return (
+        <div role="status" className="mt-3 rounded-xl bg-slate-50 px-3 pt-3 text-slate-700">
+            {subject}を取得できませんでした。
+            <button type="button" onClick={retry} className="flex min-h-11 items-center gap-2 font-bold underline">
+                <BookingIcon name="refresh" className="size-4" />
+                <span>
+                    <span className="sr-only">{subject}を</span>再読み込み
+                </span>
+            </button>
+        </div>
+    );
 }
 
 export function FirstTimeGuidePage() {
     usePageTitle('はじめての方へ');
     const { account, activeRole } = useAuth();
     const [params, setParams] = useSearchParams();
+    const { hash } = useLocation();
+    // On a fresh load the browser can look for the fragment before the session is ready.
+    useLayoutEffect(() => {
+        if (!['#pricing', '#safety', '#flow', '#can-do'].includes(hash)) return;
+        const frame = requestAnimationFrame(() => document.getElementById(hash.slice(1))?.scrollIntoView());
+        return () => cancelAnimationFrame(frame);
+    }, [hash]);
     const requested = params.get('role');
     const role =
         requested === 'user' || requested === 'therapist'
@@ -107,17 +146,20 @@ export function FirstTimeGuidePage() {
     const cast = role === 'therapist';
     const { label, to } = useGuideAction(role);
     const { data, failed, retry } = useSupportInfo('/service-meta');
-    const age = data?.booking?.minimum_age;
-    const fee = data?.fees?.matching_fee_amount;
-    const rate = data?.fees?.platform_fee_rate;
+    const minimumAge = data?.booking?.minimum_age;
+    const validAge = minimumAge != null && Number.isInteger(minimumAge) && minimumAge >= registrationAge;
+    const age = validAge ? minimumAge : registrationAge;
+    const ageFailed = failed || (data && !validAge);
     const pricingTitle = cast ? '売上と出金' : '料金と支払い';
-    const amount = cast ? rate : fee;
-    const feeText =
-        amount == null
-            ? '確認できません'
-            : cast
-              ? amount.toLocaleString('ja-JP', { style: 'percent', maximumFractionDigits: 2 })
-              : amount.toLocaleString('ja-JP') + '円';
+    const amount = cast ? data?.fees?.platform_fee_rate : data?.fees?.matching_fee_amount;
+    const validFee =
+        amount != null && Number.isFinite(amount) && amount >= 0 && (cast ? amount <= 1 : Number.isInteger(amount));
+    const feeFailed = failed || (data && !validFee);
+    const feeText = !validFee
+        ? '確認中…'
+        : cast
+          ? amount.toLocaleString('ja-JP', { style: 'percent', maximumFractionDigits: 2 })
+          : amount.toLocaleString('ja-JP') + '円';
     const action = (
         <Link to={to} className={actionButton + ' gap-1.5 py-2 text-center text-white ' + guide.button}>
             {label}
@@ -128,7 +170,7 @@ export function FirstTimeGuidePage() {
     return (
         <div className="@container min-h-[calc(100dvh-var(--mode-bar-height,0px))] bg-[#f5f6f7] text-sm text-[#17202b] [color-scheme:light] [overflow-wrap:anywhere]">
             <header className="border-b border-slate-200 bg-white">
-                <div className="mx-auto flex min-h-[60px] max-w-5xl items-center justify-between gap-2 px-4 sm:min-h-17 sm:px-8">
+                <div className="mx-auto flex min-h-[60px] max-w-5xl flex-wrap items-center justify-between gap-[8px] px-[16px] @max-[18rem]:px-[12px] sm:min-h-17 sm:px-8">
                     <BrandMark compact />
                     <Link
                         to={
@@ -136,7 +178,7 @@ export function FirstTimeGuidePage() {
                                 ? getMyPageEntryPath(account, activeRole)
                                 : '/login?return_to=' + encodeURIComponent('/first-time?role=' + role)
                         }
-                        className="flex min-h-11 items-center gap-1 font-bold text-slate-700 hover:underline"
+                        className="flex min-h-11 items-center gap-1 font-bold whitespace-nowrap text-slate-700 hover:underline"
                     >
                         <BookingIcon name="person" className="size-5 @max-[18rem]:hidden" />
                         {account ? (activeRole === 'admin' ? '管理画面' : 'マイページ') : 'ログイン'}
@@ -145,7 +187,9 @@ export function FirstTimeGuidePage() {
             </header>
             <main className="mx-auto max-w-2xl space-y-4 px-[12px] pt-5 sm:px-6 sm:pt-8">
                 <div className="px-1 text-center mb-1">
-                    <h1 className="text-[24px] font-bold tracking-tight sm:text-[28px]">はじめての方へ</h1>
+                    <h1 className="text-[24px] font-bold tracking-tight @max-[18rem]:text-base sm:text-[28px]">
+                        はじめての方へ
+                    </h1>
                     <p className="mt-2 text-balance leading-6 text-slate-600">
                         すぐタチは、リラクゼーションやボディケアを受けたい方とタチキャストをつなぐ予約サービスです。
                     </p>
@@ -155,7 +199,7 @@ export function FirstTimeGuidePage() {
                     >
                         <a href="#safety" className="inline-flex min-h-11 items-center gap-1 hover:underline">
                             <BookingIcon name="shield" className="size-4" />
-                            {age != null ? age + '歳以上・本人確認あり' : '利用条件と安全対策'}
+                            {age}歳以上・本人確認あり
                         </a>
                         <a href="#pricing" className="inline-flex min-h-11 items-center gap-1 hover:underline">
                             <BookingIcon name="money" className="size-4" />
@@ -218,66 +262,61 @@ export function FirstTimeGuidePage() {
                         </Link>
                     )}
                 </div>
-                <section id="flow" className={card}>
-                    <h2 className="text-lg font-bold">{guide.title}</h2>
+                <section id="flow" className={sectionCard}>
+                    <h2 className={sectionTitle}>{guide.title}</h2>
                     <ol className="mt-4">
                         {guide.steps.map(([title, body], index) => (
-                            <li key={title} className="relative flex gap-3 pb-5 last:pb-0">
+                            <li key={title} className={guideRow + ' relative pb-5 last:pb-0'}>
                                 {index < guide.steps.length - 1 && (
                                     <span
                                         aria-hidden="true"
-                                        className="absolute bottom-0 left-[15px] top-8 border-l border-slate-200"
+                                        className="absolute bottom-0 left-[15px] top-[32px] border-l border-slate-200 @max-[18rem]:hidden"
                                     />
                                 )}
                                 <span
                                     aria-hidden="true"
                                     className={
-                                        'grid size-[32px] shrink-0 place-items-center rounded-full font-bold ' +
+                                        'grid size-[32px] shrink-0 place-items-center rounded-full font-bold @max-[18rem]:size-7 ' +
                                         guide.badge
                                     }
                                 >
                                     {index + 1}
                                 </span>
-                                <div className="pt-1">
-                                    <h3 className="font-bold leading-6 sm:text-base">{title}</h3>
-                                    <p className="mt-1 leading-6 text-slate-600">{body}</p>
+                                <div className="pt-1 @max-[18rem]:contents">
+                                    <h3 className="font-bold leading-6 @max-[18rem]:text-balance sm:text-base">
+                                        {title}
+                                    </h3>
+                                    <p className={rowBody + ' mt-1'}>{body}</p>
                                 </div>
                             </li>
                         ))}
                     </ol>
                 </section>
-                <section id="can-do" className={card}>
-                    <h2 className="text-lg font-bold">
-                        {cast ? '公開後でも設定できること' : '予約方法と出張リクエスト'}
-                    </h2>
+                <section id="can-do" className={sectionCard}>
+                    <h2 className={sectionTitle}>{cast ? '公開後でも設定できること' : '予約方法と出張リクエスト'}</h2>
                     <ul className="mt-1 divide-y divide-slate-100">
                         {guide.options.map(([icon, title, body]) => (
-                            <li className="flex gap-3 py-3.5 last:pb-0" key={icon}>
-                                <span className={'grid size-9 shrink-0 place-items-center rounded-xl ' + guide.badge}>
+                            <li className={guideRow + ' py-3.5 last:pb-0'} key={icon}>
+                                <span
+                                    className={
+                                        'grid size-9 shrink-0 place-items-center rounded-xl @max-[18rem]:size-7 @max-[12rem]:hidden ' +
+                                        guide.badge
+                                    }
+                                >
                                     <BookingIcon name={icon} />
                                 </span>
-                                <div>
-                                    <h3 className="font-bold leading-6">{title}</h3>
-                                    <p className="mt-0.5 leading-6 text-slate-600">{body}</p>
+                                <div className="@max-[18rem]:contents">
+                                    <h3 className="font-bold leading-6 @max-[12rem]:col-span-2">{title}</h3>
+                                    <p className={rowBody + ' mt-0.5'}>{body}</p>
                                 </div>
                             </li>
                         ))}
                     </ul>
                 </section>
-                <section id="pricing" className={card}>
-                    <h2 className="text-lg font-bold">{pricingTitle}</h2>
-                    {failed ? (
-                        <div role="alert" className="mt-3 rounded-xl bg-slate-50 px-3 pt-3 text-slate-700">
-                            手数料と対象年齢を取得できませんでした。
-                            <button
-                                type="button"
-                                onClick={retry}
-                                className="flex min-h-11 items-center gap-2 font-bold underline"
-                            >
-                                <BookingIcon name="refresh" className="size-4" />
-                                再読み込み
-                            </button>
-                        </div>
+                <section id="pricing" className={sectionCard}>
+                    <h2 className={sectionTitle}>{pricingTitle}</h2>
+                    {feeFailed ? (
+                        <RetryNotice subject="手数料" retry={retry} />
                     ) : (
                         <p
                             className={
@@ -286,7 +325,7 @@ export function FirstTimeGuidePage() {
                             }
                         >
                             {cast ? 'プラットフォーム料金' : 'マッチング手数料'}
-                            <span className="text-base">{data ? feeText : '確認中…'}</span>
+                            <span className="text-base">{feeText}</span>
                         </p>
                     )}
                     <div className="mt-3 space-y-3 leading-6 text-slate-600">
@@ -311,14 +350,16 @@ export function FirstTimeGuidePage() {
                         )}
                     </div>
                 </section>
-                <section id="safety" className={card}>
-                    <h2 className="flex items-center gap-2 text-lg font-bold">
-                        <BookingIcon name="shield" className="size-6 text-[#21664e]" />
+                <section id="safety" className={sectionCard}>
+                    <h2 className={sectionTitle + ' flex items-center gap-2'}>
+                        <BookingIcon name="shield" className="size-6 text-[#21664e] @max-[18rem]:hidden" />
                         安心して利用するために
                     </h2>
-                    <ul className="mt-3 list-disc space-y-2 pl-5 leading-6 text-slate-600 marker:text-slate-400">
+                    <ul className="mt-3 list-disc space-y-2 pl-5 @max-[18rem]:pl-[22px] leading-6 text-slate-600 marker:text-slate-400">
                         <li>
-                            {age != null && 'ご利用は' + age + '歳以上の方に限ります。'}
+                            {!validAge
+                                ? '会員登録には' + registrationAge + '歳以上であることの確認が必要です。'
+                                : 'ご利用は' + age + '歳以上の方に限ります。'}
                             性的サービスや医療・治療を目的とした利用は禁止です。
                         </li>
                         <li>公開プロフィールに正確な待機場所は表示されません。</li>
@@ -329,6 +370,7 @@ export function FirstTimeGuidePage() {
                             困ったときは通報やブロックができます。身の危険や体調の急変があるときは、警察や救急への連絡を優先してください。
                         </li>
                     </ul>
+                    {ageFailed && <RetryNotice subject="最新の対象年齢" retry={retry} />}
                     <div className="mt-4 flex flex-wrap justify-around gap-x-3 border-t border-slate-200 pt-2 font-bold">
                         <Link className="flex min-h-11 items-center gap-1 hover:underline" to="/help">
                             よくある質問
