@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\MeProfileResource;
 use App\Models\Account;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Str;
@@ -16,9 +18,7 @@ class MeProfileController extends Controller
 {
     public function show(Request $request): MeProfileResource
     {
-        return new MeProfileResource(
-            $request->user()->load(['roleAssignments', 'latestIdentityVerification', 'profilePhotos.therapistProfile'])
-        );
+        return $this->profile($request->user());
     }
 
     public function update(Request $request): MeProfileResource
@@ -62,9 +62,7 @@ class MeProfileController extends Controller
             $account->forceFill($attributes)->save();
         }
 
-        return new MeProfileResource(
-            $account->fresh(['roleAssignments', 'latestIdentityVerification', 'profilePhotos.therapistProfile'])
-        );
+        return $this->profile($account->refresh());
     }
 
     public function updateEmail(Request $request): MeProfileResource
@@ -90,17 +88,47 @@ class MeProfileController extends Controller
             ])->save();
         }
 
-        return new MeProfileResource(
-            $account->fresh(['roleAssignments', 'latestIdentityVerification', 'profilePhotos.therapistProfile'])
-        );
+        return $this->profile($account->refresh());
+    }
+
+    private function profile(Account $account): MeProfileResource
+    {
+        return (new MeProfileResource(
+            $account->load(['roleAssignments', 'latestIdentityVerification', 'profilePhotos.therapistProfile'])
+        ))->additional(['password_reset_retry_after' => $this->resetRetryAfter($account)]);
+    }
+
+    private function resetRetryAfter(Account $account): int
+    {
+        // Match the database password broker, including resets initiated outside settings.
+        $broker = config('auth.passwords.'.config('auth.defaults.passwords'));
+        $created = DB::connection($broker['connection'] ?? null)->table($broker['table'])
+            ->where('email', $account->getEmailForPasswordReset())
+            ->value('created_at');
+
+        return $created ? max(0, Carbon::parse($created)->timestamp + (int) $broker['throttle'] - now()->timestamp) : 0;
     }
 
     public function sendPasswordResetLink(Request $request)
     {
         $account = $request->user();
-        Password::broker()->sendResetLink(['email' => $account->email]);
+        $status = Password::broker()->sendResetLink(['email' => $account->email]);
+        $interval = (int) config('auth.passwords.'.config('auth.defaults.passwords').'.throttle');
+
+        if ($status === Password::RESET_THROTTLED) {
+            $retryAfter = $this->resetRetryAfter($account);
+
+            return response()->json([
+                'retry_after' => $retryAfter,
+                'message' => "今回は再送していません。前回の送信から{$interval}秒後に再送できます。",
+            ], 429, ['Retry-After' => $retryAfter]);
+        }
+        if ($status !== Password::RESET_LINK_SENT) {
+            return response()->json(['message' => '再設定リンクを送信できませんでした。登録メールアドレスをご確認ください。'], 422);
+        }
 
         return response()->json([
+            'resend_interval' => $interval,
             'message' => '登録メールアドレスにパスワード再設定リンクを送信しました。',
         ]);
     }

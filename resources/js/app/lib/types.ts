@@ -266,6 +266,8 @@ export interface AccountWithdrawalStatusRecord {
     has_processing_payout_request: boolean;
     remaining_balance_amount: number;
     balance: {
+        cancelable_payout_count: number;
+        cancelable_payout_amount: number;
         pending_amount: number;
         available_amount: number;
         payout_requested_amount: number;

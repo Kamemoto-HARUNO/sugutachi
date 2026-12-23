@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Contracts\Payments\PayoutGateway;
+use App\Contracts\Payments\PayoutNotSubmitted;
 use App\Http\Controllers\Api\Concerns\AuthorizesAdminRequests;
 use App\Http\Controllers\Api\Concerns\RecordsAdminAuditLogs;
 use App\Http\Controllers\Api\Concerns\ResolvesAdminFilterIds;
@@ -15,6 +16,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Throwable;
 
 class AdminPayoutRequestController extends Controller
 {
@@ -136,61 +138,77 @@ class AdminPayoutRequestController extends Controller
             409,
             'Payout is not scheduled for processing yet.'
         );
-        $this->assertPayoutReady($payoutRequest->stripeConnectedAccount);
-
         $before = $this->snapshot($payoutRequest);
-        $connectedAccount = $payoutRequest->stripeConnectedAccount;
 
-        if ($connectedAccount?->usesManualBankTransfer()) {
-            DB::transaction(function () use ($admin, $payoutRequest): void {
-                $lockedPayoutRequest = PayoutRequest::query()
-                    ->whereKey($payoutRequest->id)
-                    ->lockForUpdate()
-                    ->firstOrFail();
+        // Commit the reservation before contacting Stripe. Withdrawal locks the same row.
+        $reserved = DB::transaction(function () use ($admin, $payoutRequest): PayoutRequest {
+            $locked = PayoutRequest::query()->whereKey($payoutRequest->id)->lockForUpdate()->firstOrFail();
+            abort_unless($locked->status === PayoutRequest::STATUS_REQUESTED && ! $locked->stripe_payout_id, 409, 'Only requested payouts can be processed.');
+            $connected = $locked->stripeConnectedAccount()->lockForUpdate()->first();
+            $this->assertPayoutReady($connected);
+            abort_if($connected->payout_method !== $payoutRequest->stripeConnectedAccount?->payout_method, 409, '受取方法が変更されました。再度ご確認ください。');
+            $locked->setRelation('stripeConnectedAccount', $connected);
 
-                abort_unless($lockedPayoutRequest->status === PayoutRequest::STATUS_REQUESTED, 409, 'Only requested payouts can be processed.');
-
-                $lockedPayoutRequest->forceFill([
-                    'status' => PayoutRequest::STATUS_PAID,
-                    'failure_reason' => null,
-                    'reviewed_by_account_id' => $admin->id,
-                    'processed_at' => now(),
-                ])->save();
-
-                $lockedPayoutRequest->ledgerEntries()->update([
-                    'status' => TherapistLedgerEntry::STATUS_PAID,
-                    'updated_at' => now(),
-                ]);
-            });
-
-            $this->recordAdminAudit($request, 'payout.process', $payoutRequest, $before, $this->snapshot($payoutRequest->refresh()));
-
-            return new PayoutRequestResource($payoutRequest->load(['therapistAccount', 'stripeConnectedAccount', 'ledgerEntries']));
-        }
-
-        $createdPayout = $gateway->create($payoutRequest);
-        $status = $this->statusForStripePayout($createdPayout->status);
-
-        DB::transaction(function () use ($admin, $createdPayout, $payoutRequest, $status): void {
-            $lockedPayoutRequest = PayoutRequest::query()
-                ->whereKey($payoutRequest->id)
-                ->lockForUpdate()
-                ->firstOrFail();
-
-            abort_unless($lockedPayoutRequest->status === PayoutRequest::STATUS_REQUESTED, 409, 'Only requested payouts can be processed.');
-
-            $lockedPayoutRequest->forceFill([
-                'status' => $status,
-                'stripe_payout_id' => $createdPayout->id,
-                'failure_reason' => $createdPayout->failureReason,
+            $manual = $connected->usesManualBankTransfer();
+            $locked->forceFill([
+                'status' => $manual ? PayoutRequest::STATUS_PAID : PayoutRequest::STATUS_PROCESSING,
+                'failure_reason' => null,
                 'reviewed_by_account_id' => $admin->id,
                 'processed_at' => now(),
             ])->save();
 
+            if ($manual) {
+                $locked->ledgerEntries()->update(['status' => TherapistLedgerEntry::STATUS_PAID]);
+            }
+
+            return $locked;
+        });
+
+        if ($reserved->status === PayoutRequest::STATUS_PAID) {
+            $this->recordAdminAudit($request, 'payout.process', $reserved, $before, $this->snapshot($reserved));
+
+            return new PayoutRequestResource($reserved->load(['therapistAccount', 'stripeConnectedAccount', 'ledgerEntries']));
+        }
+
+        try {
+            $createdPayout = $gateway->create($reserved);
+        } catch (PayoutNotSubmitted $error) {
+            // Only a definite rejection is safe to return to the queue.
+            PayoutRequest::query()->whereKey($reserved->id)
+                ->where('status', PayoutRequest::STATUS_PROCESSING)
+                ->whereNull('stripe_payout_id')
+                ->update(['status' => PayoutRequest::STATUS_REQUESTED, 'processed_at' => null]);
+
+            report($error);
+            abort(502, '出金を開始できませんでした。Stripeの設定と出金条件をご確認ください。');
+        } catch (Throwable $error) {
+            // A timeout can also mean Stripe accepted the payout. Keep it reserved for reconciliation.
+            report($error);
+            $this->recordAdminAudit($request, 'payout.process', $payoutRequest, $before, $this->snapshot($payoutRequest->refresh()));
+            abort(502, '出金の結果を確認できません。再送せず、Stripeで処理状況を確認してください。');
+        }
+
+        DB::transaction(function () use ($createdPayout, $reserved): void {
+            $locked = PayoutRequest::query()->whereKey($reserved->id)->lockForUpdate()->firstOrFail();
+            if ($locked->stripe_payout_id === $createdPayout->id) {
+                // The webhook already applied the final result.
+                return;
+            }
+            abort_unless($locked->status === PayoutRequest::STATUS_PROCESSING && ! $locked->stripe_payout_id, 409, 'Payout state changed.');
+
+            $status = $this->statusForStripePayout($createdPayout->status);
+            $locked->forceFill([
+                'status' => $status,
+                'stripe_payout_id' => $createdPayout->id,
+                'failure_reason' => $createdPayout->failureReason,
+            ])->save();
+
             if ($status === PayoutRequest::STATUS_PAID) {
-                $lockedPayoutRequest->ledgerEntries()->update([
-                    'status' => TherapistLedgerEntry::STATUS_PAID,
-                    'updated_at' => now(),
+                $locked->ledgerEntries()->update(['status' => TherapistLedgerEntry::STATUS_PAID]);
+            } elseif ($status === PayoutRequest::STATUS_FAILED) {
+                $locked->ledgerEntries()->update([
+                    'payout_request_id' => null,
+                    'status' => TherapistLedgerEntry::STATUS_AVAILABLE,
                 ]);
             }
         });
