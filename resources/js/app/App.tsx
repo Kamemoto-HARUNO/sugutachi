@@ -176,13 +176,13 @@ function AppRoutes() {
                 <Route path="/therapists/:publicId" element={<UserTherapistDetailPage />} />
                 <Route path="/user/therapists/:publicId" element={<LegacyUserTherapistDetailRedirect />} />
 
+                <Route path="/first-time" element={<FirstTimeGuidePage />} />
                 <Route element={<SupportLayout />}>
                     <Route path="/help" element={<HelpPage />} />
                     <Route path="/contact" element={<ContactPage />} />
                 </Route>
 
                 <Route element={<PublicLayout />}>
-                    <Route path="/first-time" element={<FirstTimeGuidePage />} />
                     <Route path="/blog" element={<BlogIndexPage />} />
                     <Route path="/blog/:slug" element={<BlogDetailPage />} />
                     <Route path="/terms" element={<LegalDocumentPage documentType="terms" title="利用規約" />} />
