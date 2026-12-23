@@ -1,14 +1,41 @@
 import { useNavigate } from 'react-router-dom';
-import { formatRoleLabel, type RoleName } from '../../lib/account';
+import { useAuth } from '../../hooks/useAuth';
+import { usePageTitle } from '../../hooks/usePageTitle';
+import { formatRoleLabel, getRoleDashboardPath, type RoleName } from '../../lib/account';
+import { DashboardListLayout } from '../discovery/DashboardListLayout';
+import { ModeCard } from './ModeCard';
 
 export function RoleAccessPrompt({ role, onContinue }: { role: RoleName; onContinue: () => void }) {
     const navigate = useNavigate();
-    return <main className="mx-auto max-w-lg px-5 py-12 text-slate-100">
-        <div className="rounded-3xl border border-white/15 bg-slate-800 p-6">
-            <h1 className="text-xl font-bold">{formatRoleLabel(role)}モードで開きます</h1>
-            <p className="my-4 text-sm leading-7 text-slate-300">このページは{formatRoleLabel(role)}として利用する画面です。切り替えると、表示・操作に使うプロフィールが変わります。</p>
-            <button type="button" onClick={onContinue} className="min-h-11 w-full rounded-full bg-white px-5 py-3 font-semibold text-slate-900">{formatRoleLabel(role)}モードに切り替えて開く</button>
-            <button type="button" onClick={() => navigate(-1)} className="mt-3 min-h-11 w-full rounded-full border border-white/20 px-5 py-3">戻る</button>
-        </div>
-    </main>;
+    const { activeRole } = useAuth();
+    const home = activeRole ? getRoleDashboardPath(activeRole) : '/';
+    const label = formatRoleLabel(role);
+    usePageTitle('モード切り替え');
+    return (
+        <DashboardListLayout
+            role={activeRole === 'therapist' ? 'therapist' : 'user'}
+            title={
+                <>
+                    <span className="inline-block">モード</span>
+                    <span className="inline-block">切り替え</span>
+                </>
+            }
+            back={{ to: home, label: activeRole === 'admin' ? '管理画面' : 'マイページ' }}
+        >
+            <div className="mx-auto max-w-md">
+                <ModeCard role={role} action={label + 'に切り替えて開く'} onClick={onContinue}>
+                    <p className="leading-6">
+                        このページは{label}モードで開きます。切り替えると、使用するプロフィールが変わります。
+                    </p>
+                </ModeCard>
+                <button
+                    type="button"
+                    onClick={() => (window.history.state?.idx > 0 ? navigate(-1) : navigate(home, { replace: true }))}
+                    className="mt-3 min-h-12 w-full font-semibold underline underline-offset-4"
+                >
+                    切り替えずに戻る
+                </button>
+            </div>
+        </DashboardListLayout>
+    );
 }

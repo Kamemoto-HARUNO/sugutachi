@@ -17,12 +17,8 @@ import {
     type FieldErrors,
 } from '../lib/authForm';
 import { toE164PhoneNumber } from '../lib/phone';
+import { modes } from '../lib/registrationModes';
 import type { ApiEnvelope, LegalDocumentSummary, PublicCampaignRecord, ServiceMeta } from '../lib/types';
-
-const modes = [
-    { role: 'user', description: '予約する', image: '/images/register/uke-card.webp' },
-    { role: 'therapist', description: '予約を受ける', image: '/images/register/tachi-card.webp' },
-] as const;
 
 const consents = [
     { name: 'accepted_terms_version', link: '/terms', title: '利用規約', text: 'に同意します' },
