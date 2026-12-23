@@ -88,8 +88,9 @@ class TherapistTravelRequestController extends Controller
         TherapistProfile $therapistProfile,
         ContactExchangeDetector $detector,
     ): JsonResponse {
+        $areas = json_decode(file_get_contents(resource_path('data/jp-municipalities.json')), true, flags: JSON_THROW_ON_ERROR);
         $validated = $request->validate([
-            'prefecture' => ['required', 'string', 'max:50'],
+            'prefecture' => ['required', 'string', Rule::in(array_keys($areas))],
             'message' => ['required', 'string', 'min:1', 'max:1000'],
         ]);
 
@@ -204,39 +205,37 @@ class TherapistTravelRequestController extends Controller
 
     public function read(Request $request, TherapistTravelRequest $travelRequest): TherapistTravelRequestResource
     {
-        $this->authorizeTherapist($request, $travelRequest);
-
-        if ($travelRequest->status !== TherapistTravelRequest::STATUS_ARCHIVED) {
-            $travelRequest->forceFill([
-                'status' => TherapistTravelRequest::STATUS_READ,
-            ])->save();
-        }
-
-        if (! $travelRequest->read_at) {
-            $travelRequest->forceFill([
-                'read_at' => now(),
-            ])->save();
-        }
-
-        return new TherapistTravelRequestResource($travelRequest->refresh()->load(['userAccount', 'therapistProfile']));
+        return $this->markRead($request, $travelRequest, archive: false);
     }
 
     public function archive(Request $request, TherapistTravelRequest $travelRequest): TherapistTravelRequestResource
     {
+        return $this->markRead($request, $travelRequest, archive: true);
+    }
+
+    private function markRead(Request $request, TherapistTravelRequest $travelRequest, bool $archive): TherapistTravelRequestResource
+    {
         $this->authorizeTherapist($request, $travelRequest);
 
-        $attributes = [
-            'status' => TherapistTravelRequest::STATUS_ARCHIVED,
-            'archived_at' => now(),
-        ];
+        // Route binding may predate another device's archive. Decide under the row lock.
+        $updated = DB::transaction(function () use ($travelRequest, $archive) {
+            $current = TherapistTravelRequest::query()->lockForUpdate()->findOrFail($travelRequest->id);
+            $now = now();
+            $current->read_at ??= $now;
+            if ($archive || $current->status === TherapistTravelRequest::STATUS_ARCHIVED || $current->archived_at) {
+                $current->status = TherapistTravelRequest::STATUS_ARCHIVED;
+                $current->archived_at ??= $now;
+            } else {
+                $current->status = TherapistTravelRequest::STATUS_READ;
+            }
+            if ($current->isDirty()) {
+                $current->save();
+            }
 
-        if (! $travelRequest->read_at) {
-            $attributes['read_at'] = now();
-        }
+            return $current;
+        });
 
-        $travelRequest->forceFill($attributes)->save();
-
-        return new TherapistTravelRequestResource($travelRequest->refresh()->load(['userAccount', 'therapistProfile']));
+        return new TherapistTravelRequestResource($updated->load(['userAccount', 'therapistProfile']));
     }
 
     private function authorizeTherapist(Request $request, TherapistTravelRequest $travelRequest): void

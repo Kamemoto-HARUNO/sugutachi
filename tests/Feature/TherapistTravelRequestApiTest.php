@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\Api\TherapistTravelRequestController;
 use App\Models\Account;
 use App\Models\AccountBlock;
 use App\Models\AppNotification;
@@ -9,6 +10,7 @@ use App\Models\IdentityVerification;
 use App\Models\TherapistProfile;
 use App\Models\TherapistTravelRequest;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Mail;
 use Laravel\Sanctum\Sanctum;
@@ -254,6 +256,70 @@ class TherapistTravelRequestApiTest extends TestCase
         $this->flushHeaders()
             ->getJson("/api/me/therapist/travel-requests/{$travelRequest->public_id}")
             ->assertNotFound();
+    }
+
+    public function test_old_travel_search_links_are_cleaned_before_analytics_initialization(): void
+    {
+        config(['services.gtm.enabled' => true, 'services.gtm.container_id' => 'GTM-TEST']);
+        $this->withoutVite();
+        foreach (['/therapist/travel-requests', '/therapist/travel-requests/trv_example'] as $path) {
+            $this->get($path.'?q=private-search&status=unread')
+                ->assertOk()
+                ->assertSeeInOrder(['history.replaceState', 'gtm.start'], false)
+                ->assertDontSee('private-search', false);
+        }
+        $this->get('/therapists?q=area')->assertOk()->assertDontSee('travelQuery', false);
+    }
+
+    public function test_only_official_prefecture_names_consume_quota(): void
+    {
+        Mail::fake();
+        $user = Account::factory()->create();
+        $user->userProfile()->firstOrCreate(['account_id' => $user->id]);
+        [, $profile] = $this->createTravelRequestableTherapist();
+        Sanctum::actingAs($user);
+        $url = "/api/therapists/{$profile->public_id}";
+
+        $this->postJson($url.'/travel-requests', ['prefecture' => '東京都', 'message' => '金曜日の夜を希望します。'])
+            ->assertCreated();
+        foreach (['東京', '東京都新宿区', '架空県'] as $area) {
+            $this->postJson($url.'/travel-requests', ['prefecture' => $area, 'message' => '金曜日の夜を希望します。'])
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors('prefecture');
+        }
+        $this->getJson($url.'/travel-request-limits')->assertOk()
+            ->assertJsonPath('data.remaining', 4)
+            ->assertJsonCount(1, 'data.area_available_at');
+        $this->assertDatabaseCount('therapist_travel_requests', 1);
+    }
+
+    public function test_stale_read_and_repeated_archive_preserve_archive_and_first_timestamps(): void
+    {
+        [$therapist, $profile] = $this->createTravelRequestableTherapist();
+        $stale = TherapistTravelRequest::create([
+            'public_id' => 'trv_stale_read',
+            'user_account_id' => Account::factory()->create()->id,
+            'therapist_account_id' => $therapist->id,
+            'therapist_profile_id' => $profile->id,
+            'prefecture' => '大阪府',
+            'message_encrypted' => Crypt::encryptString('週末を希望します。'),
+            'status' => TherapistTravelRequest::STATUS_UNREAD,
+        ]);
+        $request = Request::create('/', 'POST');
+        $request->setUserResolver(fn () => $therapist);
+        $controller = app(TherapistTravelRequestController::class);
+        $controller->archive($request, $stale->fresh());
+        $first = $stale->fresh();
+        $this->assertNotNull($first->read_at);
+        $this->assertNotNull($first->archived_at);
+
+        $this->travel(1)->minute();
+        $controller->read($request, $stale);
+        $this->assertSame(TherapistTravelRequest::STATUS_ARCHIVED, $stale->fresh()->status);
+        $controller->archive($request, $stale->fresh());
+        $final = $stale->fresh();
+        $this->assertTrue($first->read_at->equalTo($final->read_at));
+        $this->assertTrue($first->archived_at->equalTo($final->archived_at));
     }
 
     private function createTravelRequestableTherapist(): array

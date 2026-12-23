@@ -6,7 +6,7 @@ import { DashboardListLayout, ListLoadError } from '../components/discovery/Dash
 import { useAuth } from '../hooks/useAuth';
 import { useDashboardData } from '../hooks/useDashboardData';
 import { usePageTitle } from '../hooks/usePageTitle';
-import { apiRequest } from '../lib/api';
+import { ApiError, apiRequest } from '../lib/api';
 import { formatJstDateTime } from '../lib/datetime';
 import type { ApiEnvelope, TherapistTravelRequestRecord as TravelRequest } from '../lib/types';
 
@@ -91,7 +91,7 @@ function RequestList() {
     const status = filters.find((f) => f === params.get('status')) ?? 'all';
     const area = params.get('prefecture') ?? '';
     // Free text can contain names and messages. Keep it out of URLs and page analytics.
-    const [query, setQuery] = useState<string>(state?.travelQuery ?? params.get('q') ?? '');
+    const [query, setQuery] = useState<string>(state?.travelQuery ?? '');
     const term = query.trim().toLowerCase();
     function change(key: string, value: string) {
         const next = new URLSearchParams(params);
@@ -285,7 +285,8 @@ function RequestDetail({ id }: { id: string }) {
     const { token } = useAuth();
     const { search, state } = useLocation();
     const path = endpoint + '/' + id;
-    const { data, failed, retry } = useDashboardData<TravelRequest>(path);
+    const { data, failed, errorStatus, retry } = useDashboardData<TravelRequest>(path);
+    const [removed, setRemoved] = useState(false);
     const [updated, setUpdated] = useState<TravelRequest>();
     const [busy, setBusy] = useState<'read' | 'archive'>();
     const [error, setError] = useState('');
@@ -298,8 +299,9 @@ function RequestDetail({ id }: { id: string }) {
         try {
             const result = await apiRequest<ApiEnvelope<TravelRequest>>(path + '/' + action, { method: 'POST', token });
             setUpdated(result.data);
-        } catch {
-            setError('更新できませんでした。通信状況をご確認ください。');
+        } catch (err) {
+            if (err instanceof ApiError && [403, 404].includes(err.status)) setRemoved(true);
+            else setError('更新できませんでした。通信状況をご確認ください。');
         } finally {
             setBusy(undefined);
         }
@@ -310,7 +312,14 @@ function RequestDetail({ id }: { id: string }) {
             title="リクエスト詳細"
             back={{ to: listPath + search, label: '一覧', state: { travelQuery: state?.travelQuery } }}
         >
-            {failed ? (
+            {removed || errorStatus === 403 || errorStatus === 404 ? (
+                <section className={card + ' space-y-4 text-center'}>
+                    <p role="alert">この出張リクエストは現在表示できません。</p>
+                    <Link className={primary} to={listPath + search} state={{ travelQuery: state?.travelQuery }}>
+                        受信一覧を見る
+                    </Link>
+                </section>
+            ) : failed ? (
                 <ListLoadError retry={retry} />
             ) : !item ? (
                 <p role="status" className="py-10 text-center">

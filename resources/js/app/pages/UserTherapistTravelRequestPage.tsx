@@ -12,56 +12,8 @@ import { ApiError, apiRequest } from '../lib/api';
 import { formatJstDateTime } from '../lib/datetime';
 import { getDefaultServiceAddress } from '../lib/discovery';
 import type { ApiEnvelope, ServiceAddress, TherapistDetail, TherapistTravelRequestRecord } from '../lib/types';
+import { isTravelPrefecture, prefectureOptions } from '../lib/travelRequests';
 
-const prefectureOptions = [
-    '北海道',
-    '青森県',
-    '岩手県',
-    '宮城県',
-    '秋田県',
-    '山形県',
-    '福島県',
-    '茨城県',
-    '栃木県',
-    '群馬県',
-    '埼玉県',
-    '千葉県',
-    '東京都',
-    '神奈川県',
-    '新潟県',
-    '富山県',
-    '石川県',
-    '福井県',
-    '山梨県',
-    '長野県',
-    '岐阜県',
-    '静岡県',
-    '愛知県',
-    '三重県',
-    '滋賀県',
-    '京都府',
-    '大阪府',
-    '兵庫県',
-    '奈良県',
-    '和歌山県',
-    '鳥取県',
-    '島根県',
-    '岡山県',
-    '広島県',
-    '山口県',
-    '徳島県',
-    '香川県',
-    '愛媛県',
-    '高知県',
-    '福岡県',
-    '佐賀県',
-    '長崎県',
-    '熊本県',
-    '大分県',
-    '宮崎県',
-    '鹿児島県',
-    '沖縄県',
-];
 const options = {
     '': '都道府県を選択してください',
     ...Object.fromEntries(prefectureOptions.map((name) => [name, name])),
@@ -73,8 +25,15 @@ type Limits = {
     restricted_until: string | null;
 };
 
+const unavailable = '現在、このタチキャストに出張リクエストを送信できません。';
+
+function isUnavailable(status?: number) {
+    return status === 403 || status === 404 || status === 409;
+}
+
 function sendError(error: unknown) {
     if (error instanceof ApiError) {
+        if (error.status === 422 && error.errors?.prefecture) return '希望エリアを選び直してください。';
         if (error.status === 422) return '連絡先やSNSの情報を含めずに、希望の日時やエリアを入力してください。';
         if (error.status === 429)
             return error.message.includes('restricted')
@@ -82,7 +41,7 @@ function sendError(error: unknown) {
                 : '送信上限に達しました。時間をおいてお試しください。';
         if (error.status === 409 && error.message.includes('same prefecture'))
             return 'このエリアのリクエストは送信済みです。';
-        if ([403, 404, 409].includes(error.status)) return '現在、このタチキャストに出張リクエストを送信できません。';
+        if (isUnavailable(error.status)) return unavailable;
     }
     return '送信結果を確認できませんでした。再送する前に送信状況をご確認ください。';
 }
@@ -115,11 +74,14 @@ function TravelForm({ id }: { id: string }) {
     const [busy, setBusy] = useState(false);
     const [sent, setSent] = useState<TherapistTravelRequestRecord>();
     const [failedPhoto, setFailedPhoto] = useState<string>();
-    const address =
-        addresses.data?.find((row) => row.public_id === params.get('service_address_id')) ??
-        getDefaultServiceAddress(addresses.data ?? []);
+    const addressId = params.get('service_address_id');
+    const address = addresses.data?.find((row) => row.public_id === addressId);
     const suggested =
-        [params.get('prefecture'), address?.prefecture].find((name) => name && prefectureOptions.includes(name)) ?? '';
+        [
+            address?.prefecture,
+            params.get('prefecture'),
+            addressId ? null : getDefaultServiceAddress(addresses.data ?? [])?.prefecture,
+        ].find(isTravelPrefecture) ?? '';
     // Keep the initial suggestion stable when focus triggers an address reload.
     useEffect(() => {
         if (addresses.data || addresses.failed) setChoice((current) => current ?? suggested);
@@ -147,7 +109,7 @@ function TravelForm({ id }: { id: string }) {
     }, [unlock, retry, sent]);
     const detailData = detail.data;
     const available = !!detailData && !detailData.is_self_view && !reason && !!info && !limits.failed && !detail.failed;
-    const valid = available && !!prefecture && !!message.trim() && !sent && !busy;
+    const valid = available && isTravelPrefecture(prefecture) && !!message.trim() && !sent && !busy;
     async function submit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
         if (!token || !valid) return;
@@ -171,8 +133,32 @@ function TravelForm({ id }: { id: string }) {
     }
     const nextParams = new URLSearchParams(params);
     nextParams.delete('prefecture');
+    nextParams.delete('travel_prefecture');
+    const destination = sent?.prefecture ?? prefecture;
+    if (isTravelPrefecture(destination)) {
+        const matching = (addresses.data ?? []).filter((row) => row.prefecture === destination);
+        const meeting = address?.prefecture === destination ? address : getDefaultServiceAddress(matching);
+        nextParams.set('travel_prefecture', destination);
+        if (meeting) nextParams.set('service_address_id', meeting.public_id);
+        else nextParams.delete('service_address_id');
+        if (!meeting || meeting.public_id !== addressId) {
+            nextParams.delete('availability_slot_id');
+            nextParams.delete('requested_start_at');
+            nextParams.delete('walking_time_range');
+        }
+    }
     const slots = '/user' + base + '/availability' + (nextParams.size ? '?' + nextParams : '');
     const primary = actionButton + ' gap-2 bg-[#815721] text-white';
+    if (!sent && (isUnavailable(detail.errorStatus) || isUnavailable(limits.errorStatus) || error === unavailable)) {
+        return (
+            <section className={card + ' space-y-4 text-center'}>
+                <p role="alert">{unavailable}</p>
+                <Link className={primary} to="/user/therapists">
+                    タチキャストを探す
+                </Link>
+            </section>
+        );
+    }
     if (!detailData)
         return detail.failed ? (
             <ListLoadError retry={detail.retry} />

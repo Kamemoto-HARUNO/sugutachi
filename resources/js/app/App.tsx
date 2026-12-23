@@ -127,8 +127,30 @@ function BookingDetailRoute({ role }: { role: 'user' | 'therapist' }) {
     return <Page key={publicId} />;
 }
 
+function legacyTravelSearch(pathname: string, search: string) {
+    if (!/^\/therapist\/travel-requests(?:\/|$)/i.test(pathname)) return null;
+    const params = new URLSearchParams(search);
+    if (!params.has('q')) return null;
+    const travelQuery = params.get('q');
+    params.delete('q');
+    return { travelQuery, search: params.toString() };
+}
+
 function AppRoutes() {
     const { account, activeRole, hasRole, isAuthenticated, isBootstrapping, selectRole } = useAuth();
+
+    // Also cover in-app navigation and history entries created by the old inbox.
+    const location = useLocation();
+    const legacy = legacyTravelSearch(location.pathname, location.search);
+    if (legacy) {
+        return (
+            <Navigate
+                replace
+                to={{ pathname: location.pathname, search: legacy.search, hash: location.hash }}
+                state={{ ...location.state, travelQuery: legacy.travelQuery }}
+            />
+        );
+    }
 
     if (isBootstrapping) {
         return <LoadingScreen title="起動中" message="認証状態とアプリ設定を確認しています。" />;
@@ -571,6 +593,7 @@ function AnalyticsPageViewTracker() {
     const { activeRole, isAuthenticated } = useAuth();
 
     useEffect(() => {
+        if (legacyTravelSearch(location.pathname, location.search)) return;
         trackVirtualPageView({
             page_path: location.pathname === '/reset-password' ? location.pathname : location.pathname + location.search,
             page_title: document.title,
