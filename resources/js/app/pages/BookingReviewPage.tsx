@@ -125,17 +125,13 @@ function ReviewForm({
                             ? ['', 'とても不満', 'やや不満', '普通', '満足', 'とても満足'][overall]
                             : '星をタップして評価してください'}
                     </p>
-                    <details className="group mt-4 border-t border-slate-100">
-                        <summary className="-mb-2 flex min-h-12 cursor-pointer list-none items-center gap-2 font-semibold [&::-webkit-details-marker]:hidden">
+                    <div className="mt-4 border-t border-slate-100 pt-4">
+                        <h2 className="flex items-center gap-2 font-bold">
                             項目別の評価
-                            <span className="text-xs font-normal text-slate-500">
-                                {count ? count + ' / 4項目' : '任意'}
+                            <span className="text-xs font-normal tabular-nums text-slate-500">
+                                {count} / {aspects.length}項目
                             </span>
-                            <BookingIcon
-                                name="arrow"
-                                className="ml-auto size-4 rotate-90 text-slate-500 group-open:-rotate-90"
-                            />
-                        </summary>
+                        </h2>
                         <div className="mt-2 grid gap-x-6 gap-y-2 sm:grid-cols-2">
                             {aspects.map(([key, label]) => (
                                 <RatingInput
@@ -147,7 +143,7 @@ function ReviewForm({
                                 />
                             ))}
                         </div>
-                    </details>
+                    </div>
                 </section>
                 <section className={card}>
                     <label className="block">
