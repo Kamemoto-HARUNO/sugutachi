@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import {
     actionButton,
     BookingActionPage,
@@ -52,25 +52,36 @@ function RefundEntry({ refund }: { refund: BookingRefundRecord }) {
     );
 }
 
+// Keep unsent input while a status retry temporarily unmounts the booking content.
+function useRefundDraft() {
+    const [reason, setReason] = useState('');
+    const [partial, setPartial] = useState(false);
+    const [input, setInput] = useState('');
+    const [detail, setDetail] = useState('');
+    return { reason, setReason, partial, setPartial, input, setInput, detail, setDetail };
+}
+
+type RefundDraft = ReturnType<typeof useRefundDraft>;
+
 function RequestForm({
+    draft,
     booking,
     remaining,
     onSent,
     retry,
 }: {
+    draft: RefundDraft;
     booking: BookingDetailRecord;
     remaining: number;
     onSent: (refund: RefundRequestRecord) => void;
     retry: () => void;
 }) {
     const { token } = useAuth();
-    const [reason, setReason] = useState('');
-    const [partial, setPartial] = useState(false);
-    const [input, setInput] = useState('');
-    const [detail, setDetail] = useState('');
+    const { reason, setReason, partial, setPartial, input, setInput, detail, setDetail } = draft;
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const [checkStatus, setCheckStatus] = useState(false);
+    const reduced = remaining < booking.total_amount;
     const amount = partial ? Number(input) : remaining;
     const valid = !partial || (/^[0-9]+$/.test(input) && amount >= 1 && amount <= remaining);
     async function submit(event: FormEvent) {
@@ -131,13 +142,13 @@ function RequestForm({
                                     onChange={() => setPartial(part)}
                                     className="size-4 accent-[#815721]"
                                 />
-                                {part ? '一部' : remaining < booking.total_amount ? '残額すべて' : '全額'}
+                                {part ? '一部' : reduced ? '残額すべて' : '全額'}
                             </label>
                         ))}
                     </div>
-                    {remaining < booking.total_amount && (
+                    {reduced && (
                         <p className="mt-2 text-xs leading-5 text-slate-600">
-                            返金済みの金額を差し引いた残額は{formatCurrency(remaining)}です。
+                            返金申請できる残額は{formatCurrency(remaining)}です。
                         </p>
                     )}
                     {partial && (
@@ -198,7 +209,7 @@ function RequestForm({
     );
 }
 
-function Refunds({ booking, retry }: { booking: BookingDetailRecord; retry: () => void }) {
+function Refunds({ booking, retry, draft }: { booking: BookingDetailRecord; retry: () => void; draft: RefundDraft }) {
     const [sent, setSent] = useState<RefundRequestRecord>();
     const rows = booking.refunds;
     const pending = rows.find((row) => row.status === 'requested' || row.status === 'approved');
@@ -206,7 +217,9 @@ function Refunds({ booking, retry }: { booking: BookingDetailRecord; retry: () =
     const history = rows.filter((row) => row !== current);
     const refunded =
         booking.refund_breakdown?.processed_amount_total ?? rows.reduce((sum, row) => sum + row.processed_amount, 0);
-    const remaining = Math.max(0, booking.total_amount - refunded);
+    const payment = booking.current_payment_intent;
+    const paid = payment?.status === 'succeeded' && !!payment.stripe_payment_intent_id;
+    const remaining = paid ? Math.max(0, Math.min(booking.total_amount, payment.amount) - refunded) : 0;
     const free = booking.is_free_booking || booking.total_amount === 0;
     const blocked = booking.block_cancellation && booking.block_cancellation.status !== 'resolved';
     const available = ['therapist_completed', 'completed', 'canceled'].includes(booking.status);
@@ -269,20 +282,29 @@ function Refunds({ booking, retry }: { booking: BookingDetailRecord; retry: () =
                 </section>
             ) : blocked ? (
                 <p className={card}>運営がこの予約の精算を確認しています。</p>
+            ) : !paid ? (
+                <p className={card}>
+                    {payment?.status === 'canceled'
+                        ? '決済は取り消されています。返金申請は不要です。'
+                        : '確定した決済がないため、返金申請はできません。'}
+                </p>
             ) : remaining === 0 ? (
-                <p className={card}>予約金額の全額が返金済みです。</p>
-            ) : booking.status === 'canceled' && booking.current_payment_intent?.status === 'canceled' ? (
-                <p className={card}>決済は取り消されています。返金申請は不要です。</p>
+                <p className={card}>全額が返金済みです。</p>
             ) : !available ? (
                 <p className={card}>現在の予約状態では返金申請はできません。</p>
             ) : (
                 !pending &&
                 !justSent && (
                     <RequestForm
+                        draft={draft}
                         booking={booking}
                         remaining={remaining}
                         retry={retry}
                         onSent={(refund) => {
+                            draft.setDetail('');
+                            draft.setInput('');
+                            draft.setReason('');
+                            draft.setPartial(false);
                             setSent(refund);
                             window.scrollTo(0, 0);
                         }}
@@ -293,10 +315,16 @@ function Refunds({ booking, retry }: { booking: BookingDetailRecord; retry: () =
     );
 }
 
-export function UserBookingRefundPage() {
+function RefundPage() {
+    const draft = useRefundDraft();
     return (
         <BookingActionPage title="返金申請">
-            {(booking, retry) => <Refunds booking={booking} retry={retry} />}
+            {(booking, retry) => <Refunds booking={booking} retry={retry} draft={draft} />}
         </BookingActionPage>
     );
+}
+
+export function UserBookingRefundPage() {
+    const { publicId } = useParams();
+    return <RefundPage key={publicId} />;
 }

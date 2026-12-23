@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
     actionButton,
@@ -67,7 +67,9 @@ function Cancellation({ booking }: { booking: BookingDetailRecord }) {
     const { token } = useAuth();
     const path = '/bookings/' + booking.public_id;
     const [preview, setPreview] = useState<BookingCancellationPreview>();
-    const [attempt, setAttempt] = useState(0);
+    const [checking, setChecking] = useState(false);
+    const [confirmation, setConfirmation] = useState<'same' | 'changed'>();
+    const previewRequest = useRef<AbortController | null>(null);
     const [loadError, setLoadError] = useState('');
     const [reason, setReason] = useState('');
     const [memo, setMemo] = useState('');
@@ -77,29 +79,59 @@ function Cancellation({ booking }: { booking: BookingDetailRecord }) {
     const dialog = useRef<HTMLDialogElement>(null);
     const { date, time } = bookingTime(booking);
     const blocked = booking.block_cancellation && booking.block_cancellation.status !== 'resolved';
+    const refreshPreview = useCallback(
+        async (previous?: BookingCancellationPreview) => {
+            if (!token) return;
+            previewRequest.current?.abort();
+            const controller = new AbortController();
+            previewRequest.current = controller;
+            const { signal } = controller;
+            setConfirmation(undefined);
+            setChecking(true);
+            setLoadError('');
+            if (!previous) setPreview(undefined);
+            try {
+                const { data } = await apiRequest<ApiEnvelope<BookingCancellationPreview>>(path + '/cancel-preview', {
+                    token,
+                    method: 'POST',
+                    signal,
+                });
+                if (signal.aborted) return;
+                setPreview(data);
+                if (previous) {
+                    const changed =
+                        previous.cancel_fee_amount !== data.cancel_fee_amount ||
+                        previous.refund_amount !== data.refund_amount;
+                    setConfirmation(changed ? 'changed' : 'same');
+                }
+            } catch (err) {
+                if (signal.aborted) return;
+                setPreview(undefined);
+                setLoadError(
+                    err instanceof ApiError && err.status === 409
+                        ? err.message
+                        : 'キャンセル条件を確認できませんでした。',
+                );
+                if (previous) window.scrollTo(0, 0);
+            } finally {
+                if (!signal.aborted) setChecking(false);
+            }
+        },
+        [token, path],
+    );
+
     useEffect(() => {
-        if (!token || result || blocked) return;
-        const controller = new AbortController();
-        const { signal } = controller;
-        setLoadError('');
-        setPreview(undefined);
-        apiRequest<ApiEnvelope<BookingCancellationPreview>>(path + '/cancel-preview', { token, method: 'POST', signal })
-            .then(({ data }) => {
-                if (!signal.aborted) setPreview(data);
-            })
-            .catch((err) => {
-                if (!signal.aborted)
-                    setLoadError(
-                        err instanceof ApiError && err.status === 409
-                            ? err.message
-                            : 'キャンセル条件を確認できませんでした。',
-                    );
-            });
-        return () => controller.abort();
-    }, [token, path, attempt, booking.status, booking.total_amount, booking.scheduled_start_at, blocked, result]);
+        if (!result && !blocked) void refreshPreview();
+        return () => previewRequest.current?.abort();
+    }, [refreshPreview, booking.status, booking.total_amount, booking.scheduled_start_at, blocked, result]);
+
+    useEffect(() => {
+        if (confirmation) dialog.current?.showModal();
+        else dialog.current?.close();
+    }, [confirmation]);
 
     async function confirm() {
-        if (!token || !preview || busy || !reason || result) return;
+        if (!token || !preview || !confirmation || checking || busy || !reason || result) return;
         setBusy(true);
         setError('');
         try {
@@ -120,7 +152,7 @@ function Cancellation({ booking }: { booking: BookingDetailRecord }) {
                     ? err.message
                     : '処理結果を確認できませんでした。予約詳細で現在の状態を確認してください。',
             );
-            setAttempt((n) => n + 1);
+            void refreshPreview();
         } finally {
             dialog.current?.close();
             setBusy(false);
@@ -170,7 +202,7 @@ function Cancellation({ booking }: { booking: BookingDetailRecord }) {
             ) : loadError ? (
                 <section className={card}>
                     <p role="alert">{loadError}</p>
-                    <button onClick={() => setAttempt((n) => n + 1)} className="mt-2 min-h-11 underline">
+                    <button onClick={() => void refreshPreview()} className="mt-2 min-h-11 underline">
                         再読み込み
                     </button>
                 </section>
@@ -205,10 +237,13 @@ function Cancellation({ booking }: { booking: BookingDetailRecord }) {
                     <form
                         onSubmit={(e) => {
                             e.preventDefault();
-                            if (reason && !busy) dialog.current?.showModal();
+                            if (reason && !busy && !checking) {
+                                setError('');
+                                void refreshPreview(preview);
+                            }
                         }}
                     >
-                        <fieldset className={card + ' min-w-0 space-y-4'} disabled={busy}>
+                        <fieldset className={card + ' min-w-0 space-y-4'} disabled={busy || checking}>
                             <FormSelect
                                 label="キャンセル理由"
                                 value={reason}
@@ -227,13 +262,14 @@ function Cancellation({ booking }: { booking: BookingDetailRecord }) {
                                 disabled={!reason}
                                 className={actionButton + ' bg-[#815721] text-white'}
                             >
-                                キャンセル内容を確認する
+                                {checking ? '最新の金額を確認中…' : 'キャンセル内容を確認する'}
                             </button>
                         </fieldset>
                     </form>
                     <dialog
                         ref={dialog}
                         aria-labelledby="cancel-title"
+                        onClose={() => setConfirmation(undefined)}
                         onCancel={(e) => {
                             if (busy) e.preventDefault();
                         }}
@@ -247,6 +283,11 @@ function Cancellation({ booking }: { booking: BookingDetailRecord }) {
                             <br />
                             {date} {time}
                         </p>
+                        {confirmation === 'changed' && (
+                            <p role="alert" className="rounded-xl bg-amber-50 p-3 font-semibold text-amber-950">
+                                金額が変わりました。最新の金額をご確認ください。
+                            </p>
+                        )}
                         <div className="rounded-xl bg-slate-50 py-4">
                             <Amounts preview={preview} />
                         </div>

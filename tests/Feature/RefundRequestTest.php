@@ -114,6 +114,67 @@ class RefundRequestTest extends TestCase
             ->assertJsonPath('message', '無料予約では返金申請は利用できません。');
     }
 
+    public function test_partial_refund_limits_new_requests_and_defaults_to_the_remaining_amount(): void
+    {
+        [$user, , $booking, $payment] = $this->createRefundFixture(Booking::STATUS_COMPLETED);
+        $this->withToken($user->createToken('api')->plainTextToken);
+        $path = "/api/bookings/{$booking->public_id}/refund-requests";
+        $booking->refunds()->create([
+            'public_id' => 'ref_partial',
+            'requested_by_account_id' => $user->id,
+            'payment_intent_id' => $payment->id,
+            'reason_code' => 'service_issue',
+            'status' => Refund::STATUS_PROCESSED,
+            'requested_amount' => 8000,
+            'approved_amount' => 6000,
+            'processed_at' => now(),
+        ]);
+
+        $body = ['reason_code' => 'billing_issue'];
+        $this->postJson($path, $body + ['requested_amount' => 12300])->assertConflict();
+        $this->postJson($path, $body + ['requested_amount' => 6301])->assertConflict();
+        $this->assertDatabaseCount('refunds', 1);
+        $this->postJson($path, $body)->assertCreated()->assertJsonPath('data.requested_amount', 6300);
+        $this->postJson($path, $body)->assertConflict();
+        $last = $booking->refunds()->latest('id')->firstOrFail();
+        $last->update(['status' => Refund::STATUS_APPROVED, 'approved_amount' => 6300]);
+        $this->postJson($path, $body)->assertConflict();
+        $last->update(['status' => Refund::STATUS_PROCESSED, 'processed_at' => now()]);
+        $this->postJson($path, $body + ['requested_amount' => 1])->assertConflict();
+        $this->assertDatabaseCount('refunds', 2);
+    }
+
+    public function test_cancel_before_payment_setup_cannot_create_a_refund_request(): void
+    {
+        [$user, , $booking, $payment] = $this->createRefundFixture(Booking::STATUS_PAYMENT_AUTHORIZING);
+        $payment->delete();
+        $this->withToken($user->createToken('api')->plainTextToken);
+        $path = "/api/bookings/{$booking->public_id}";
+        $this->postJson($path.'/cancel', [
+            'reason_code' => 'other',
+            'expected_cancel_fee_amount' => 0,
+            'expected_refund_amount' => 12300,
+        ])->assertOk()->assertJsonPath('data.booking.status', Booking::STATUS_CANCELED);
+        $this->postJson($path.'/refund-requests', ['reason_code' => 'billing_issue'])->assertConflict();
+        $this->assertDatabaseCount('refunds', 0);
+    }
+
+    public function test_only_a_settled_current_payment_is_refundable(): void
+    {
+        [$user, , $booking, $payment] = $this->createRefundFixture(Booking::STATUS_CANCELED);
+        $this->withToken($user->createToken('api')->plainTextToken);
+        $path = "/api/bookings/{$booking->public_id}/refund-requests";
+        $body = ['reason_code' => 'billing_issue'];
+        foreach ([PaymentIntent::STRIPE_STATUS_CANCELED, PaymentIntent::STRIPE_STATUS_REQUIRES_CAPTURE, 'processing'] as $status) {
+            $payment->update(['status' => $status, 'captured_at' => null]);
+            $this->postJson($path, $body)->assertConflict();
+        }
+        $payment->update(['status' => PaymentIntent::STRIPE_STATUS_SUCCEEDED, 'amount' => 7500, 'captured_at' => now()]);
+        $this->postJson($path, $body + ['requested_amount' => 7501])->assertConflict();
+        $this->postJson($path, $body + ['requested_amount' => 7500])->assertCreated();
+        $this->assertDatabaseCount('refunds', 1);
+    }
+
     private function createRefundFixture(string $status, bool $freeBooking = false): array
     {
         $user = Account::factory()->create(['public_id' => 'acc_user_refund']);
