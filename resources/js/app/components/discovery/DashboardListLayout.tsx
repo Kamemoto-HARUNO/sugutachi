@@ -10,7 +10,7 @@ export function DashboardListLayout({
     children,
 }: {
     role: 'user' | 'therapist';
-    title: string;
+    title: ReactNode;
     back?: { to: string; label: string; state?: unknown };
     action?: ReactNode;
     children: ReactNode;
@@ -18,23 +18,23 @@ export function DashboardListLayout({
     const container = role === 'user' ? 'mx-auto max-w-3xl' : 'mx-auto max-w-2xl';
     return (
         <div className="min-h-[calc(100dvh-var(--mode-bar-height,0px))] bg-[#f5f6f7] text-sm text-[#17202b] [color-scheme:light] [overflow-wrap:anywhere]">
-            <header className="mode-sticky-header sticky z-20 border-b border-slate-200 bg-white">
+            <header className="mode-sticky-header @container sticky z-20 border-b border-slate-200 bg-white">
                 <div
                     className={
                         container +
-                        ' grid min-h-15 grid-cols-[1fr_auto_1fr] items-center px-3 text-[13px] font-semibold sm:px-4 sm:text-sm'
+                        ' grid min-h-15 grid-cols-[1fr_auto_1fr] items-center gap-1 px-3 text-[13px] font-semibold sm:px-4 sm:text-sm'
                     }
                 >
                     <Link
                         to={back?.to ?? '/' + role + '/dashboard'}
                         state={back?.state}
                         aria-label={(back?.label ?? 'マイページ') + 'に戻る'}
-                        className="flex min-h-11 min-w-11 items-center gap-1 justify-self-start hover:underline"
+                        className="flex min-h-11 min-w-[44px] items-center gap-1 justify-self-start hover:underline"
                     >
                         <BookingIcon name="back" />
-                        <span className="hidden min-[360px]:inline">{back?.label ?? 'マイページ'}</span>
+                        <span className="hidden @min-[22.5rem]:inline">{back?.label ?? 'マイページ'}</span>
                     </Link>
-                    <h1 className="text-base font-bold sm:text-lg">{title}</h1>
+                    <h1 className="text-center text-base font-bold text-balance sm:text-lg">{title}</h1>
                     {action}
                 </div>
             </header>

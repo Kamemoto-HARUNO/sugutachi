@@ -1,45 +1,24 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ModeCard } from '../components/account/ModeCard';
 import { BookingIcon } from '../components/booking/BookingIcon';
 import { DashboardListLayout } from '../components/discovery/DashboardListLayout';
 import { useAuth } from '../hooks/useAuth';
+import { useModeDestination } from '../hooks/useModeDestination';
 import { usePageTitle } from '../hooks/usePageTitle';
-import {
-    formatRoleLabel,
-    getActiveRoles,
-    getRoleDashboardPath,
-    inferRoleFromPath,
-    type RoleName,
-} from '../lib/account';
-import { requestMessage, useAuthReturn } from '../lib/authForm';
+import { formatRoleLabel, getActiveRoles, getRoleDashboardPath, type RoleName } from '../lib/account';
+import { requestMessage } from '../lib/authForm';
 import { modes } from '../lib/registrationModes';
+import { verificationState } from '../lib/userVerification';
 
 type MemberRole = (typeof modes)[number]['role'];
-
-function returnPath(path: string | null) {
-    if (!path || /[\u0000-\u001f]/.test(path)) return null;
-    const url = new URL(path, window.location.origin);
-    // Don't send the user back into a nested mode prompt or a sign-in flow.
-    if (
-        url.origin !== window.location.origin ||
-        /^\/(?:\/|(?:role-select|(?:admin\/)?login|register|reset-password)(?:\/|$))/i.test(url.pathname)
-    )
-        return null;
-    return url.pathname + url.search + url.hash;
-}
 
 export function RoleSelectPage() {
     const navigate = useNavigate();
     const location = useLocation();
-    const [params] = useSearchParams();
-    const { account, activeRole, addRole, logout, selectRole } = useAuth();
+    const { requested, continuation } = useModeDestination();
+    const { account, activeRole, addingRole, addRole, logout, selectRole } = useAuth();
     const roles = getActiveRoles(account);
-    const { returnTo } = useAuthReturn();
-    const destination = returnPath(returnTo);
-    const target = inferRoleFromPath(destination?.split(/[?#]/)[0]);
-    const hint = params.get('add_role');
-    const requested = hint === 'user' || hint === 'therapist' ? hint : target;
     const addable = modes.filter(({ role }) => !roles.includes(role));
     const adding = requested !== null && addable.some(({ role }) => role === requested);
     const title = adding ? 'モード追加' : 'モード選択';
@@ -50,7 +29,8 @@ export function RoleSelectPage() {
         if (adding) window.scrollTo(0, 0);
     }, [adding, requested]);
 
-    const [pending, setPending] = useState<MemberRole | 'logout'>();
+    const [loggingOut, setLoggingOut] = useState(false);
+    const pending = loggingOut || !!addingRole;
     const [error, setError] = useState<{ role: MemberRole; message: string }>();
     const submitting = useRef(false);
     const currentLocation = useRef<string | null>(location.key);
@@ -62,39 +42,34 @@ export function RoleSelectPage() {
         };
     }, [location.key]);
 
-    function continuation(role: RoleName) {
-        if (!destination || (target && target !== role)) return null;
-        if (role === 'admin' && /^\/messages(?:[?#/]|$)/.test(destination)) return null;
-        return destination;
-    }
-
     function additionHelp(role: MemberRole) {
         const next = continuation(role);
         if (role === 'therapist') {
             return '追加後にプロフィールやメニューを設定して、予約の受付を始めましょう。';
         }
-        if (next && /^\/(?:user\/)?therapists\/[^/?#]+\/?(?:[?#]|$)/.test(next)) {
-            return '追加後は、見ていたタチキャストの詳細に戻って質問や予約ができます。';
-        }
-        return '追加すると、タチキャストへの質問や予約ができるようになります。';
+        const description =
+            next && /^\/(?:user\/)?therapists\/[^/?#]+\/?(?:[?#]|$)/.test(next)
+                ? '追加後は、見ていたタチキャストの詳細に戻ります。'
+                : 'タチキャストに質問したり、空き枠から予約したりできます。';
+        return verificationState(account?.latest_identity_verification).ready
+            ? description
+            : description + '予約には本人確認・年齢確認が必要です。';
     }
 
     function open(role: RoleName) {
-        if (submitting.current) return;
+        if (submitting.current || pending) return;
         selectRole(role);
         navigate(continuation(role) ?? getRoleDashboardPath(role), { replace: true });
     }
 
     async function enable(role: MemberRole) {
-        if (submitting.current) return;
+        if (submitting.current || pending) return;
         submitting.current = true;
-        setPending(role);
         setError(undefined);
         try {
-            // The provider activates the new role using the updated account from the server.
-            const updated = await addRole(role);
-            if (currentLocation.current !== location.key) return;
-            if (!getActiveRoles(updated).includes(role)) throw new Error();
+            const stillHere = () => currentLocation.current === location.key;
+            await addRole(role, stillHere);
+            if (!stillHere()) return;
             const fallback = role === 'therapist' ? '/therapist/onboarding' : getRoleDashboardPath(role);
             navigate(continuation(role) ?? fallback, { replace: true });
         } catch (cause) {
@@ -109,7 +84,6 @@ export function RoleSelectPage() {
             }
         } finally {
             submitting.current = false;
-            setPending(undefined);
         }
     }
 
@@ -139,7 +113,7 @@ export function RoleSelectPage() {
                         <button
                             type="button"
                             key={role}
-                            disabled={!!pending}
+                            disabled={pending}
                             onClick={() => open(role)}
                             className="flex min-h-16 w-full items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-left font-bold"
                         >
@@ -160,7 +134,7 @@ export function RoleSelectPage() {
                         role={role}
                         current={current}
                         action={action}
-                        disabled={!!pending}
+                        disabled={pending}
                         onClick={() => open(role)}
                     />
                 );
@@ -174,9 +148,9 @@ export function RoleSelectPage() {
                 <ModeCard
                     key={role}
                     role={role}
-                    disabled={!!pending}
+                    disabled={pending}
                     onClick={() => enable(role)}
-                    action={pending === role ? '追加中…' : formatRoleLabel(role) + 'モードを追加'}
+                    action={addingRole === role ? '追加中…' : formatRoleLabel(role) + 'モードを追加'}
                 >
                     <p className="leading-6">{additionHelp(role)}</p>
                     {error?.role === role && (
@@ -195,7 +169,10 @@ export function RoleSelectPage() {
             title={title}
             back={{ to: home, label: !activeRole ? 'トップ' : activeRole === 'admin' ? '管理画面' : 'マイページ' }}
             action={
-                <Link to="/help" className="flex min-h-11 items-center justify-self-end font-semibold hover:underline">
+                <Link
+                    to="/help"
+                    className="flex min-h-11 items-center justify-self-end whitespace-nowrap font-semibold hover:underline"
+                >
                     ヘルプ
                 </Link>
             }
@@ -214,14 +191,14 @@ export function RoleSelectPage() {
                 </div>
                 <button
                     type="button"
-                    disabled={!!pending}
+                    disabled={pending}
                     onClick={() => {
-                        setPending('logout');
-                        void logout().catch(() => setPending(undefined));
+                        setLoggingOut(true);
+                        void logout().catch(() => setLoggingOut(false));
                     }}
                     className="mx-auto block min-h-11 px-4 text-[13px] font-semibold text-slate-600 underline underline-offset-4"
                 >
-                    {pending === 'logout' ? 'ログアウト中…' : 'ログアウト'}
+                    {loggingOut ? 'ログアウト中…' : 'ログアウト'}
                 </button>
             </div>
         </DashboardListLayout>

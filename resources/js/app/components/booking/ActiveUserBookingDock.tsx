@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
+import { inferRoleFromPath } from '../../lib/account';
 import { ApiError, apiRequest, unwrapData } from '../../lib/api';
 import { formatJstDateTime } from '../../lib/datetime';
 import type {
@@ -260,9 +261,11 @@ export function ActiveUserBookingDock() {
     const isMessageScreen = /^\/(user|therapist)\/(?:messages(?:\/|$)|direct-messages(?:\/|$)|bookings\/[^/]+\/messages(?:\/|$))/.test(location.pathname);
     const isBookingScreen = /^\/(user|therapist)\/bookings(?:\/[^/]+)?\/?$/.test(location.pathname);
     const isSettingsScreen = /^\/user\/(?:service-addresses|profile|identity-verification)\/?$/.test(location.pathname) || /^\/therapist\/(?:menus|pricing)\/?$/.test(location.pathname);
+    const routeRole = inferRoleFromPath(location.pathname);
+    const isModeScreen = /^\/role-select\/?$/i.test(location.pathname) || (routeRole !== null && routeRole !== activeRole);
     // The user dashboard already refreshes and displays the active bookings.
     const isUserDashboard = /^\/user\/dashboard\/?$/.test(location.pathname);
-    const shouldShow = mode !== null && !isUserDashboard && !isMessageScreen && !isBookingScreen && !isSettingsScreen;
+    const shouldShow = mode !== null && !isModeScreen && !isUserDashboard && !isMessageScreen && !isBookingScreen && !isSettingsScreen;
 
     const loadItems = useCallback(async () => {
         if (!token || !shouldShow || !mode) {

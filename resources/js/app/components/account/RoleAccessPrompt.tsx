@@ -14,7 +14,12 @@ export function RoleAccessPrompt({ role, onContinue }: { role: RoleName; onConti
     return (
         <DashboardListLayout
             role={activeRole === 'therapist' ? 'therapist' : 'user'}
-            title="モード切り替え"
+            title={
+                <>
+                    <span className="inline-block">モード</span>
+                    <span className="inline-block">切り替え</span>
+                </>
+            }
             back={{ to: home, label: activeRole === 'admin' ? '管理画面' : 'マイページ' }}
         >
             <div className="mx-auto max-w-md">

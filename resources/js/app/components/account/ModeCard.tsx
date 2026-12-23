@@ -38,7 +38,7 @@ export function ModeCard({ role, current, action, onClick, disabled, children }:
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
             <div
                 className={
-                    'relative flex min-h-32 min-[360px]:min-h-36 items-center overflow-hidden px-4 py-4 sm:px-5 ' +
+                    'relative flex min-h-[128px] min-[360px]:min-h-[144px] items-center overflow-hidden p-[16px] sm:px-5 ' +
                     style.hero
                 }
             >
@@ -49,8 +49,8 @@ export function ModeCard({ role, current, action, onClick, disabled, children }:
                             選択中
                         </p>
                     )}
-                    <h2 className="text-[22px] font-bold leading-8 sm:text-2xl">{formatRoleLabel(role)}</h2>
-                    <p className="mt-1 text-[13px] font-medium leading-5 [text-wrap:balance] sm:text-sm">
+                    <h2 className="text-[22px] font-bold leading-[1.45] sm:text-2xl">{formatRoleLabel(role)}</h2>
+                    <p className="mt-1 text-[13px] font-medium leading-[1.55] text-balance sm:text-sm">
                         {style.summary}
                     </p>
                 </div>
@@ -66,16 +66,20 @@ export function ModeCard({ role, current, action, onClick, disabled, children }:
                     <BookingIcon name="shield" className="absolute right-[12%] size-20 opacity-65" />
                 )}
             </div>
-            <div className="space-y-3.5 p-4">
+            <div className="@container space-y-3.5 p-[16px]">
                 {children}
                 <button
                     type="button"
                     disabled={disabled}
                     onClick={onClick}
-                    className={actionButton + ' gap-1.5 py-2 text-white ' + style.button}
+                    className={
+                        actionButton +
+                        ' gap-1.5 py-2 text-white @max-[14rem]:rounded-2xl @max-[14rem]:px-2 ' +
+                        style.button
+                    }
                 >
-                    {action}
-                    {!disabled && <BookingIcon name="arrow" className="size-4" />}
+                    <span className="text-balance">{action}</span>
+                    {!disabled && <BookingIcon name="arrow" className="size-4 @max-[14rem]:hidden" />}
                 </button>
             </div>
         </section>

@@ -227,7 +227,7 @@
     }
 }
 
-.mode-bar { position: fixed; top: var(--mode-viewport-top, 0px); inset-inline: 0; z-index: 55; height: 44px; border-bottom: 1px solid rgb(0 0 0 / 8%); }
+.mode-bar { position: fixed; top: var(--mode-viewport-top, 0px); inset-inline: 0; z-index: 55; container-type: inline-size; box-shadow: inset 0 -1px rgb(0 0 0 / 8%); }
 .mode-page-content { padding-top: var(--mode-bar-height, 0px); }
 .mode-sticky-header { top: var(--mode-bar-height, 0px); }
 .mode-booking-header { top: calc(var(--mode-bar-height, 0px) + 1rem); }
