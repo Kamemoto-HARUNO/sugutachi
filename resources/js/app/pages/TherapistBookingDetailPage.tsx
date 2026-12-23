@@ -36,23 +36,6 @@ interface BookingAmountLine {
     note?: string | null;
 }
 
-interface BookingCancellationPreview {
-    cancel_fee_amount: number;
-    refund_amount: number;
-    policy_code: string;
-    policy_label: string;
-    payment_action: string;
-}
-
-const cancelReasonOptions = [
-    { value: 'schedule_conflict', label: '予定の都合がつかない' },
-    { value: 'location_issue', label: '場所の都合で対応できない' },
-    { value: 'health_issue', label: '体調不良' },
-    { value: 'safety_concern', label: '安全上の懸念' },
-    { value: 'emergency', label: '急な事情' },
-    { value: 'other', label: 'その他' },
-];
-
 const ageRangeLabels: Record<string, string> = {
     '18_24': '18-24歳',
     '20s': '20代',
@@ -466,30 +449,10 @@ function CompletionTimeInput({ label, value, min, max, onChange }: {
     );
 }
 
-function canTherapistCancel(status: string): boolean {
-    return ['accepted', 'moving', 'arrived'].includes(status);
-}
-
-function paymentActionLabel(action: string | null | undefined): string {
-    switch (action) {
-        case 'void_authorization':
-            return 'カード与信を取消';
-        case 'capture_full_amount':
-            return '全額を決済';
-        case 'capture_cancel_fee_and_refund_remaining':
-            return 'キャンセル料を確定して差額返金';
-        default:
-            return '未設定';
-    }
-}
-
 export function TherapistBookingDetailPage() {
     const { publicId } = useParams();
     const { token } = useAuth();
     const [booking, setBooking] = useState<BookingDetailRecord | null>(null);
-    const [cancellationPreview, setCancellationPreview] = useState<BookingCancellationPreview | null>(null);
-    const [cancelReasonCode, setCancelReasonCode] = useState('schedule_conflict');
-    const [cancelReasonNote, setCancelReasonNote] = useState('');
     const [error, setError] = useState<string | null>(null);
     const [successMessage, setSuccessMessage] = useState<string | null>(null);
     const [isLoading, setIsLoading] = useState(true);
@@ -498,9 +461,6 @@ export function TherapistBookingDetailPage() {
     const [arrivalConfirmationCode, setArrivalConfirmationCode] = useState('');
     const [completionStartedAtInput, setCompletionStartedAtInput] = useState('');
     const [manualEnd, setManualEnd] = useState<string | null>(null);
-    const [isLoadingCancelPreview, setIsLoadingCancelPreview] = useState(false);
-    const [isCanceling, setIsCanceling] = useState(false);
-
     usePageTitle(booking ? `${booking.counterparty?.display_name ?? '予約'}の詳細` : 'タチキャスト予約詳細');
     const stageFeedback = booking && ['moving', 'arrived', 'in_progress'].includes(booking.status);
     useToastOnMessage(stageFeedback ? null : successMessage, 'success');
@@ -545,54 +505,6 @@ export function TherapistBookingDetailPage() {
             isMounted = false;
         };
     }, [loadBooking]);
-
-    useEffect(() => {
-        let isMounted = true;
-
-        async function loadCancelPreview() {
-            if (!token || !booking || !canTherapistCancel(booking.status) || booking.pending_no_show_report) {
-                setCancellationPreview(null);
-                return;
-            }
-
-            setIsLoadingCancelPreview(true);
-
-            try {
-                const payload = await apiRequest<ApiEnvelope<BookingCancellationPreview>>(`/bookings/${booking.public_id}/cancel-preview`, {
-                    method: 'POST',
-                    token,
-                });
-
-                if (!isMounted) {
-                    return;
-                }
-
-                setCancellationPreview(unwrapData(payload));
-            } catch (requestError) {
-                if (!isMounted) {
-                    return;
-                }
-
-                const message =
-                    requestError instanceof ApiError
-                        ? requestError.message
-                        : 'キャンセル条件の取得に失敗しました。';
-
-                setError(message);
-                setCancellationPreview(null);
-            } finally {
-                if (isMounted) {
-                    setIsLoadingCancelPreview(false);
-                }
-            }
-        }
-
-        void loadCancelPreview();
-
-        return () => {
-            isMounted = false;
-        };
-    }, [booking, token]);
 
     const pendingTherapistNoShowReport = useMemo(
         () => (booking?.pending_no_show_report?.reported_by_role === 'therapist' ? booking.pending_no_show_report : null),
@@ -733,41 +645,6 @@ export function TherapistBookingDetailPage() {
             setError(message);
         } finally {
             setIsSubmittingCompletionWindow(false);
-        }
-    }
-
-    async function handleCancel() {
-        if (!token || !booking || !canTherapistCancel(booking.status) || isCanceling) {
-            return;
-        }
-
-        setIsCanceling(true);
-        setError(null);
-        setSuccessMessage(null);
-
-        try {
-            await apiRequest<{ data: { booking: BookingDetailRecord; cancellation: BookingCancellationPreview } }>(
-                `/bookings/${booking.public_id}/cancel`,
-                {
-                    method: 'POST',
-                    token,
-                    body: {
-                        reason_code: cancelReasonCode,
-                        reason_note: cancelReasonNote,
-                    },
-                },
-            );
-
-            await reloadAfterMutation('タチキャスト都合キャンセルを処理しました。利用者へ理由通知も送信されています。');
-        } catch (requestError) {
-            const message =
-                requestError instanceof ApiError
-                    ? requestError.message
-                    : 'キャンセル処理に失敗しました。';
-
-            setError(message);
-        } finally {
-            setIsCanceling(false);
         }
     }
 
@@ -983,92 +860,21 @@ export function TherapistBookingDetailPage() {
                     )}
                 </>
             }
-            cancellation={canTherapistCancel(booking.status) && !pendingTherapistNoShowReport && (
-                <div className="border-b border-slate-100">
-                    <BookingPanel icon="cancel" title="予約のキャンセル">
-                        <div className="space-y-4">
-                            <p className="mt-2 text-sm leading-7 text-[#475569]">
-                                利用者へ理由を通知し、状況に応じた返金処理を自動で進めます。キャンセル回数はプロフィール側の運用指標にも反映されます。
-                            </p>
-                            {isLoadingCancelPreview ? (
-                                <div className="rounded-[20px] border border-[#e0cda8] bg-white px-4 py-4 text-sm text-[#475569]">
-                                    キャンセル条件を確認中...
-                                </div>
-                            ) : cancellationPreview ? (
-                                <div className="rounded-[20px] border border-[#e0cda8] bg-white px-4 py-4 text-sm text-[#48505a]">
-                                    <div className="flex items-center justify-between gap-4">
-                                        <span>ポリシー</span>
-                                        <span className="font-semibold text-[#17202b]">{cancellationPreview.policy_label}</span>
-                                    </div>
-                                    <div className="mt-2 flex items-center justify-between gap-4">
-                                        <span>利用者への返金額</span>
-                                        <span className="font-semibold text-[#17202b]">{formatCurrency(cancellationPreview.refund_amount)}</span>
-                                    </div>
-                                    <div className="mt-2 flex items-center justify-between gap-4">
-                                        <span>決済処理</span>
-                                        <span className="font-semibold text-[#17202b]">{paymentActionLabel(cancellationPreview.payment_action)}</span>
-                                    </div>
-                                </div>
-                            ) : null}
-
-                            <label className="space-y-2">
-                                <span className="text-sm font-semibold text-[#17202b]">理由カテゴリ</span>
-                                <select
-                                    value={cancelReasonCode}
-                                    onChange={(event) => {
-                                        setCancelReasonCode(event.target.value);
-                                    }}
-                                    className="w-full rounded-[16px] border border-[#d8c39b] bg-white px-4 py-3 text-sm text-[#17202b] outline-none transition focus:border-[#b38a44]"
-                                >
-                                    {cancelReasonOptions.map((option) => (
-                                        <option key={option.value} value={option.value}>
-                                            {option.label}
-                                        </option>
-                                    ))}
-                                </select>
-                            </label>
-
-                            <label className="space-y-2">
-                                <span className="text-sm font-semibold text-[#17202b]">利用者へ伝える理由</span>
-                                <textarea
-                                    value={cancelReasonNote}
-                                    onChange={(event) => {
-                                        setCancelReasonNote(event.target.value);
-                                    }}
-                                    rows={5}
-                                    placeholder="例: 体調不良のため本日の対応が難しくなりました。ご迷惑をおかけして申し訳ありません。"
-                                    className="w-full rounded-[18px] border border-[#d8c39b] bg-white px-4 py-3 text-sm leading-7 text-[#17202b] outline-none transition focus:border-[#b38a44]"
-                                />
-                            </label>
-
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    void handleCancel();
-                                }}
-                                disabled={isCanceling || cancelReasonNote.trim().length === 0}
-                                className="inline-flex w-full items-center justify-center rounded-full bg-[#17202b] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#243447] disabled:cursor-not-allowed disabled:opacity-60"
-                            >
-                                {isCanceling ? 'キャンセル処理中...' : 'この予約をキャンセルする'}
-                            </button>
-                        </div>
-                    </BookingPanel>
-                </div>
-            )}
         >
-            {pendingTherapistNoShowReport ? (
-                <div className="rounded-[20px] border border-[#ead8b8] bg-[#fff9ef] px-4 py-4 text-sm text-[#48505a]">
-                    <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">未着申告の確認待ち</p>
-                    <p className="mt-2 leading-7">
-                        利用者へ未着申告を送信済みです。返答があるまで請求は確定しません。
-                    </p>
-                    {pendingTherapistNoShowReport.reason_note ? (
-                        <p className="mt-2 text-sm leading-7 text-[#48505a]">
-                            送信したメモ: {pendingTherapistNoShowReport.reason_note}
-                        </p>
-                    ) : null}
-                </div>
-            ) : null}
+            {pendingTherapistNoShowReport && (
+                <section className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm leading-6 text-emerald-950">
+                    <h2 className="font-bold">未着申告を送信しました</h2>
+                    <p className="mt-1">利用者の返答待ちです。返答があるまで請求は確定しません。</p>
+                    {pendingTherapistNoShowReport.reason_note && (
+                        <div className="mt-3 rounded-xl bg-white p-3 text-slate-700">
+                            <p className="text-xs font-bold">送信したメモ</p>
+                            <p className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">
+                                {pendingTherapistNoShowReport.reason_note}
+                            </p>
+                        </div>
+                    )}
+                </section>
+            )}
             {booking.status === 'requested' && (
                 <Link to={`/therapist/requests/${booking.public_id}`} className="flex min-h-12 items-center justify-center rounded-xl bg-[#17202b] text-sm font-semibold text-white">
                     {booking.pending_adjustment_proposal ? '提案内容を確認する' : '依頼内容を確認する'}

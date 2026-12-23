@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import {
     actionButton,
     BookingActionPage,
+    BookingActionDialog,
     BookingNote,
     BookingSummary,
     card,
@@ -11,7 +12,7 @@ import { BookingIcon } from '../components/booking/BookingIcon';
 import { FormSelect } from '../components/FormSelect';
 import { useAuth } from '../hooks/useAuth';
 import { ApiError, apiRequest } from '../lib/api';
-import { bookingTime } from '../lib/bookingTime';
+import type { BookingTroubleActorRole as Role } from '../lib/bookingTrouble';
 import { formatCurrency } from '../lib/discovery';
 import type { ApiEnvelope, BookingCancellationPreview, BookingDetailRecord } from '../lib/types';
 
@@ -23,6 +24,8 @@ const reasons: Record<string, string> = {
     emergency: '急な事情',
     other: 'その他',
 };
+
+const castReasons: Record<string, string> = { ...reasons, location_issue: '場所の都合で対応できない', safety_concern: '安全上の懸念' };
 
 function policyText(preview: BookingCancellationPreview) {
     if (preview.cancel_fee_amount === 0)
@@ -41,19 +44,26 @@ function policyText(preview: BookingCancellationPreview) {
     }
 }
 
-function Amounts({ preview }: { preview: BookingCancellationPreview }) {
+function Amounts({ preview, cast }: { preview: BookingCancellationPreview; cast: boolean }) {
     const free = preview.cancel_fee_amount === 0;
     return (
         <dl className="grid grid-cols-2 divide-x divide-slate-200 text-center text-[13px] font-semibold">
             <div>
-                <dt>キャンセル料</dt>
-                <dd className={'mt-1 text-2xl font-bold tabular-nums ' + (free ? 'text-emerald-800' : 'text-rose-800')}>
-                    {formatCurrency(preview.cancel_fee_amount)}
+                <dt>{cast ? '予約金額' : 'キャンセル料'}</dt>
+                <dd
+                    className={
+                        'mt-1 text-2xl font-bold tabular-nums ' +
+                        (cast ? 'text-slate-900' : free ? 'text-emerald-800' : 'text-rose-800')
+                    }
+                >
+                    {formatCurrency(
+                        cast ? preview.cancel_fee_amount + preview.refund_amount : preview.cancel_fee_amount,
+                    )}
                 </dd>
             </div>
             <div>
-                <dt>{free ? 'お支払い' : '返金予定額'}</dt>
-                <dd className="mt-1 text-2xl font-bold tabular-nums">
+                <dt>{cast ? '利用者への請求' : free ? 'お支払い' : '返金予定額'}</dt>
+                <dd className={'mt-1 text-2xl font-bold tabular-nums' + (cast && free ? ' text-emerald-800' : '')}>
                     {free ? '請求なし' : formatCurrency(preview.refund_amount)}
                 </dd>
             </div>
@@ -63,7 +73,9 @@ function Amounts({ preview }: { preview: BookingCancellationPreview }) {
 
 type Result = { booking: BookingDetailRecord; cancellation: BookingCancellationPreview };
 
-function Cancellation({ booking }: { booking: BookingDetailRecord }) {
+function Cancellation({ booking, role }: { booking: BookingDetailRecord; role: Role }) {
+    const cast = role === 'therapist';
+    const options = cast ? castReasons : reasons;
     const { token } = useAuth();
     const path = '/bookings/' + booking.public_id;
     const [preview, setPreview] = useState<BookingCancellationPreview>();
@@ -76,8 +88,8 @@ function Cancellation({ booking }: { booking: BookingDetailRecord }) {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const [result, setResult] = useState<Result>();
-    const dialog = useRef<HTMLDialogElement>(null);
-    const { date, time } = bookingTime(booking);
+    const valid = !!reason && (!cast || !!memo.trim());
+    const castNotice = '理由は利用者に通知され、タチキャストのキャンセル回数に加算されます。';
     const blocked = booking.block_cancellation && booking.block_cancellation.status !== 'resolved';
     const refreshPreview = useCallback(
         async (previous?: BookingCancellationPreview) => {
@@ -125,13 +137,8 @@ function Cancellation({ booking }: { booking: BookingDetailRecord }) {
         return () => previewRequest.current?.abort();
     }, [refreshPreview, booking.status, booking.total_amount, booking.scheduled_start_at, blocked, result]);
 
-    useEffect(() => {
-        if (confirmation) dialog.current?.showModal();
-        else dialog.current?.close();
-    }, [confirmation]);
-
     async function confirm() {
-        if (!token || !preview || !confirmation || checking || busy || !reason || result) return;
+        if (!token || !preview || !confirmation || checking || busy || !valid || result) return;
         setBusy(true);
         setError('');
         try {
@@ -154,7 +161,7 @@ function Cancellation({ booking }: { booking: BookingDetailRecord }) {
             );
             void refreshPreview();
         } finally {
-            dialog.current?.close();
+            setConfirmation(undefined);
             setBusy(false);
             window.scrollTo(0, 0);
         }
@@ -167,17 +174,17 @@ function Cancellation({ booking }: { booking: BookingDetailRecord }) {
                     <BookingIcon name="check" />
                     予約をキャンセルしました
                 </h2>
-                <Amounts preview={result.cancellation} />
+                <Amounts cast={cast} preview={result.cancellation} />
                 {reason === 'safety_concern' && (
                     <Link
-                        to={'/user' + path + '/report'}
+                        to={'/' + role + path + '/report'}
                         className="mt-4 flex min-h-11 items-center justify-between border-t border-slate-100 pt-2 font-bold text-rose-800"
                     >
                         通報・ブロック
                         <BookingIcon name="arrow" />
                     </Link>
                 )}
-                {result.cancellation.payment_action === 'capture_cancel_fee_and_refund_remaining' && (
+                {!cast && result.cancellation.payment_action === 'capture_cancel_fee_and_refund_remaining' && (
                     <Link
                         to={'/user' + path + '/refund'}
                         className="mt-4 flex min-h-11 items-center justify-between border-t border-slate-100 pt-2 font-bold text-[#815721]"
@@ -219,25 +226,35 @@ function Cancellation({ booking }: { booking: BookingDetailRecord }) {
                         }
                     >
                         <BookingIcon name={preview.cancel_fee_amount === 0 ? 'check' : 'money'} />
-                        {preview.cancel_fee_amount === 0 ? '無料でキャンセルできます' : '今キャンセルした場合'}
+                        {cast
+                            ? 'タチキャスト都合のキャンセル'
+                            : preview.cancel_fee_amount === 0
+                              ? '無料でキャンセルできます'
+                              : '今キャンセルした場合'}
                     </h2>
-                    <Amounts preview={preview} />
-                    {policyText(preview) && (
+                    <Amounts cast={cast} preview={preview} />
+                    {cast ? (
                         <p className="mt-4 border-t border-slate-100 pt-3 text-[13px] leading-5 text-slate-600">
-                            {policyText(preview)}
-                            {preview.payment_action === 'capture_cancel_fee_and_refund_remaining' &&
-                                '予約金額の決済後、残額は自動で返金されます。'}
+                            {castNotice}
                         </p>
+                    ) : (
+                        policyText(preview) && (
+                            <p className="mt-4 border-t border-slate-100 pt-3 text-[13px] leading-5 text-slate-600">
+                                {policyText(preview)}
+                                {preview.payment_action === 'capture_cancel_fee_and_refund_remaining' &&
+                                    '予約金額の決済後、残額は自動で返金されます。'}
+                            </p>
+                        )
                     )}
                 </section>
             )}
-            <BookingSummary booking={booking} />
+            <BookingSummary role={role} booking={booking} />
             {preview && !blocked && (
                 <>
                     <form
                         onSubmit={(e) => {
                             e.preventDefault();
-                            if (reason && !busy && !checking) {
+                            if (valid && !busy && !checking) {
                                 setError('');
                                 void refreshPreview(preview);
                             }
@@ -248,79 +265,71 @@ function Cancellation({ booking }: { booking: BookingDetailRecord }) {
                                 label="キャンセル理由"
                                 value={reason}
                                 onChange={setReason}
-                                options={{ '': '理由を選択してください', ...reasons }}
+                                options={{ '': '理由を選択してください', ...options }}
                             />
                             <BookingNote
-                                label="補足メモ"
+                                label={cast ? '利用者へ伝える理由' : '補足メモ'}
+                                required={cast}
+                                placeholder={cast ? '例　体調不良のため、本日は対応できません。' : undefined}
                                 limit={1000}
                                 value={memo}
                                 onChange={setMemo}
-                                hint="理由と補足メモはタチキャストにも共有されます。"
+                                hint={
+                                    cast
+                                        ? '入力した内容が利用者に届きます。'
+                                        : '理由と補足メモはタチキャストにも共有されます。'
+                                }
                             />
                             <button
                                 type="submit"
-                                disabled={!reason}
-                                className={actionButton + ' bg-[#815721] text-white'}
+                                disabled={!valid}
+                                className={
+                                    actionButton + (cast ? ' bg-[#21664e] text-white' : ' bg-[#815721] text-white')
+                                }
                             >
                                 {checking ? '最新の金額を確認中…' : 'キャンセル内容を確認する'}
                             </button>
                         </fieldset>
                     </form>
-                    <dialog
-                        ref={dialog}
-                        aria-labelledby="cancel-title"
-                        onClose={() => setConfirmation(undefined)}
-                        onCancel={(e) => {
-                            if (busy) e.preventDefault();
-                        }}
-                        className="m-auto max-h-[90dvh] w-[min(420px,calc(100vw-24px))] space-y-4 overflow-y-auto rounded-2xl bg-white p-4 text-sm text-slate-900 backdrop:bg-slate-950/50 sm:p-6"
-                    >
-                        <h2 id="cancel-title" className="text-lg font-bold">
-                            予約をキャンセルしますか？
-                        </h2>
-                        <p className="leading-6">
-                            {booking.counterparty?.display_name || booking.therapist_profile?.public_name}
-                            <br />
-                            {date} {time}
-                        </p>
-                        {confirmation === 'changed' && (
-                            <p role="alert" className="rounded-xl bg-amber-50 p-3 font-semibold text-amber-950">
-                                金額が変わりました。最新の金額をご確認ください。
-                            </p>
-                        )}
-                        <div className="rounded-xl bg-slate-50 py-4">
-                            <Amounts preview={preview} />
-                        </div>
-                        <p>理由　{reasons[reason]}</p>
-                        {memo.trim() && (
-                            <p className="max-h-24 overflow-auto whitespace-pre-wrap text-slate-600">{memo.trim()}</p>
-                        )}
-                        <p className="font-semibold text-rose-800">確定すると元に戻せません。</p>
-                        <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => dialog.current?.close()}
-                            className={actionButton + ' border border-slate-300 focus-visible:outline-slate-500'}
+                    {confirmation && (
+                        <BookingActionDialog
+                            booking={booking}
+                            role={role}
+                            title="予約をキャンセルしますか？"
+                            confirmLabel="キャンセルを確定する"
+                            backLabel="予約を残して戻る"
+                            busy={busy}
+                            onBack={() => setConfirmation(undefined)}
+                            onConfirm={confirm}
                         >
-                            予約を残して戻る
-                        </button>
-                        <button
-                            type="button"
-                            disabled={busy}
-                            onClick={confirm}
-                            className={actionButton + ' bg-rose-800 text-white'}
-                        >
-                            {busy ? '処理中…' : 'キャンセルを確定する'}
-                        </button>
-                    </dialog>
+                            {confirmation === 'changed' && (
+                                <p role="alert" className="rounded-xl bg-amber-50 p-3 font-semibold text-amber-950">
+                                    金額が変わりました。最新の金額をご確認ください。
+                                </p>
+                            )}
+                            <div className="rounded-xl bg-slate-50 py-4">
+                                <Amounts cast={cast} preview={preview} />
+                            </div>
+                            {cast && <p className="text-[13px] leading-5">{castNotice}</p>}
+                            <p>理由　{options[reason]}</p>
+                            {memo.trim() && (
+                                <p className="max-h-24 overflow-auto whitespace-pre-wrap text-slate-600">
+                                    {memo.trim()}
+                                </p>
+                            )}
+                            <p className="font-semibold text-rose-800">確定すると元に戻せません。</p>
+                        </BookingActionDialog>
+                    )}
                 </>
             )}
         </>
     );
 }
 
-export function UserBookingCancelPage() {
+export function BookingCancelPage({ role }: { role: Role }) {
     return (
-        <BookingActionPage title="予約キャンセル">{(booking) => <Cancellation booking={booking} />}</BookingActionPage>
+        <BookingActionPage role={role} title="予約キャンセル">
+            {(booking) => <Cancellation booking={booking} role={role} />}
+        </BookingActionPage>
     );
 }
