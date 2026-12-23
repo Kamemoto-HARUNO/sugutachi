@@ -84,6 +84,8 @@ class BookingCancellationController extends Controller
         );
 
         $validated = $request->validate([
+            'expected_cancel_fee_amount' => ['required_with:expected_refund_amount', 'integer', 'min:0'],
+            'expected_refund_amount' => ['required_with:expected_cancel_fee_amount', 'integer', 'min:0'],
             'reason_code' => ['required', 'string', 'max:100'],
             'reason_note' => $actorRole === 'therapist'
                 ? ['required', 'string', 'min:1', 'max:1000']
@@ -111,6 +113,15 @@ class BookingCancellationController extends Controller
             );
 
             $preview = $policy->preview($lockedBooking, $actorRole);
+            // Check the amounts the user confirmed under the same lock as the cancellation.
+            if (isset($validated['expected_cancel_fee_amount'])) {
+                abort_if(
+                    $preview['cancel_fee_amount'] !== (int) $validated['expected_cancel_fee_amount']
+                        || $preview['refund_amount'] !== (int) $validated['expected_refund_amount'],
+                    409,
+                    '金額が変わりました。キャンセルは確定していません。最新の金額をご確認ください。'
+                );
+            }
             $fromStatus = $lockedBooking->status;
 
             $lockedBooking->forceFill([

@@ -8,6 +8,7 @@ import { usePageTitle } from '../hooks/usePageTitle';
 import { useToastOnMessage } from '../hooks/useToastOnMessage';
 import { ApiError, apiRequest, unwrapData } from '../lib/api';
 import { formatJstDateTime } from '../lib/datetime';
+import { refundReason, refundState } from '../lib/refunds';
 import { formatCurrency } from '../lib/discovery';
 import type {
     ApiEnvelope,
@@ -97,21 +98,6 @@ function legacyAuthorizationNotice(
     return `旧仕様の予約のため、延長ぶん ${formatCurrency(uncapturedAmount)} は今回の与信上限を超えるため請求していません。`;
 }
 
-function refundStatusLabel(status: string): string {
-    switch (status) {
-        case 'requested':
-            return '申請中';
-        case 'approved':
-            return '承認済み';
-        case 'processed':
-            return '返金完了';
-        case 'rejected':
-            return '却下';
-        default:
-            return status;
-    }
-}
-
 function formatDateTime(value: string | null): string {
     return formatJstDateTime(value, {
         month: 'numeric',
@@ -123,7 +109,7 @@ function formatDateTime(value: string | null): string {
 
 function renderRefundSummary(refund: BookingRefundRecord): string {
     const amount = refund.processed_amount || refund.approved_amount || refund.requested_amount || 0;
-    return `${refundStatusLabel(refund.status)} ${formatCurrency(amount)}`;
+    return `${refundState(refund.status).label} ${formatCurrency(amount)}`;
 }
 
 export function UserBookingDetailPage() {
@@ -453,7 +439,7 @@ export function UserBookingDetailPage() {
                                         <div className="flex flex-wrap items-center justify-between gap-3">
                                             <div>
                                                 <p className="text-sm font-semibold text-[#17202b]">{renderRefundSummary(refund)}</p>
-                                                <p className="mt-1 text-sm text-[#68707a]">理由: {refund.reason_code ?? '未設定'}</p>
+                                                <p className="mt-1 text-sm text-[#68707a]">{refundReason(refund.reason_code)}</p>
                                             </div>
                                             <p className="text-sm text-[#68707a]">{formatDateTime(refund.processed_at ?? refund.created_at)}</p>
                                         </div>

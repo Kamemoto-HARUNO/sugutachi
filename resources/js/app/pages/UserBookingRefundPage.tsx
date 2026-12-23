@@ -1,369 +1,302 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { LoadingScreen } from '../components/LoadingScreen';
+import { useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
+import {
+    actionButton,
+    BookingActionPage,
+    BookingNote,
+    BookingSummary,
+    card,
+} from '../components/booking/BookingAction';
+import { BookingIcon } from '../components/booking/BookingIcon';
+import { FormSelect } from '../components/FormSelect';
 import { useAuth } from '../hooks/useAuth';
-import { usePageTitle } from '../hooks/usePageTitle';
-import { useToastOnMessage } from '../hooks/useToastOnMessage';
-import { ApiError, apiRequest, unwrapData } from '../lib/api';
-import { formatCurrency, getBookingPlaceLabel } from '../lib/discovery';
-import { formatDateTime } from '../lib/therapist';
-import type {
-    ApiEnvelope,
-    BookingDetailRecord,
-    RefundRequestRecord,
-} from '../lib/types';
+import { ApiError, apiRequest } from '../lib/api';
+import { formatJstDateTime } from '../lib/datetime';
+import { formatCurrency } from '../lib/discovery';
+import { refundReason, refundReasons, refundState } from '../lib/refunds';
+import type { ApiEnvelope, BookingDetailRecord, BookingRefundRecord, RefundRequestRecord } from '../lib/types';
 
-const refundReasonOptions = [
-    { value: 'service_not_delivered', label: 'サービスが提供されなかった' },
-    { value: 'service_issue', label: '対応内容に問題があった' },
-    { value: 'billing_issue', label: '請求内容を確認したい' },
-    { value: 'therapist_cancel', label: 'タチキャスト都合キャンセル分の確認' },
-    { value: 'other', label: 'その他' },
-];
-
-function refundStatusLabel(status: string): string {
-    switch (status) {
-        case 'requested':
-            return '申請中';
-        case 'approved':
-            return '承認済み';
-        case 'processed':
-            return '返金完了';
-        case 'rejected':
-            return '却下';
-        default:
-            return status;
-    }
+function RefundEntry({ refund }: { refund: BookingRefundRecord }) {
+    const { label, tone } = refundState(refund.status);
+    const processed = refund.status === 'processed';
+    const approved = refund.status === 'approved';
+    const amount = processed ? refund.processed_amount : approved ? refund.approved_amount : refund.requested_amount;
+    return (
+        <li className="space-y-2 py-4 first:pt-0 last:pb-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className={'rounded-full px-2.5 py-1 text-xs font-bold ' + tone}>{label}</span>
+                <span className="text-xs text-slate-600">
+                    <span className="mr-1">{processed && refund.processed_at ? '完了' : '受付'}</span>
+                    {formatJstDateTime(refund.processed_at ?? refund.created_at)}
+                </span>
+            </div>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                <span className="font-semibold">{processed ? '返金額' : approved ? '承認額' : '申請額'}</span>
+                <strong className="text-xl tabular-nums">{amount == null ? '確認中' : formatCurrency(amount)}</strong>
+            </div>
+            {(processed || approved) && refund.requested_amount != null && refund.requested_amount !== amount && (
+                <p className="text-right text-xs text-slate-600">申請額　{formatCurrency(refund.requested_amount)}</p>
+            )}
+            <p className="text-[13px] text-slate-600">{refundReason(refund.reason_code)}</p>
+            {(approved || refund.status === 'requested') && (
+                <p className="rounded-xl bg-slate-50 p-3 text-[13px] leading-5">
+                    {approved
+                        ? '返金処理の完了をお待ちください。'
+                        : refund.is_auto
+                          ? '自動返金の手続き中です。'
+                          : '運営が申請内容を確認しています。'}
+                    {refund.is_auto ? '追加の申請は不要です。' : '結果はこの画面で確認できます。'}
+                </p>
+            )}
+        </li>
+    );
 }
 
-function refundStatusTone(status: string): string {
-    switch (status) {
-        case 'processed':
-            return 'bg-[#e9f4ea] text-[#24553a]';
-        case 'approved':
-            return 'bg-[#eaf2ff] text-[#30527a]';
-        case 'requested':
-            return 'bg-[#fff2dd] text-[#8b5a16]';
-        case 'rejected':
-            return 'bg-[#f7e7e3] text-[#8c4738]';
-        default:
-            return 'bg-[#f1efe8] text-[#48505a]';
+function RequestForm({
+    booking,
+    remaining,
+    onSent,
+    retry,
+}: {
+    booking: BookingDetailRecord;
+    remaining: number;
+    onSent: (refund: RefundRequestRecord) => void;
+    retry: () => void;
+}) {
+    const { token } = useAuth();
+    const [reason, setReason] = useState('');
+    const [partial, setPartial] = useState(false);
+    const [input, setInput] = useState('');
+    const [detail, setDetail] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const [checkStatus, setCheckStatus] = useState(false);
+    const amount = partial ? Number(input) : remaining;
+    const valid = !partial || (/^[0-9]+$/.test(input) && amount >= 1 && amount <= remaining);
+    async function submit(event: FormEvent) {
+        event.preventDefault();
+        if (!token || !reason || !valid || busy || checkStatus) return;
+        setBusy(true);
+        setError('');
+        try {
+            const { data } = await apiRequest<ApiEnvelope<RefundRequestRecord>>(
+                '/bookings/' + booking.public_id + '/refund-requests',
+                {
+                    token,
+                    method: 'POST',
+                    body: { reason_code: reason, requested_amount: amount, detail: detail.trim() || null },
+                },
+            );
+            onSent(data);
+        } catch (err) {
+            setError(
+                err instanceof ApiError && err.status < 500
+                    ? err.message
+                    : '送信結果を確認できませんでした。最新の申請状況をご確認ください。',
+            );
+            setCheckStatus(!(err instanceof ApiError) || err.status === 409 || err.status >= 500);
+            setBusy(false);
+        }
     }
+    return (
+        <form onSubmit={submit} className={card}>
+            <fieldset disabled={busy} className="min-w-0 space-y-4">
+                <h2 className="flex items-center gap-2 text-base font-bold">
+                    <BookingIcon name="money" className="size-5 text-[#815721]" />
+                    返金を申請する
+                </h2>
+                <FormSelect
+                    label="申請理由"
+                    value={reason}
+                    onChange={setReason}
+                    options={{ '': '理由を選択してください', ...refundReasons }}
+                />
+                <fieldset className="min-w-0">
+                    <legend className="text-[13px] font-semibold">希望返金額</legend>
+                    <div className="mt-1.5 grid grid-cols-2 gap-2">
+                        {[false, true].map((part) => (
+                            <label
+                                key={String(part)}
+                                className={
+                                    'flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-xl border font-semibold ' +
+                                    (partial === part
+                                        ? 'border-[#815721] bg-[#fcf6eb] text-[#714716]'
+                                        : 'border-slate-300')
+                                }
+                            >
+                                <input
+                                    type="radio"
+                                    name="amount"
+                                    checked={partial === part}
+                                    onChange={() => setPartial(part)}
+                                    className="size-4 accent-[#815721]"
+                                />
+                                {part ? '一部' : remaining < booking.total_amount ? '残額すべて' : '全額'}
+                            </label>
+                        ))}
+                    </div>
+                    {remaining < booking.total_amount && (
+                        <p className="mt-2 text-xs leading-5 text-slate-600">
+                            返金済みの金額を差し引いた残額は{formatCurrency(remaining)}です。
+                        </p>
+                    )}
+                    {partial && (
+                        <div className="mt-2">
+                            <label className="flex items-center gap-2">
+                                <input
+                                    type="text"
+                                    aria-label="一部返金の希望額"
+                                    inputMode="numeric"
+                                    required
+                                    value={input}
+                                    onChange={(e) => setInput(e.target.value.normalize('NFKC'))}
+                                    aria-describedby="amount-limit"
+                                    aria-invalid={Boolean(input && !valid)}
+                                    className="min-h-12 min-w-0 flex-1 rounded-xl border border-slate-300 px-3 text-right text-base tabular-nums"
+                                />
+                                円
+                            </label>
+                            <p
+                                id="amount-limit"
+                                className={'mt-1 text-xs ' + (input && !valid ? 'text-rose-800' : 'text-slate-600')}
+                            >
+                                1円から{remaining.toLocaleString('ja-JP')}円までの整数で入力してください。
+                            </p>
+                        </div>
+                    )}
+                </fieldset>
+                <BookingNote
+                    label="詳しい状況"
+                    limit={2000}
+                    value={detail}
+                    onChange={setDetail}
+                    hint="運営が申請内容を確認します。返金はまだ確定しません。"
+                />
+                <p className="flex flex-wrap items-baseline justify-between gap-2 border-t border-slate-100 pt-3 font-semibold">
+                    申請額<strong className="text-xl tabular-nums">{valid ? formatCurrency(amount) : '未確定'}</strong>
+                </p>
+                {error && (
+                    <p role="alert" className="text-rose-800">
+                        {error}
+                    </p>
+                )}
+                {checkStatus ? (
+                    <button type="button" onClick={retry} className={actionButton + ' border border-slate-300'}>
+                        申請状況を再読み込み
+                    </button>
+                ) : (
+                    <button
+                        type="submit"
+                        disabled={!reason || !valid}
+                        className={actionButton + ' bg-[#815721] text-white'}
+                    >
+                        {busy ? '送信中…' : '返金申請を送る'}
+                    </button>
+                )}
+            </fieldset>
+        </form>
+    );
 }
 
-function bookingStatusLabel(status: string): string {
-    switch (status) {
-        case 'payment_authorizing':
-            return '与信確認中';
-        case 'requested':
-            return '承諾待ち';
-        case 'accepted':
-            return '予約確定';
-        case 'moving':
-            return '移動中';
-        case 'arrived':
-            return '到着';
-        case 'in_progress':
-            return '対応中';
-        case 'therapist_completed':
-            return 'あなたの完了確認待ち';
-        case 'completed':
-            return '完了';
-        case 'rejected':
-            return '辞退';
-        case 'expired':
-            return '期限切れ';
-        case 'payment_canceled':
-            return '与信取消';
-        case 'canceled':
-            return 'キャンセル';
-        case 'interrupted':
-            return '中断';
-        default:
-            return status;
-    }
+function Refunds({ booking, retry }: { booking: BookingDetailRecord; retry: () => void }) {
+    const [sent, setSent] = useState<RefundRequestRecord>();
+    const rows = booking.refunds;
+    const pending = rows.find((row) => row.status === 'requested' || row.status === 'approved');
+    const current = pending ?? rows[0];
+    const history = rows.filter((row) => row !== current);
+    const refunded =
+        booking.refund_breakdown?.processed_amount_total ?? rows.reduce((sum, row) => sum + row.processed_amount, 0);
+    const remaining = Math.max(0, booking.total_amount - refunded);
+    const free = booking.is_free_booking || booking.total_amount === 0;
+    const blocked = booking.block_cancellation && booking.block_cancellation.status !== 'resolved';
+    const available = ['therapist_completed', 'completed', 'canceled'].includes(booking.status);
+    const justSent = sent && !rows.some((row) => row.public_id === sent.public_id);
+    return (
+        <>
+            {justSent && (
+                <div role="status" className={card}>
+                    <h2 className="flex items-center gap-2 text-base font-bold text-emerald-800">
+                        <BookingIcon name="check" />
+                        返金申請を送信しました
+                    </h2>
+                    <p className="mt-3">
+                        申請額　<b>{formatCurrency(sent.requested_amount)}</b>
+                    </p>
+                    <p className="mt-2 text-slate-600">運営が申請内容を確認しています。</p>
+                    <button type="button" onClick={retry} className="mt-2 min-h-11 font-semibold underline">
+                        最新の状況を確認する
+                    </button>
+                </div>
+            )}
+            {current && (
+                <section className={card}>
+                    <h2 className="mb-4 flex items-center gap-2 text-base font-bold">
+                        <BookingIcon name="history" className="size-5 text-[#815721]" />
+                        {justSent ? '前回の返金状況' : '返金状況'}
+                    </h2>
+                    <ul>
+                        <RefundEntry refund={current} />
+                    </ul>
+                    {history.length > 0 && (
+                        <details className="group mt-4 border-t border-slate-200">
+                            <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between font-semibold [&::-webkit-details-marker]:hidden">
+                                過去の履歴（{history.length}件）
+                                <BookingIcon name="arrow" className="size-4 rotate-90 group-open:-rotate-90" />
+                            </summary>
+                            <ul className="divide-y divide-slate-200">
+                                {history.map((row) => (
+                                    <RefundEntry key={row.public_id} refund={row} />
+                                ))}
+                            </ul>
+                        </details>
+                    )}
+                </section>
+            )}
+            <BookingSummary booking={booking} />
+            {free ? (
+                <section className={card}>
+                    <h2 className="font-bold">無料予約のため返金はありません</h2>
+                    <p className="mt-2 leading-6 text-slate-600">
+                        お困りの場合は、予約詳細からメッセージや通報をご利用ください。
+                    </p>
+                    <Link
+                        className="mt-2 flex min-h-11 items-center justify-between font-semibold text-[#815721]"
+                        to={'/user/bookings/' + booking.public_id + '/report'}
+                    >
+                        通報・ブロック
+                        <BookingIcon name="arrow" />
+                    </Link>
+                </section>
+            ) : blocked ? (
+                <p className={card}>運営がこの予約の精算を確認しています。</p>
+            ) : remaining === 0 ? (
+                <p className={card}>予約金額の全額が返金済みです。</p>
+            ) : booking.status === 'canceled' && booking.current_payment_intent?.status === 'canceled' ? (
+                <p className={card}>決済は取り消されています。返金申請は不要です。</p>
+            ) : !available ? (
+                <p className={card}>現在の予約状態では返金申請はできません。</p>
+            ) : (
+                !pending &&
+                !justSent && (
+                    <RequestForm
+                        booking={booking}
+                        remaining={remaining}
+                        retry={retry}
+                        onSent={(refund) => {
+                            setSent(refund);
+                            window.scrollTo(0, 0);
+                        }}
+                    />
+                )
+            )}
+        </>
+    );
 }
 
 export function UserBookingRefundPage() {
-    const { publicId } = useParams<{ publicId: string }>();
-    const { token } = useAuth();
-    const [booking, setBooking] = useState<BookingDetailRecord | null>(null);
-    const [refunds, setRefunds] = useState<RefundRequestRecord[]>([]);
-    const [reasonCode, setReasonCode] = useState(refundReasonOptions[0]?.value ?? 'service_not_delivered');
-    const [requestedAmount, setRequestedAmount] = useState('');
-    const [detail, setDetail] = useState('');
-    const [pageError, setPageError] = useState<string | null>(null);
-    const [formError, setFormError] = useState<string | null>(null);
-    const [successMessage, setSuccessMessage] = useState<string | null>(null);
-    const [isLoading, setIsLoading] = useState(true);
-    const [isSubmitting, setIsSubmitting] = useState(false);
-
-    usePageTitle('返金申請');
-    useToastOnMessage(successMessage, 'success');
-
-    const loadPage = useCallback(async () => {
-        if (!token || !publicId) {
-            return;
-        }
-
-        setPageError(null);
-
-        try {
-            const [bookingPayload, refundsPayload] = await Promise.all([
-                apiRequest<ApiEnvelope<BookingDetailRecord>>(`/bookings/${publicId}`, { token }),
-                apiRequest<ApiEnvelope<RefundRequestRecord[]>>(`/bookings/${publicId}/refund-requests`, { token }),
-            ]);
-
-            setBooking(unwrapData(bookingPayload));
-            setRefunds(unwrapData(refundsPayload));
-        } catch (requestError) {
-            const message = requestError instanceof ApiError
-                ? requestError.message
-                : '返金情報の取得に失敗しました。';
-
-            setPageError(message);
-        } finally {
-            setIsLoading(false);
-        }
-    }, [publicId, token]);
-
-    useEffect(() => {
-        void loadPage();
-    }, [loadPage]);
-
-    const hasOpenRequest = useMemo(
-        () => refunds.some((refund) => refund.status === 'requested' || refund.status === 'approved'),
-        [refunds],
-    );
-
-    async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-        event.preventDefault();
-
-        if (!token || !publicId || !booking) {
-            return;
-        }
-
-        setIsSubmitting(true);
-        setFormError(null);
-        setSuccessMessage(null);
-
-        try {
-            const payload = await apiRequest<ApiEnvelope<RefundRequestRecord>>(`/bookings/${publicId}/refund-requests`, {
-                method: 'POST',
-                token,
-                body: {
-                    reason_code: reasonCode,
-                    detail: detail.trim() || null,
-                    requested_amount: requestedAmount.trim() ? Number(requestedAmount) : null,
-                },
-            });
-
-            const created = unwrapData(payload);
-            setRefunds((current) => [created, ...current]);
-            setSuccessMessage('返金申請を送信しました。運営確認後の結果はこの画面で追えます。');
-            setDetail('');
-            setRequestedAmount('');
-        } catch (requestError) {
-            const message = requestError instanceof ApiError
-                ? requestError.message
-                : '返金申請の送信に失敗しました。';
-
-            setFormError(message);
-        } finally {
-            setIsSubmitting(false);
-        }
-    }
-
-    if (isLoading) {
-        return <LoadingScreen title="返金情報を読み込み中" message="予約状態と既存の返金申請を確認しています。" />;
-    }
-
-    if (!booking) {
-        return (
-            <div className="space-y-6 rounded-[28px] bg-white p-6 text-[#17202b] shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                <p className="text-sm font-semibold text-[#9a7a49]">REFUND REQUEST</p>
-                <h1 className="text-3xl font-semibold">返金申請画面を開けませんでした</h1>
-                <p className="text-sm leading-7 text-[#68707a]">
-                    {pageError ?? '対象予約の返金情報を確認できませんでした。予約詳細へ戻って状態を確認してください。'}
-                </p>
-                <div className="flex flex-wrap gap-3">
-                    <Link
-                        to={publicId ? `/user/bookings/${publicId}` : '/user/bookings'}
-                        className="inline-flex min-h-11 items-center rounded-full bg-[#17202b] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#243140]"
-                    >
-                        予約詳細へ戻る
-                    </Link>
-                    <Link
-                        to="/user/bookings"
-                        className="inline-flex min-h-11 items-center rounded-full border border-[#d9c9ae] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee]"
-                    >
-                        予約一覧へ
-                    </Link>
-                </div>
-            </div>
-        );
-    }
-
     return (
-        <div className="space-y-8">
-            <section className="rounded-[32px] bg-[linear-gradient(140deg,#17202b_0%,#223245_100%)] p-6 text-white shadow-[0_24px_60px_rgba(15,23,42,0.28)] sm:p-8">
-                <p className="text-xs font-semibold tracking-wide text-[#f3dec0]">REFUND REQUEST</p>
-                <div className="mt-4 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-                    <div className="space-y-3">
-                        <h1 className="text-3xl font-semibold">返金申請</h1>
-                        <p className="max-w-3xl text-sm leading-7 text-slate-300">
-                            {booking.is_free_booking
-                                ? '無料予約では返金申請は利用できません。必要な連絡があれば予約詳細のメッセージや通報機能から対応してください。'
-                                : '完了後の不備確認や、キャンセルに伴う返金状況をこの画面で追えます。進行中の申請がある場合は重複して送信できません。'}
-                        </p>
-                    </div>
-                    <div className="rounded-[22px] border border-white/10 bg-white/5 px-5 py-4 text-sm text-slate-200">
-                        <p className="text-xs font-semibold tracking-wide text-slate-400">現在の予約状態</p>
-                        <p className="mt-2 text-lg font-semibold text-white">{bookingStatusLabel(booking.status)}</p>
-                    </div>
-                </div>
-            </section>
-
-            <div className="grid gap-6 xl:grid-cols-[minmax(0,1.05fr)_380px]">
-                <section className="space-y-6">
-                    <article className="rounded-[28px] bg-white p-6 shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                        <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">BOOKING SUMMARY</p>
-                        <div className="mt-5 grid gap-4 md:grid-cols-2">
-                            <div className="rounded-[20px] bg-[#f8f4ed] px-4 py-4">
-                                <p className="text-xs font-semibold tracking-wide text-[#7d6852]">相手</p>
-                                <p className="mt-2 text-sm font-semibold text-[#17202b]">
-                                    {booking.counterparty?.display_name ?? booking.therapist_profile?.public_name ?? '確認中'}
-                                </p>
-                            </div>
-                            <div className="rounded-[20px] bg-[#f8f4ed] px-4 py-4">
-                                <p className="text-xs font-semibold tracking-wide text-[#7d6852]">待ち合わせ場所</p>
-                                <p className="mt-2 text-sm font-semibold text-[#17202b]">
-                                    {getBookingPlaceLabel(booking, 'user')}
-                                </p>
-                            </div>
-                            <div className="rounded-[20px] bg-[#f8f4ed] px-4 py-4">
-                                <p className="text-xs font-semibold tracking-wide text-[#7d6852]">総額</p>
-                                <p className="mt-2 text-sm font-semibold text-[#17202b]">{formatCurrency(booking.total_amount)}</p>
-                            </div>
-                            <div className="rounded-[20px] bg-[#f8f4ed] px-4 py-4">
-                                <p className="text-xs font-semibold tracking-wide text-[#7d6852]">既存返金件数</p>
-                                <p className="mt-2 text-sm font-semibold text-[#17202b]">{refunds.length}件</p>
-                            </div>
-                        </div>
-                    </article>
-
-                    <form onSubmit={(event) => void handleSubmit(event)} className="rounded-[28px] bg-white p-6 shadow-[0_18px_36px_rgba(23,32,43,0.12)]">
-                        <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">REQUEST FORM</p>
-                        <h2 className="mt-2 text-2xl font-semibold text-[#17202b]">新しい返金申請を送る</h2>
-                        <p className="mt-3 text-sm leading-7 text-[#68707a]">
-                            {booking.is_free_booking
-                                ? '無料予約では金銭の授受がないため、このフォームは利用できません。'
-                                : '金額を空欄にすると予約総額で申請します。すでに進行中の申請がある場合は、結果が出るまで待ってください。'}
-                        </p>
-
-                        <div className="mt-6 space-y-5">
-                            {booking.is_free_booking ? (
-                                <div className="rounded-[20px] border border-[#e8dccd] bg-[#f8f4ed] px-4 py-4 text-sm leading-7 text-[#68707a]">
-                                    この予約は無料メニューのため、返金申請フォームは表示していません。
-                                </div>
-                            ) : null}
-                            <label className="block space-y-2">
-                                <span className="text-sm font-semibold text-[#17202b]">理由</span>
-                                <select
-                                    value={reasonCode}
-                                    onChange={(event) => setReasonCode(event.target.value)}
-                                    disabled={booking.is_free_booking || hasOpenRequest}
-                                    className="w-full rounded-[18px] border border-[#d9c9ae] bg-[#fffdf8] px-4 py-3 text-sm text-[#17202b] outline-none transition focus:border-[#b5894d] disabled:cursor-not-allowed disabled:opacity-60"
-                                >
-                                    {refundReasonOptions.map((option) => (
-                                        <option key={option.value} value={option.value}>
-                                            {option.label}
-                                        </option>
-                                    ))}
-                                </select>
-                            </label>
-
-                            <label className="block space-y-2">
-                                <span className="text-sm font-semibold text-[#17202b]">希望返金額（任意）</span>
-                                <input
-                                    value={requestedAmount}
-                                    onChange={(event) => setRequestedAmount(event.target.value.replace(/[^\d]/g, ''))}
-                                    inputMode="numeric"
-                                    placeholder={`上限 ${booking.total_amount.toLocaleString('ja-JP')}`}
-                                    disabled={booking.is_free_booking || hasOpenRequest}
-                                    className="w-full rounded-[18px] border border-[#d9c9ae] bg-[#fffdf8] px-4 py-3 text-sm text-[#17202b] outline-none transition focus:border-[#b5894d] disabled:cursor-not-allowed disabled:opacity-60"
-                                />
-                            </label>
-
-                            <label className="block space-y-2">
-                                <span className="text-sm font-semibold text-[#17202b]">詳細</span>
-                                <textarea
-                                    value={detail}
-                                    onChange={(event) => setDetail(event.target.value)}
-                                    rows={5}
-                                    disabled={booking.is_free_booking || hasOpenRequest}
-                                    placeholder="返金を希望する理由や確認したい点を入力"
-                                    className="w-full rounded-[18px] border border-[#d9c9ae] bg-[#fffdf8] px-4 py-3 text-sm leading-7 text-[#17202b] outline-none transition focus:border-[#b5894d] disabled:cursor-not-allowed disabled:opacity-60"
-                                />
-                            </label>
-                        </div>
-
-                        {hasOpenRequest ? (
-                            <div className="mt-5 rounded-[20px] border border-amber-300/40 bg-amber-50 px-4 py-3 text-sm text-[#8b5a16]">
-                                進行中の返金申請があるため、新しい申請は送れません。下の一覧で状況を確認してください。
-                            </div>
-                        ) : null}
-
-                        {formError ? (
-                            <div className="mt-5 rounded-[20px] border border-amber-300/40 bg-amber-50 px-4 py-3 text-sm text-[#8b5a16]">
-                                {formError}
-                            </div>
-                        ) : null}
-
-
-                        <div className="mt-6 flex flex-wrap gap-3">
-                            <button
-                                type="submit"
-                                disabled={booking.is_free_booking || hasOpenRequest || isSubmitting}
-                                className="inline-flex min-h-11 items-center rounded-full bg-[#17202b] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#243140] disabled:cursor-not-allowed disabled:opacity-60"
-                            >
-                                {isSubmitting ? '送信中...' : '返金申請を送る'}
-                            </button>
-                            <Link
-                                to={`/user/bookings/${booking.public_id}`}
-                                className="inline-flex min-h-11 items-center rounded-full border border-[#d9c9ae] px-5 py-3 text-sm font-semibold text-[#17202b] transition hover:bg-[#fff8ee]"
-                            >
-                                予約詳細へ戻る
-                            </Link>
-                        </div>
-                    </form>
-                </section>
-
-                <aside className="space-y-5">
-                    <section className="rounded-[28px] bg-[#fffcf7] p-6 shadow-[0_18px_36px_rgba(23,32,43,0.1)]">
-                        <p className="text-xs font-semibold tracking-wide text-[#9a7a49]">REQUEST HISTORY</p>
-                        <h2 className="mt-2 text-2xl font-semibold text-[#17202b]">申請履歴</h2>
-                        <div className="mt-5 space-y-3">
-                            {refunds.length > 0 ? refunds.map((refund) => (
-                                <div key={refund.public_id} className="rounded-[20px] border border-[#ebe2d3] bg-white px-4 py-4">
-                                    <div className="flex items-center justify-between gap-3">
-                                        <span className={`rounded-full px-3 py-1 text-xs font-semibold ${refundStatusTone(refund.status)}`}>
-                                            {refundStatusLabel(refund.status)}
-                                        </span>
-                                        <p className="text-xs text-[#7d6852]">{formatDateTime(refund.processed_at ?? refund.created_at)}</p>
-                                    </div>
-                                    <p className="mt-3 text-sm font-semibold text-[#17202b]">
-                                        {formatCurrency(refund.approved_amount ?? refund.requested_amount ?? booking.total_amount)}
-                                    </p>
-                                    <p className="mt-1 text-sm text-[#68707a]">理由: {refund.reason_code ?? '未設定'}</p>
-                                </div>
-                            )) : (
-                                <p className="text-sm leading-7 text-[#68707a]">まだ返金申請はありません。</p>
-                            )}
-                        </div>
-                    </section>
-                </aside>
-            </div>
-        </div>
+        <BookingActionPage title="返金申請">
+            {(booking, retry) => <Refunds booking={booking} retry={retry} />}
+        </BookingActionPage>
     );
 }
