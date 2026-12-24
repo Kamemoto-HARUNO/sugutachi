@@ -8,7 +8,8 @@ import { usePageTitle } from '../hooks/usePageTitle';
 import { formatRoleLabel, getActiveRoles, getMyPageEntryPath } from '../lib/account';
 import { ApiError, apiRequest, getFieldError } from '../lib/api';
 import { toDisplayPhoneNumber, toE164PhoneNumber } from '../lib/phone';
-import { formatDateTime, formatIdentityVerificationStatus } from '../lib/therapist';
+import { formatDateTime } from '../lib/therapist';
+import { verificationState } from '../lib/userVerification';
 import type { ApiEnvelope, MeProfileRecord } from '../lib/types';
 
 const field =
@@ -109,7 +110,7 @@ function Settings({ initial, retryAfter = 0 }: { initial: MeProfileRecord; retry
     const primary = actionButton + (cast ? ' bg-[#21664e] text-white' : ' bg-[#815721] text-white');
     const accent = cast ? 'text-[#185740]' : 'text-[#815721]';
     const identity = profile.latest_identity_verification;
-    const verified = identity?.status === 'approved';
+    const { ready: verified, label: verificationLabel, badge: verificationBadge } = verificationState(identity);
     const checkedAt = identity?.reviewed_at ?? identity?.submitted_at;
     const dateLabel = !identity?.reviewed_at
         ? '申請日'
@@ -409,14 +410,7 @@ function Settings({ initial, retryAfter = 0 }: { initial: MeProfileRecord; retry
                 )}
                 {feedback('reset')}
             </section>
-            <Link
-                className={card + ' flex min-h-16 items-center gap-2'}
-                to={
-                    activeRole === 'user' || cast
-                        ? '/' + activeRole + '/identity-verification'
-                        : '/identity-verification'
-                }
-            >
+            <Link className={card + ' flex min-h-16 items-center gap-2'} to="/identity-verification">
                 <div className="min-w-0 flex-1">
                     <h2 className="text-base font-bold">本人確認</h2>
                     {checkedAt && (
@@ -425,17 +419,8 @@ function Settings({ initial, retryAfter = 0 }: { initial: MeProfileRecord; retry
                         </p>
                     )}
                 </div>
-                <span
-                    className={
-                        'rounded-full px-2.5 py-1 text-xs font-bold ' +
-                        (verified
-                            ? 'bg-emerald-50 text-emerald-900'
-                            : identity?.status === 'rejected'
-                              ? 'bg-rose-50 text-rose-800'
-                              : 'bg-amber-50 text-amber-900')
-                    }
-                >
-                    {formatIdentityVerificationStatus(identity?.status)}
+                <span className={'rounded-full px-2.5 py-1 text-xs font-bold ' + verificationBadge}>
+                    {verificationLabel}
                 </span>
                 <BookingIcon name="arrow" className="size-4" />
             </Link>

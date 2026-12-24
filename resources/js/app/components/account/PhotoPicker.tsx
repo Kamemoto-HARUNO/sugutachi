@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { BookingIcon } from '../booking/BookingIcon';
 
 export function PhotoPicker({
@@ -8,9 +8,11 @@ export function PhotoPicker({
     onChange,
     kind,
     disabled,
+    validationError,
 }: {
     title: string;
-    hint: string;
+    hint: ReactNode;
+    validationError?: string;
     file: File | null;
     onChange: (file: File | null) => void;
     kind: 'document' | 'selfie' | 'profile';
@@ -18,6 +20,8 @@ export function PhotoPicker({
 }) {
     const [preview, setPreview] = useState('');
     const [error, setError] = useState('');
+    const errorId = useId();
+    const message = error || validationError;
     const isDocument = kind === 'document';
     const formats = ['image/jpeg', 'image/png', 'image/webp'];
     if (isDocument) formats.push('application/pdf');
@@ -46,9 +50,18 @@ export function PhotoPicker({
     }
 
     return (
-        <fieldset disabled={disabled} className="min-w-0 space-y-2 disabled:opacity-60">
+        <fieldset disabled={disabled} data-photo={kind} className="min-w-0 scroll-mt-32 space-y-2 disabled:opacity-60">
             <legend className="font-bold">{title}</legend>
             <p className="text-[13px] leading-5 text-slate-600">{hint}</p>
+            {message && (
+                <p
+                    id={errorId}
+                    role="alert"
+                    className="rounded-lg bg-red-50 px-3 py-2 text-sm font-semibold text-red-800"
+                >
+                    {message}
+                </p>
+            )}
             {file && (
                 <div className="rounded-xl bg-slate-50 px-3 py-2">
                     {preview && (
@@ -81,6 +94,8 @@ export function PhotoPicker({
                             type="file"
                             className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
                             aria-label={title + (camera ? 'を撮影' : 'を選択')}
+                            aria-invalid={message ? true : undefined}
+                            aria-describedby={message ? errorId : undefined}
                             accept={camera ? 'image/*' : formats.join(',')}
                             capture={camera ? (isDocument ? 'environment' : 'user') : undefined}
                             onChange={(e) => {
@@ -108,11 +123,6 @@ export function PhotoPicker({
                 ))}
             </div>
             <p className="text-xs text-slate-500">JPG・PNG・WebP{isDocument && '・PDF'}（10MBまで）</p>
-            {error && (
-                <p role="alert" className="text-sm font-semibold text-red-800">
-                    {error}
-                </p>
-            )}
         </fieldset>
     );
 }
