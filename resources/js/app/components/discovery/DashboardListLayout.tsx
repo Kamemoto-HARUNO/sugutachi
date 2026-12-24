@@ -54,12 +54,12 @@ export function DashboardListLayout({
 
 export function ListLoadError({ retry }: { retry: () => void }) {
     return (
-        <div role="alert" className="rounded-2xl border border-slate-200 bg-white p-5 text-center">
+        <div role="alert" className="rounded-2xl border border-slate-200 bg-white p-5 text-center @max-[16rem]:p-[14px]">
             <p>読み込めませんでした。通信状況をご確認ください。</p>
             <button
                 type="button"
                 onClick={retry}
-                className="mt-2 min-h-11 px-4 font-semibold underline underline-offset-4"
+                className="mt-2 min-h-11 px-4 font-semibold underline underline-offset-4 @max-[16rem]:px-[8px]"
             >
                 再読み込み
             </button>

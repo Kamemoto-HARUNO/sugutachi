@@ -627,7 +627,7 @@ export interface GayMassageAreaSummary {
     slug: string;
     name: string;
     code: string;
-    therapist_count?: number;
+    therapist_count: number;
 }
 
 export interface GayMassageAreaPayload {
@@ -635,9 +635,9 @@ export interface GayMassageAreaPayload {
 }
 
 export interface GayMassageAreaDetailPayload {
-    area: GayMassageAreaSummary & {
-        therapist_count: number;
-    };
+    area: GayMassageAreaSummary;
+    current_page: number;
+    last_page: number;
     therapists: TherapistSearchResult[];
 }
 
