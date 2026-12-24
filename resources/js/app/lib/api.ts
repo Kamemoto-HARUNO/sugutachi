@@ -1,3 +1,4 @@
+import { blogReferral } from './blogMetrics';
 import type { ApiEnvelope } from './types';
 
 export interface ApiErrorPayload {
@@ -74,6 +75,11 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
     const headers = new Headers({
         Accept: 'application/json',
     });
+
+    if (options.method === 'POST' && (path === '/auth/register' || path === '/bookings')) {
+        const referral = blogReferral();
+        if (referral) headers.set('X-Blog-Visit', referral);
+    }
 
     let body: BodyInit | undefined;
 

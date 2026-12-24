@@ -15,10 +15,12 @@ use App\Models\TherapistMenu;
 use App\Models\TherapistProfile;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Crypt;
+use Tests\Concerns\CreatesBlogReferral;
 use Tests\TestCase;
 
 class BookingPaymentFlowTest extends TestCase
 {
+    use CreatesBlogReferral;
     use RefreshDatabase;
 
     public function test_user_can_create_quote_booking_and_payment_intent(): void
@@ -42,8 +44,7 @@ class BookingPaymentFlowTest extends TestCase
                 ?int $amountToCapture = null,
                 ?int $applicationFeeAmount = null,
                 ?int $transferAmount = null,
-            ): string
-            {
+            ): string {
                 return PaymentIntent::STRIPE_STATUS_SUCCEEDED;
             }
 
@@ -73,14 +74,16 @@ class BookingPaymentFlowTest extends TestCase
             ->assertJsonPath('data.walking_time_range', 'within_15_min')
             ->json('data.quote_id');
 
+        $referral = $this->blogReferral();
         $bookingId = $this->withToken($userToken)
             ->postJson('/api/bookings', [
                 'quote_id' => $quoteId,
-            ])
+            ], $referral)
             ->assertCreated()
             ->assertJsonPath('data.status', Booking::STATUS_PAYMENT_AUTHORIZING)
             ->assertJsonPath('data.total_amount', 12300)
             ->json('data.public_id');
+        $this->assertDatabaseMissing('blog_daily_metrics', ['event' => 'requests']);
 
         $this->withToken($userToken)
             ->postJson("/api/bookings/{$bookingId}/payment-intents")
@@ -240,15 +243,17 @@ class BookingPaymentFlowTest extends TestCase
             ->assertJsonPath('meta.authorization_amount', 0)
             ->json('data.quote_id');
 
+        $referral = $this->blogReferral();
         $bookingId = $this->withToken($userToken)
             ->postJson('/api/bookings', [
                 'quote_id' => $quoteId,
-            ])
+            ], $referral)
             ->assertCreated()
             ->assertJsonPath('data.status', Booking::STATUS_REQUESTED)
             ->assertJsonPath('data.is_free_booking', true)
             ->assertJsonPath('data.total_amount', 0)
             ->json('data.public_id');
+        $this->assertDatabaseHas('blog_daily_metrics', ['event' => 'requests', 'hits' => 1]);
 
         $this->assertDatabaseHas('bookings', [
             'public_id' => $bookingId,

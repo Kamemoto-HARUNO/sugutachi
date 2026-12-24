@@ -16,17 +16,16 @@ Route::get('/sitemap.xml', function () {
     $staticPaths = ['/', '/first-time', '/help', '/blog', '/gay-massage'];
     $urls = collect($staticPaths)->map(fn (string $path) => [
         'loc' => $baseUrl.$path,
-        'lastmod' => now()->toAtomString(),
     ]);
 
     $posts = BlogPost::query()
         ->visibleToPublic()
         ->where('noindex', false)
         ->orderByDesc('published_at')
-        ->get(['slug', 'updated_at'])
+        ->get(['slug', 'published_at', 'updated_at'])
         ->map(fn (BlogPost $post) => [
             'loc' => $baseUrl.'/blog/'.$post->slug,
-            'lastmod' => $post->updated_at?->toAtomString() ?? now()->toAtomString(),
+            'lastmod' => $post->editorialDate()?->toAtomString(),
         ]);
 
     $writer = new XMLWriter;
@@ -37,13 +36,14 @@ Route::get('/sitemap.xml', function () {
 
     $gayMassageAreas = app(GayMassageAreaCatalog::class)->activeAreas()->map(fn (array $area) => [
         'loc' => $baseUrl.'/gay-massage/'.$area['slug'],
-        'lastmod' => now()->toAtomString(),
     ]);
 
     foreach ($urls->merge($gayMassageAreas)->merge($posts) as $url) {
         $writer->startElement('url');
         $writer->writeElement('loc', $url['loc']);
-        $writer->writeElement('lastmod', $url['lastmod']);
+        if (isset($url['lastmod'])) {
+            $writer->writeElement('lastmod', $url['lastmod']);
+        }
         $writer->endElement();
     }
 

@@ -13,6 +13,7 @@ use App\Models\ServiceAddress;
 use App\Models\TherapistAvailabilitySlot;
 use App\Models\TherapistMenu;
 use App\Models\TherapistProfile;
+use App\Services\Blogs\BlogMetrics;
 use App\Services\Bookings\BookingRequestExpirationService;
 use App\Services\Bookings\ScheduledBookingPolicy;
 use App\Services\Campaigns\CampaignService;
@@ -138,6 +139,7 @@ class BookingController extends Controller
 
     public function store(
         Request $request,
+        BlogMetrics $metrics,
         CampaignService $campaignService,
         PublicAvailabilityWindowCalculator $availabilityCalculator,
         ScheduledBookingPolicy $scheduledBookingPolicy,
@@ -281,6 +283,7 @@ class BookingController extends Controller
             ]);
         });
 
+        $metrics->bookingCreated($request, $booking);
         if ($booking->status === Booking::STATUS_REQUESTED) {
             $bookingNotificationService->notifyRequested($booking->loadMissing(['userAccount', 'therapistAccount', 'therapistProfile']));
         }

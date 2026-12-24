@@ -149,7 +149,7 @@ class PageMetaFactory
             'og_image_url' => $imageUrl,
             'robots' => $post->noindex ? 'noindex,nofollow' : null,
             'article_published_time' => $post->published_at?->toAtomString(),
-            'article_modified_time' => $post->updated_at?->toAtomString(),
+            'article_modified_time' => $post->editorialDate()?->toAtomString(),
             'json_ld' => [
                 '@context' => 'https://schema.org',
                 '@type' => 'BlogPosting',
@@ -157,7 +157,7 @@ class PageMetaFactory
                 'description' => $description,
                 'image' => [$imageUrl],
                 'datePublished' => $post->published_at?->toAtomString(),
-                'dateModified' => $post->updated_at?->toAtomString(),
+                'dateModified' => $post->editorialDate()?->toAtomString(),
                 'mainEntityOfPage' => $canonicalUrl,
                 'publisher' => [
                     '@type' => 'Organization',
