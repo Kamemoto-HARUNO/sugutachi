@@ -179,6 +179,39 @@ class TherapistScheduledBookingApiTest extends TestCase
             ->assertJsonPath('data.dispatch_area_label', '渋谷周辺');
     }
 
+    public function test_changing_the_base_keeps_existing_area_labels_until_the_selected_slot_is_updated(): void
+    {
+        [, $token] = $this->createTherapist();
+        $this->withToken($token);
+        $settingsUrl = '/api/me/therapist/scheduled-booking-settings';
+        $slotsUrl = '/api/me/therapist/availability-slots';
+        $settings = [
+            'booking_request_lead_time_minutes' => 60,
+            'travel_mode' => 'walking',
+            'max_travel_minutes' => 90,
+            'scheduled_base_location' => ['label' => '東京駅', 'lat' => 35.6812, 'lng' => 139.7671],
+        ];
+        $this->putJson($settingsUrl, $settings)->assertOk();
+        $start = now()->addDays(2)->setTime(15, 0);
+        $slot = [
+            'start_at' => $start->toIso8601String(),
+            'end_at' => $start->copy()->addHour()->toIso8601String(),
+            'status' => 'published',
+            'dispatch_base_type' => 'default',
+        ];
+        $id = $this->postJson($slotsUrl, $slot)->assertCreated()
+            ->assertJsonPath('data.dispatch_area_label', '東京駅周辺')->json('data.public_id');
+
+        $settings['scheduled_base_location']['label'] = null;
+        $this->putJson($settingsUrl, $settings)->assertOk();
+        $this->getJson($slotsUrl)->assertOk()->assertJsonPath('data.0.dispatch_area_label', '東京駅周辺');
+
+        $this->patchJson($slotsUrl.'/'.$id, $slot + ['dispatch_area_label' => '基本拠点周辺'])
+            ->assertOk()->assertJsonPath('data.dispatch_area_label', '基本拠点周辺');
+        $this->getJson($slotsUrl)->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.dispatch_area_label', '基本拠点周辺');
+    }
+
     public function test_availability_slot_validation_rejects_missing_default_base_non_quarter_hour_and_overlap(): void
     {
         [$therapist, $token] = $this->createTherapist();
