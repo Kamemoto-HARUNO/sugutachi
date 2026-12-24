@@ -128,21 +128,24 @@ class IdentityVerificationApiTest extends TestCase
             ->assertCreated()
             ->json('data.file_id');
 
+        $payload = [
+            'full_name' => 'Retry User',
+            'birthdate' => '1990-01-01',
+            'self_declared_male' => true,
+            'document_type' => 'passport',
+            'document_last4' => '4321',
+            'document_file_id' => $documentFileId,
+            'selfie_file_id' => $selfieFileId,
+        ];
+        $this->withToken($token)->postJson('/api/me/identity-verification', $payload)->assertConflict();
         $this->withToken($token)
-            ->postJson('/api/me/identity-verification/resubmit', [
-                'full_name' => 'Retry User',
-                'birthdate' => '1990-01-01',
-                'self_declared_male' => true,
-                'document_type' => 'passport',
-                'document_last4' => '4321',
-                'document_file_id' => $documentFileId,
-                'selfie_file_id' => $selfieFileId,
-            ])
+            ->postJson('/api/me/identity-verification/resubmit', $payload)
             ->assertCreated()
             ->assertJsonPath('data.status', IdentityVerification::STATUS_PENDING)
             ->assertJsonPath('data.document_type', 'passport')
             ->assertJsonPath('data.rejection_reason_code', null);
 
+        $this->withToken($token)->postJson('/api/me/identity-verification/resubmit', $payload)->assertConflict();
         $this->assertDatabaseCount('identity_verifications', 2);
         $this->assertDatabaseHas('identity_verifications', [
             'account_id' => $account->id,
@@ -152,7 +155,7 @@ class IdentityVerificationApiTest extends TestCase
         ]);
     }
 
-    public function test_identity_verification_resubmit_requires_latest_rejected_verification(): void
+    public function test_pending_and_approved_verifications_cannot_be_replaced_by_stale_forms(): void
     {
         Storage::fake('local');
 
@@ -187,15 +190,35 @@ class IdentityVerificationApiTest extends TestCase
             ->assertCreated()
             ->json('data.file_id');
 
-        $this->withToken($token)
-            ->postJson('/api/me/identity-verification/resubmit', [
-                'full_name' => 'Retry User',
-                'birthdate' => '1990-01-01',
-                'self_declared_male' => true,
-                'document_type' => 'passport',
-                'document_file_id' => $documentFileId,
-                'selfie_file_id' => $selfieFileId,
-            ])
-            ->assertConflict();
+        $payload = [
+            'full_name' => 'Retry User',
+            'birthdate' => '1990-01-01',
+            'self_declared_male' => true,
+            'document_type' => 'passport',
+            'document_file_id' => $documentFileId,
+            'selfie_file_id' => $selfieFileId,
+        ];
+        $this->withToken($token)->postJson('/api/me/identity-verification/resubmit', $payload)->assertConflict();
+        $this->withToken($token)->postJson('/api/me/identity-verification', $payload)->assertConflict();
+
+        $account->identityVerifications()->update(['status' => 'approved', 'is_age_verified' => true]);
+        $this->withToken($token)->postJson('/api/me/identity-verification', $payload)->assertConflict();
+        $this->assertDatabaseCount('identity_verifications', 1);
+        foreach ([$documentFileId, $selfieFileId] as $fileId) {
+            $this->assertDatabaseHas('temp_files', ['file_id' => $fileId, 'status' => 'uploaded']);
+        }
+    }
+
+    public function test_age_limit_on_leap_day_does_not_accept_a_march_birthday_early(): void
+    {
+        $this->travelTo(now()->setDate(2028, 2, 29));
+        $account = Account::factory()->create();
+        $this->withToken($account->createToken('api')->plainTextToken)
+            ->postJson('/api/me/identity-verification', ['birthdate' => '2010-03-01'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('birthdate');
+        $this->postJson('/api/me/identity-verification', ['birthdate' => '2010-02-28'])
+            ->assertUnprocessable()
+            ->assertJsonMissingValidationErrors('birthdate');
     }
 }

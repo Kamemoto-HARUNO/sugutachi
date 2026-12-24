@@ -31,7 +31,7 @@ class IdentityVerificationController extends Controller
     {
         $verification = $request->user()
             ->identityVerifications()
-            ->latest('submitted_at')
+            ->latest('id')
             ->firstOrFail();
 
         return new IdentityVerificationResource($verification);
@@ -43,7 +43,7 @@ class IdentityVerificationController extends Controller
         ?AdminNotificationService $adminNotificationService = null,
     ): JsonResponse
     {
-        $oldestAllowedBirthdate = now()->subYears(18)->toDateString();
+        $oldestAllowedBirthdate = now()->subYearsNoOverflow(18)->toDateString();
 
         $validated = $request->validate([
             'full_name' => ['required', 'string', 'max:120'],
@@ -56,21 +56,20 @@ class IdentityVerificationController extends Controller
         ]);
 
         $account = $request->user();
-        $latestVerification = $account->identityVerifications()->latest('submitted_at')->first();
-
-        if ($requiresRejectedLatest) {
-            abort_unless(
-                $latestVerification?->status === IdentityVerification::STATUS_REJECTED,
-                409,
-                'Only rejected identity verifications can be resubmitted.'
-            );
-        }
-
-        $documentFile = $this->findUsableTempFile($validated['document_file_id'], $account->id, 'identity_document');
-        $selfieFile = $this->findUsableTempFile($validated['selfie_file_id'], $account->id, 'selfie');
         $birthdate = CarbonImmutable::parse($validated['birthdate']);
 
-        $verification = DB::transaction(function () use ($account, $birthdate, $documentFile, $selfieFile, $validated): IdentityVerification {
+        $verification = DB::transaction(function () use ($account, $requiresRejectedLatest, $birthdate, $validated): IdentityVerification {
+            // Serialize submissions even when there is no verification row to lock yet.
+            $account->newQuery()->whereKey($account->id)->lockForUpdate()->firstOrFail();
+            $latest = $account->identityVerifications()->latest('id')->lockForUpdate()->first();
+            abort_unless(
+                $requiresRejectedLatest ? $latest?->status === IdentityVerification::STATUS_REJECTED : $latest === null,
+                409,
+                '本人確認の審査状況が変わりました。最新の状況をご確認ください。'
+            );
+
+            $documentFile = $this->findUsableTempFile($validated['document_file_id'], $account->id, 'identity_document');
+            $selfieFile = $this->findUsableTempFile($validated['selfie_file_id'], $account->id, 'selfie');
             $verification = IdentityVerification::create([
                 'account_id' => $account->id,
                 'provider' => 'manual',

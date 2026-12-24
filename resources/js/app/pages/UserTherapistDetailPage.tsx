@@ -23,7 +23,7 @@ import {
     ReviewCard,
 } from '../components/discovery/ProfileSections';
 import { LoadingScreen } from '../components/LoadingScreen';
-import { userVerificationPath, verificationState } from '../lib/userVerification';
+import { accountVerificationPath, userVerificationPath, verificationState } from '../lib/userVerification';
 import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useToast } from '../hooks/useToast';
@@ -1441,7 +1441,7 @@ export function UserTherapistDetailPage() {
                                 ログインして表示条件を確認
                             </Link>
                         ) : privatePhotoSummary.requires_identity_verification ? (
-                            <Link to={canUseUserFlows ? userVerificationPath(publicId) : '/identity-verification'} className={secondaryButton + ' w-full'}>
+                            <Link to={canUseUserFlows ? userVerificationPath(publicId) : accountVerificationPath(publicId)} className={secondaryButton + ' w-full'}>
                                 {canUseUserFlows ? verificationAction : '本人確認を完了する'}
                             </Link>
                         ) : privatePhotoSummary.next_available_at ? (
