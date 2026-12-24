@@ -9,6 +9,7 @@ import {
     useNavigationType,
     useParams,
 } from 'react-router-dom';
+import { PageLeaveProvider } from './providers/PageLeaveProvider';
 import { ModeBar } from './components/account/ModeBar';
 import { ProfileDiscoveryPage } from './pages/ProfileDiscoveryPage';
 import { TherapistBrowsePage } from './pages/TherapistBrowsePage';
@@ -300,6 +301,8 @@ function AppRoutes() {
                 <Route path="/therapist/onboarding" element={<TherapistOnboardingPage />} />
                 <Route path="/therapist/identity-verification" element={<IdentityVerificationPage role="therapist" />} />
                 <Route path="/therapist/profile" element={<TherapistProfilePage />} />
+                <Route path="/therapist/settings" element={<TherapistSettingsHubPage />} />
+                <Route path="/therapist/bases" element={<TherapistAvailabilityPage key="bases" tab="bases" />} />
                 <Route path="/therapist/availability" element={<TherapistAvailabilityPage />} />
                 <Route path="/therapist/menus" element={<TherapistMenusPage />} />
                 <Route path="/therapist/pricing" element={<TherapistPricingPage />} />
@@ -334,10 +337,8 @@ function AppRoutes() {
                         index
                         element={<RoleEntryRedirect role="therapist" account={account} />}
                     />
-                    <Route path="bases" element={<TherapistAvailabilityPage tab="bases" />} />
                     <Route path="requests" element={<Navigate to="/therapist/bookings?group=requested" replace />} />
                     <Route path="payouts" element={<Navigate to="/therapist/balance" replace />} />
-                    <Route path="settings" element={<TherapistSettingsHubPage />} />
                     {therapistPlaceholderRoutes
                         .filter((route) => !['onboarding', 'identity-verification', 'stripe-connect', 'photos', 'profile', 'menus', 'pricing', 'availability', 'bases', 'requests', 'requests/:publicId', 'reviews', 'bookings', 'bookings/:publicId', 'bookings/:publicId/review', 'bookings/:publicId/interrupt', 'bookings/:publicId/no-show', 'bookings/:publicId/messages',
                             'messages', 'direct-messages/new', 'direct-messages/:publicId', 'bookings/:publicId/report', 'travel-requests', 'travel-requests/:publicId', 'balance', 'payouts', 'settings', 'favorites'].includes(route.path))
@@ -618,7 +619,9 @@ export function App() {
                 <ToastProvider>
                     <NotificationProvider>
                         <AnalyticsPageViewTracker />
-                        <AppRoutes />
+                        <PageLeaveProvider>
+                            <AppRoutes />
+                        </PageLeaveProvider>
                         <PushOptInModal />
                     </NotificationProvider>
                 </ToastProvider>

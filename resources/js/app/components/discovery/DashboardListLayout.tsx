@@ -7,12 +7,14 @@ export function DashboardListLayout({
     title,
     back,
     action,
+    footer,
     children,
 }: {
     role: 'user' | 'therapist';
     title: ReactNode;
     back?: { to: string; label: string; state?: unknown };
     action?: ReactNode;
+    footer?: ReactNode;
     children: ReactNode;
 }) {
     const container = role === 'user' ? 'mx-auto max-w-3xl' : 'mx-auto max-w-2xl';
@@ -38,7 +40,14 @@ export function DashboardListLayout({
                     {action}
                 </div>
             </header>
-            <main className={container + ' space-y-4 px-3 pt-4 pb-28 sm:px-4'}>{children}</main>
+            <main className={container + ' space-y-4 px-3 pt-4 sm:px-4 ' + (footer ? 'pb-4' : 'pb-28')}>
+                {children}
+            </main>
+            {footer && (
+                <footer className="sticky bottom-0 z-10 border-t border-slate-200 bg-white pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+                    <div className={container + ' px-3 sm:px-4'}>{footer}</div>
+                </footer>
+            )}
         </div>
     );
 }
