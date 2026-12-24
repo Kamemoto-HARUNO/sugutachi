@@ -7,7 +7,7 @@ import {
     type KeyboardEvent as ReactKeyboardEvent,
     type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { BannerPlacementSection } from '../components/banners/BannerPlacementSection';
 import { BookingIcon } from '../components/booking/BookingIcon';
 import { AvailabilitySelect, primaryButton, secondaryButton } from '../components/booking/AvailabilityWeek';
@@ -24,6 +24,7 @@ import {
 } from '../components/discovery/ProfileSections';
 import { LoadingScreen } from '../components/LoadingScreen';
 import { accountVerificationPath, userVerificationPath, verificationState } from '../lib/userVerification';
+import { useAreaReturn } from '../hooks/useAreaPosition';
 import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useToast } from '../hooks/useToast';
@@ -207,6 +208,7 @@ export function UserTherapistDetailPage() {
     const { account, activeRole, selectRole, hasRole, isAuthenticated, token } = useAuth();
     const navigate = useNavigate();
     const { showError, showSuccess } = useToast();
+    const { state } = useLocation();
     const [searchParams, setSearchParams] = useSearchParams();
     const [serviceAddresses, setServiceAddresses] = useState<ServiceAddress[]>([]);
     const [therapistDetail, setTherapistDetail] = useState<TherapistDetail | null>(null);
@@ -299,7 +301,7 @@ export function UserTherapistDetailPage() {
     const queryString = searchParams.toString();
     const detailReturnPath = publicId ? `/therapists/${publicId}${queryString ? `?${queryString}` : ''}` : '/';
     const myPagePath = getMyPageEntryPath(account, activeRole);
-    const listPath = `/therapists${queryString ? `?${queryString}` : ''}`;
+    const listLink = useAreaReturn(`/therapists${queryString ? `?${queryString}` : ''}`);
     const intendedAvailabilityPath = useMemo(() => {
         if (!therapistDetail) {
             return null;
@@ -407,7 +409,7 @@ export function UserTherapistDetailPage() {
 
                                 return next;
                             },
-                            { replace: true },
+                            { replace: true, state },
                         );
                     }
                 }
@@ -432,7 +434,7 @@ export function UserTherapistDetailPage() {
         return () => {
             isMounted = false;
         };
-    }, [canUseUserFlows, publicId, selectedAddressId, selectedSort, selectedStartType, setSearchParams, token]);
+    }, [canUseUserFlows, publicId, selectedAddressId, selectedSort, selectedStartType, setSearchParams, state, token]);
 
     useEffect(() => {
         let isMounted = true;
@@ -1020,7 +1022,7 @@ export function UserTherapistDetailPage() {
     const header = (
         <header className="shrink-0 border-b border-[#eae5dc] bg-white">
             <div className={container + ' grid min-h-14 grid-cols-[1fr_auto_1fr] items-center text-[13px] font-bold'}>
-                <Link to={listPath} className="inline-flex min-h-11 items-center gap-1 justify-self-start">
+                <Link {...listLink} className="inline-flex min-h-11 items-center gap-1 justify-self-start">
                     <BookingIcon name="back" />
                     一覧へ
                 </Link>
@@ -1042,7 +1044,7 @@ export function UserTherapistDetailPage() {
                     <p className="my-5" role="alert">
                         {error || 'プロフィールを確認しています。'}
                     </p>
-                    <Link to={listPath} className={secondaryButton}>
+                    <Link {...listLink} className={secondaryButton}>
                         一覧へ戻る
                     </Link>
                 </div>
@@ -1067,7 +1069,7 @@ export function UserTherapistDetailPage() {
                 for (const [key, value] of Object.entries(updates)) params.set(key, value);
                 return params;
             },
-            { replace: true },
+            { replace: true, state },
         );
     const selectMenu = (menu: TherapistMenu) =>
         change({

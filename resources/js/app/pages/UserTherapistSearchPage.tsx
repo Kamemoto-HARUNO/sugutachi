@@ -260,6 +260,14 @@ export function UserTherapistSearchPage({ home = false }: { home?: boolean }) {
                         <BookingIcon name="arrow" className="size-4" />
                     </Link>
                 )}
+                <Link
+                    to="/gay-massage"
+                    state={{ search: { path: searchPath, account: account?.public_id } }}
+                    className="mt-1 inline-flex min-h-11 items-center gap-1 text-[13px] font-semibold text-[#f3deb5]"
+                >
+                    <BookingIcon name="pin" className="size-4" />
+                    エリアで探す
+                </Link>
             </SearchHeader>
 
             <main className={container + ' pt-3'}>

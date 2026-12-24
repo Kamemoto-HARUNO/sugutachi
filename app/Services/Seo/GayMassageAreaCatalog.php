@@ -2,10 +2,12 @@
 
 namespace App\Services\Seo;
 
+use App\Models\Account;
 use App\Models\ProfilePhoto;
 use App\Models\TherapistAvailabilitySlot;
 use App\Models\TherapistProfile;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 
@@ -64,63 +66,72 @@ class GayMassageAreaCatalog
         ];
     }
 
-    public function activeAreas(): Collection
+    public function activeAreas(?Account $viewer = null): Collection
     {
         return $this->allAreas()
-            ->filter(fn (array $area): bool => $this->therapistCount($area['slug']) > 0)
+            ->map(fn (array $area): array => [
+                ...$area,
+                'therapist_count' => $this->therapistCount($area['slug'], $viewer),
+            ])
+            ->filter(fn (array $area): bool => $area['therapist_count'] > 0)
             ->values();
     }
 
-    public function therapistCount(string $slug): int
+    public function therapistCount(string $slug, ?Account $viewer = null): int
     {
-        return $this->therapistsForArea($slug)->count();
+        return isset(self::AREAS[$slug]) ? $this->profiles($slug, $viewer)->count() : 0;
     }
 
-    public function therapistsForArea(string $slug, int $limit = 12): Collection
+    public function therapistsForArea(string $slug, ?Account $viewer, int $page): LengthAwarePaginator
     {
-        if (! array_key_exists($slug, self::AREAS)) {
-            return collect();
-        }
-
-        $bounds = self::AREAS[$slug]['bounds'];
-
-        return TherapistProfile::query()
-            ->publiclyViewable()
+        $profiles = $this->profiles($slug, $viewer)
             ->with([
                 'account.latestIdentityVerification',
                 'bookingSetting',
-                'location',
-                'availabilitySlots' => fn ($query) => $query
-                    ->where('status', TherapistAvailabilitySlot::STATUS_PUBLISHED)
-                    ->where('end_at', '>', now())
-                    ->orderBy('start_at'),
                 'photos' => fn ($query) => $query
                     ->where('status', ProfilePhoto::STATUS_APPROVED)
                     ->where('visibility', ProfilePhoto::VISIBILITY_PUBLIC)
                     ->orderBy('sort_order')
                     ->orderBy('id'),
             ])
-            ->where(function (Builder $query) use ($bounds): void {
-                $query
-                    ->whereHas('location', fn (Builder $location) => $this->wherePointInBounds($location, 'lat', 'lng', $bounds))
-                    ->orWhereHas('bookingSetting', fn (Builder $bookingSetting) => $this->wherePointInBounds($bookingSetting, 'scheduled_base_lat', 'scheduled_base_lng', $bounds))
-                    ->orWhereHas('availabilitySlots', fn (Builder $slot) => $slot
-                        ->where('status', TherapistAvailabilitySlot::STATUS_PUBLISHED)
-                        ->where('end_at', '>', now())
-                        ->where(function (Builder $slot) use ($bounds): void {
-                            $this->wherePointInBounds($slot, 'custom_dispatch_base_lat', 'custom_dispatch_base_lng', $bounds);
-                        }));
-            })
+            ->withCount('favorites');
+
+        if ($viewer) {
+            $profiles->withExists([
+                'favorites as is_favorited' => fn (Builder $favorites) => $favorites->where('user_account_id', $viewer->id),
+            ]);
+        }
+
+        return $profiles
             ->orderByDesc('is_online')
             ->orderByDesc('rating_average')
             ->orderByDesc('review_count')
             ->orderBy('id')
-            ->limit($limit)
-            ->get();
+            ->paginate(12, ['*'], 'page', $page);
+    }
+
+    private function profiles(string $slug, ?Account $viewer): Builder
+    {
+        $bounds = self::AREAS[$slug]['bounds'];
+
+        return TherapistProfile::query()
+            ->visibleTo($viewer)
+            ->where(function (Builder $query) use ($bounds): void {
+                $query
+                    ->whereHas('location', fn (Builder $location) => $this->wherePointInBounds($location->where('is_searchable', true), 'lat', 'lng', $bounds))
+                    ->orWhereHas('bookingSetting', fn (Builder $bookingSetting) => $this->wherePointInBounds($bookingSetting, 'scheduled_base_lat', 'scheduled_base_lng', $bounds))
+                    ->orWhereHas('availabilitySlots', fn (Builder $slot) => $slot
+                        ->where('status', TherapistAvailabilitySlot::STATUS_PUBLISHED)
+                        ->where('dispatch_base_type', TherapistAvailabilitySlot::DISPATCH_BASE_TYPE_CUSTOM)
+                        ->where('end_at', '>', now())
+                        ->where(function (Builder $slot) use ($bounds): void {
+                            $this->wherePointInBounds($slot, 'custom_dispatch_base_lat', 'custom_dispatch_base_lng', $bounds);
+                        }));
+            });
     }
 
     /**
-     * @param array{min_lat: float, max_lat: float, min_lng: float, max_lng: float} $bounds
+     * @param  array{min_lat: float, max_lat: float, min_lng: float, max_lng: float}  $bounds
      */
     private function wherePointInBounds(Builder $query, string $latColumn, string $lngColumn, array $bounds): void
     {

@@ -61,7 +61,10 @@ Route::get('/gay-massage/{slug}', function (string $slug, GayMassageAreaCatalog 
     $area = $catalog->findArea($slug);
 
     if (! $area || $catalog->therapistCount($area['slug']) === 0) {
-        abort(404);
+        return response()->view('app', ['seoMeta' => [
+            'title' => 'エリアの掲載がありません | すぐタチ',
+            'robots' => 'noindex,nofollow',
+        ]], 404);
     }
 
     return view('app', ['seoMeta' => $meta->gayMassageArea($area)]);
