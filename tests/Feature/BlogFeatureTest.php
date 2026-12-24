@@ -3,7 +3,9 @@
 namespace Tests\Feature;
 
 use App\Models\Account;
+use App\Models\BlogCategory;
 use App\Models\BlogPost;
+use App\Models\BlogTag;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -172,6 +174,55 @@ class BlogFeatureTest extends TestCase
             ->assertSee('<meta property="og:type" content="article">', false)
             ->assertSee('<link rel="canonical" href="https://sugutachi.com/blog/safe-use-guide">', false)
             ->assertSee('"@type":"BlogPosting"', false);
+    }
+
+    public function test_blog_filters_match_literal_keywords_and_numeric_slugs(): void
+    {
+        $category = BlogCategory::create(['name' => '初めての方', 'slug' => '0']);
+        $tag = BlogTag::create(['name' => '手数料', 'slug' => '0']);
+        $post = $this->createPost(['title' => '手数料が10%に', 'excerpt' => 'user_name!', 'blog_category_id' => $category->id]);
+        $post->tags()->attach($tag);
+        $this->createPost(['title' => '手数料が100円', 'excerpt' => 'username! userXname!']);
+        $this->createPost(['title' => '手数料が10%に', 'status' => BlogPost::STATUS_HIDDEN]);
+
+        foreach ([['q' => '10%'], ['q' => '_name!'], ['category' => '0'], ['tag' => '0']] as $params) {
+            $this->getJson('/api/blog-posts?'.http_build_query($params))
+                ->assertOk()->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.slug', $post->slug);
+        }
+    }
+
+    public function test_latest_and_paginated_blog_lists_are_consistent_for_simultaneous_posts(): void
+    {
+        $time = now()->subHour();
+        foreach (range(1, 13) as $n) {
+            $this->createPost(['slug' => 'entry-'.$n, 'published_at' => $time]);
+        }
+        $this->getJson('/api/blog-posts/latest')->assertOk()->assertJsonPath('data.0.slug', 'entry-13');
+        $this->getJson('/api/blog-posts')->assertOk()->assertJsonCount(12, 'data')
+            ->assertJsonPath('data.0.slug', 'entry-13')->assertJsonPath('data.11.slug', 'entry-2');
+        $this->getJson('/api/blog-posts?page=2')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.slug', 'entry-1');
+    }
+
+    public function test_old_blog_links_resolve_to_the_current_public_article_only(): void
+    {
+        $post = $this->createPost(['slug' => 'current-guide', 'title' => '記事のタイトル']);
+        $post->slugRedirects()->create(['old_slug' => 'first-guide', 'new_slug' => 'second-guide']);
+        $post->slugRedirects()->create(['old_slug' => 'second-guide', 'new_slug' => 'current-guide']);
+        $this->get('/blog/first-guide')->assertStatus(301)->assertRedirect('/blog/current-guide');
+        $this->getJson('/api/blog-posts/first-guide')->assertStatus(301)->assertJsonPath('data.redirect_to', '/blog/current-guide');
+
+        $post->update(['status' => BlogPost::STATUS_HIDDEN]);
+        foreach (['first-guide', 'current-guide', 'missing'] as $slug) {
+            $this->get('/blog/'.$slug)->assertNotFound()->assertSee('noindex')->assertDontSee('記事のタイトル');
+            $this->getJson('/api/blog-posts/'.$slug)->assertNotFound();
+        }
+    }
+
+    public function test_post_named_latest_can_be_read_without_breaking_latest_feed(): void
+    {
+        $this->createPost(['slug' => 'latest', 'body_html' => '<p>新着のお知らせ</p>']);
+        $this->getJson('/api/blog-posts/by-slug/latest')->assertOk()->assertJsonPath('data.body_html', '<p>新着のお知らせ</p>');
+        $this->getJson('/api/blog-posts/latest')->assertOk()->assertJsonPath('data.0.slug', 'latest')->assertJsonMissingPath('data.0.body_html');
     }
 
     public function test_non_admin_cannot_manage_blog_posts(): void

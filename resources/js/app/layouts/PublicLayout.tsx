@@ -1,23 +1,19 @@
-import { useMemo } from 'react';
-import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { useMemo, useRef } from 'react';
+import { Link, Outlet, useLocation } from 'react-router-dom';
 import { PublicHeaderBar, type PublicHeaderAction } from '../components/public/PublicHeaderBar';
 import { getMyPageEntryPath } from '../lib/account';
 import { publicNavItems } from '../lib/navigation';
 import { useAuth } from '../hooks/useAuth';
-
-function navLinkClass(isActive: boolean): string {
-    return [
-        'rounded-full px-3 py-2 text-sm transition',
-        isActive ? 'bg-white/10 text-white' : 'text-slate-300 hover:bg-white/5 hover:text-white',
-    ].join(' ');
-}
+import type { BlogPositions } from '../hooks/useBlogPosition';
 
 export function PublicLayout() {
     const { account, activeRole, isAuthenticated } = useAuth();
     const location = useLocation();
-    const returnTo = `${location.pathname}${location.search}`;
+    const positions = useRef<BlogPositions>(new Map());
+    const returnTo = location.pathname + location.search + location.hash;
     const loginPath = location.pathname === '/login' ? '/login' : `/login?return_to=${encodeURIComponent(returnTo)}`;
-    const registerPath = location.pathname === '/register' ? '/register' : `/register?return_to=${encodeURIComponent(returnTo)}`;
+    const registerPath =
+        location.pathname === '/register' ? '/register' : `/register?return_to=${encodeURIComponent(returnTo)}`;
     const myPagePath = getMyPageEntryPath(account, activeRole);
     const headerActions = useMemo<PublicHeaderAction[]>(() => {
         if (isAuthenticated) {
@@ -46,26 +42,27 @@ export function PublicLayout() {
     }, [isAuthenticated, loginPath, myPagePath, registerPath]);
 
     return (
-        <div className="min-h-screen">
-            <header className="border-0">
-                <div className="mx-auto w-full max-w-7xl px-6 py-5">
+        <div className="min-h-[calc(100dvh-var(--mode-bar-height,0px))] bg-[#f5f6f7] text-sm text-[#17202b] [color-scheme:light] [overflow-wrap:anywhere]">
+            <header className="bg-[#17202b] text-white">
+                <div className="mx-auto max-w-5xl px-4 py-3 sm:px-8 sm:py-4">
                     <PublicHeaderBar actions={headerActions} />
-                    <nav
-                        className="public-layout-nav mt-4 flex flex-wrap gap-2 border-0 pt-0 shadow-none"
-                        style={{ borderTop: 'none', boxShadow: 'none' }}
-                    >
-                        {publicNavItems.map((item) => (
-                            <NavLink key={item.to} to={item.to} end={item.exact} className={({ isActive }) => navLinkClass(isActive)}>
-                                {item.label}
-                            </NavLink>
-                        ))}
-                    </nav>
                 </div>
             </header>
-
-            <main className="mx-auto w-full max-w-7xl px-6 py-10">
-                <Outlet />
+            <main className="mx-auto max-w-5xl px-3 pb-7 sm:px-8">
+                <Outlet context={positions.current} />
             </main>
+            <footer className="mx-auto max-w-5xl px-4 pb-8 sm:px-8">
+                <nav
+                    aria-label="関連ページ"
+                    className="flex flex-wrap justify-center gap-x-5 border-t border-slate-200 pt-2 text-xs text-slate-600"
+                >
+                    {publicNavItems.map(({ to, label }) => (
+                        <Link key={to} to={to} className="flex min-h-11 items-center hover:underline">
+                            {label}
+                        </Link>
+                    ))}
+                </nav>
+            </footer>
         </div>
     );
 }

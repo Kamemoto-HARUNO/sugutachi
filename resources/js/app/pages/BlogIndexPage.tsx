@@ -1,167 +1,296 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
-import { LoadingScreen } from '../components/LoadingScreen';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
+import { BlogCard } from '../components/blog/BlogCard';
+import { BookingIcon } from '../components/booking/BookingIcon';
+import { ListLoadError } from '../components/discovery/DashboardListLayout';
+import { FormSelect } from '../components/FormSelect';
 import { useSeoMeta } from '../hooks/useSeoMeta';
-import { fetchBlogPosts, type BlogPostListMeta } from '../lib/blogs';
-import { formatJstDate } from '../lib/datetime';
-import type { BlogPostRecord } from '../lib/types';
+import { useBlogPosition } from '../hooks/useBlogPosition';
+import { fetchBlogPosts, type BlogPostListResponse } from '../lib/blogs';
+
+const seo = {
+    title: 'すぐタチブログ',
+    description:
+        'すぐタチの使い方、安全に利用するためのポイント、男性向けリラクゼーションの予約前に確認したい情報をまとめています。',
+    canonicalUrl: window.location.origin + '/blog',
+    ogImageUrl: window.location.origin + '/images/ogp/default.jpg',
+    jsonLd: {
+        '@context': 'https://schema.org',
+        '@type': 'Blog',
+        name: 'すぐタチブログ',
+        url: window.location.origin + '/blog',
+    },
+};
+
+function filterOptions(items: { slug: string; name: string }[] = [], current: string) {
+    const entries = items.map(({ slug, name }) => [slug, name]);
+    if (current && !items.some((item) => item.slug === current))
+        entries.push([current, items.length ? '該当なし' : '未取得']);
+    return Object.fromEntries([['', 'すべて'], ...entries]);
+}
+
+const pageButton =
+    'flex min-h-11 items-center gap-1 rounded-xl border border-slate-300 bg-white px-4 font-bold disabled:opacity-40';
 
 export function BlogIndexPage() {
-    const [searchParams, setSearchParams] = useSearchParams();
-    const [posts, setPosts] = useState<BlogPostRecord[]>([]);
-    const [meta, setMeta] = useState<BlogPostListMeta>({});
-    const [isLoading, setIsLoading] = useState(true);
-    const [error, setError] = useState<string | null>(null);
-    const query = searchParams.get('q') ?? '';
-    const category = searchParams.get('category') ?? '';
-    const tag = searchParams.get('tag') ?? '';
-    const page = Number(searchParams.get('page') ?? '1');
+    useSeoMeta(seo);
+    const [params, setParams] = useSearchParams();
+    const { key, search } = useLocation();
+    const query = (params.get('q') ?? '').trim().slice(0, 120);
+    const category = (params.get('category') ?? '').slice(0, 120);
+    const tag = (params.get('tag') ?? '').slice(0, 120);
+    const requested = Number(params.get('page'));
+    const page = Number.isSafeInteger(requested) && requested > 0 ? requested : 1;
+    const [draft, setDraft] = useState(query);
+    const [result, setResult] = useState<BlogPostListResponse>();
+    const [completed, setCompleted] = useState<{ key: string; attempt: number; failed: boolean }>();
 
-    useSeoMeta({
-        title: 'ブログ',
-        description: 'すぐタチの使い方、安全に利用するためのポイント、リラクゼーションに関する最新情報をお届けします。',
-        canonicalUrl: `${window.location.origin}/blog`,
-        type: 'website',
-        jsonLd: {
-            '@context': 'https://schema.org',
-            '@type': 'Blog',
-            name: 'すぐタチ ブログ',
-            url: `${window.location.origin}/blog`,
-        },
-    });
+    const [attempt, retry] = useState(0);
+    const results = useRef<HTMLDivElement>(null);
+    const keyword = useRef<HTMLInputElement>(null);
+    const paging = useRef(false);
+    const loading = completed?.key !== key || completed.attempt !== attempt;
+    const failed = !loading && completed.failed;
+    const filtered = !!(query || category || tag);
+    const meta = result?.meta;
+    const last = meta?.last_page ?? 1;
+    const content = useBlogPosition(!loading && !failed);
+    const categoryOptions = filterOptions(meta?.categories, category);
+    const tagOptions = filterOptions(meta?.tags, tag);
+    const filters = [
+        { field: 'q', label: 'キーワード', text: query },
+        { field: 'category', label: 'カテゴリー', text: category && categoryOptions[category] },
+        { field: 'tag', label: 'タグ', text: tag && tagOptions[tag] },
+    ].filter((item) => item.text);
 
-    const requestPath = useMemo(() => {
-        const params = new URLSearchParams(searchParams);
-        return `/blog-posts?${params.toString()}`;
-    }, [searchParams]);
+    useLayoutEffect(() => setDraft(query), [query]);
 
     useEffect(() => {
-        let isMounted = true;
-        setIsLoading(true);
-
-        void fetchBlogPosts(requestPath)
-            .then((response) => {
-                if (!isMounted) {
+        const controller = new AbortController();
+        const { signal } = controller;
+        const request = new URLSearchParams();
+        if (query) request.set('q', query);
+        if (category) request.set('category', category);
+        if (tag) request.set('tag', tag);
+        if (page > 1) request.set('page', String(page));
+        void fetchBlogPosts('/blog-posts?' + request, signal)
+            .then((data) => {
+                if (signal.aborted) return;
+                if (page > (data.meta.last_page ?? 1)) {
+                    request.delete('page');
+                    setParams(request, { replace: true });
                     return;
                 }
-
-                setPosts(response.posts);
-                setMeta(response.meta);
-                setError(null);
+                setCompleted({ key, attempt, failed: false });
+                setResult(data);
             })
             .catch(() => {
-                if (!isMounted) {
-                    return;
-                }
-
-                setPosts([]);
-                setError('ブログ記事の取得に失敗しました。');
-            })
-            .finally(() => {
-                if (isMounted) {
-                    setIsLoading(false);
-                }
+                if (!signal.aborted) setCompleted({ key, attempt, failed: true });
             });
+        return () => controller.abort();
+    }, [query, category, tag, page, attempt, key, setParams]);
 
-        return () => {
-            isMounted = false;
-        };
-    }, [requestPath]);
+    useLayoutEffect(() => {
+        if (loading || !paging.current) return;
+        paging.current = false;
+        results.current?.focus({ preventScroll: true });
+        results.current?.scrollIntoView();
+    }, [loading]);
 
-    const setParam = (key: string, value: string) => {
-        setSearchParams((previous) => {
-            const next = new URLSearchParams(previous);
+    function removeFilter(field: string) {
+        const next = new URLSearchParams(params);
+        next.delete(field);
+        next.delete('page');
+        setParams(next);
+        results.current?.focus({ preventScroll: true });
+    }
 
-            if (value) {
-                next.set(key, value);
-            } else {
-                next.delete(key);
-            }
+    function apply(nextCategory = category, nextTag = tag) {
+        const next = new URLSearchParams();
+        const term = draft.trim();
+        if (term) next.set('q', term);
+        if (nextCategory) next.set('category', nextCategory);
+        if (nextTag) next.set('tag', nextTag);
+        setDraft(term);
+        if (next.toString() === params.toString()) {
+            if (failed) retry((n) => n + 1);
+            return;
+        }
+        setParams(next);
+    }
 
-            next.delete('page');
-            return next;
-        });
-    };
+    function clear() {
+        setDraft('');
+        setParams({});
+        keyword.current?.focus({ preventScroll: true });
+    }
 
-    const setPage = (nextPage: number) => {
-        setSearchParams((previous) => {
-            const next = new URLSearchParams(previous);
-            next.set('page', String(nextPage));
-            return next;
-        });
-    };
-
-    if (isLoading) {
-        return <LoadingScreen title="ブログ" message="記事を読み込んでいます。" />;
+    function changePage(n: number) {
+        const next = new URLSearchParams(params);
+        if (n === 1) next.delete('page');
+        else next.set('page', String(n));
+        paging.current = true;
+        setParams(next);
     }
 
     return (
-        <div className="space-y-10 rounded-[8px] bg-[#fffaf2] p-5 text-[#17202b] shadow-[0_10px_24px_rgba(23,32,43,0.08)] md:p-8">
-            <header className="space-y-3">
-                <p className="text-xs font-semibold tracking-[0.2em] text-[#9a7a49]">SUGUTACHI BLOG</p>
-                <h1 className="text-[2.5rem] font-semibold leading-tight text-[#111827] md:text-[3.2rem]">ブログ</h1>
-                <p className="max-w-3xl text-sm leading-7 text-[#5b6470] md:text-base md:leading-8">
-                    はじめての利用前に知っておきたいこと、安心して予約するための考え方、サービスからのお知らせをまとめています。
+        <div ref={content} className="pt-5 sm:pt-8">
+            <h1 className="px-1 text-2xl font-bold sm:text-3xl">すぐタチブログ</h1>
+            <p className="mt-1.5 px-1 leading-6 text-balance text-slate-600 sm:text-left">
+                すぐタチの使い方や、運営からのお知らせを掲載しています。
+            </p>
+            <form
+                role="search"
+                aria-label="ブログ記事"
+                onSubmit={(e) => {
+                    e.preventDefault();
+                    apply();
+                }}
+                className="@container mt-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"
+            >
+                <div className="grid items-end gap-3 @min-[43rem]:grid-cols-[1.3fr_1fr]">
+                    <div className="flex min-w-0 items-end gap-2 @max-[15rem]:flex-col @max-[15rem]:items-stretch">
+                        <label className="min-w-0 flex-1">
+                            <span className="mb-1.5 hidden text-[13px] font-semibold @min-[43rem]:block">
+                                キーワード
+                            </span>
+                            <span className="relative block">
+                                <BookingIcon
+                                    name="search"
+                                    className="pointer-events-none absolute left-[12px] top-1/2 size-[20px] -translate-y-1/2 text-slate-500"
+                                />
+                                <input
+                                    type="search"
+                                    aria-label="キーワード"
+                                    ref={keyword}
+                                    placeholder="タイトル・概要"
+                                    value={draft}
+                                    maxLength={120}
+                                    onChange={(e) => setDraft(e.target.value)}
+                                    enterKeyHint="search"
+                                    className="min-h-12 w-full min-w-0 rounded-xl border border-slate-300 pl-[40px] pr-2 text-base placeholder:text-slate-500 focus-visible:outline-2 focus-visible:outline-slate-600"
+                                />
+                            </span>
+                        </label>
+                        <button
+                            type="submit"
+                            className="min-h-12 shrink-0 rounded-xl bg-[#17202b] px-4 font-bold text-white hover:bg-slate-700"
+                        >
+                            検索
+                        </button>
+                    </div>
+                    <div className="grid min-w-0 grid-cols-2 gap-3 @max-[15rem]:grid-cols-1">
+                        <FormSelect
+                            label="カテゴリー"
+                            value={category}
+                            onChange={(value) => apply(value, tag)}
+                            options={categoryOptions}
+                        />
+                        <FormSelect
+                            label="タグ"
+                            value={tag}
+                            onChange={(value) => apply(category, value)}
+                            options={tagOptions}
+                        />
+                    </div>
+                </div>
+                {filtered && (
+                    <div
+                        role="group"
+                        aria-label="適用中の検索条件"
+                        className="mt-2 flex flex-wrap gap-x-2 border-t border-slate-100 pt-1 -mb-2"
+                    >
+                        {filters.map(({ field, label, text }) => (
+                            <button
+                                key={field}
+                                type="button"
+                                aria-label={label + '「' + text + '」を解除'}
+                                onClick={() => removeFilter(field)}
+                                className="inline-flex min-h-11 min-w-0 max-w-full items-center py-1 text-left text-[13px] font-semibold text-[#79521c]"
+                            >
+                                <span className="flex min-w-0 items-center gap-2 rounded-xl bg-[#faf1e1] py-1.5 pl-3 pr-2">
+                                    <span className="min-w-0">
+                                        {field === 'q' ? '「' + text + '」' : field === 'tag' ? '#' + text : text}
+                                    </span>
+                                    <svg
+                                        aria-hidden="true"
+                                        viewBox="0 0 16 16"
+                                        className="size-4 shrink-0"
+                                        stroke="currentColor"
+                                        strokeWidth="1.7"
+                                        strokeLinecap="round"
+                                    >
+                                        <path d="m4 4 8 8m0-8-8 8" />
+                                    </svg>
+                                </span>
+                            </button>
+                        ))}
+                    </div>
+                )}
+            </form>
+            <div
+                ref={results}
+                tabIndex={-1}
+                className="mt-3 mb-2 flex min-h-11 flex-wrap items-center justify-between gap-x-3 px-1 outline-none"
+            >
+                <p role="status" className="flex flex-wrap items-baseline gap-x-2 text-base font-bold">
+                    {filtered ? '検索結果' : '記事一覧'}
+                    <span className="text-sm font-medium text-slate-600">
+                        {loading ? '読み込み中…' : failed ? '' : (meta?.total ?? 0) + '件'}
+                    </span>
                 </p>
-            </header>
-
-            <section className="grid gap-4 rounded-[8px] bg-[#fffcf7] p-5 shadow-[0_10px_24px_rgba(23,32,43,0.08)] md:grid-cols-[minmax(0,1fr)_220px_220px]">
-                <input
-                    value={query}
-                    onChange={(event) => setParam('q', event.target.value)}
-                    placeholder="キーワードで検索"
-                    className="rounded-[8px] border border-[#d9c9ae] bg-white px-4 py-3 text-sm outline-none focus:border-[#b5894d]"
-                />
-                <select value={category} onChange={(event) => setParam('category', event.target.value)} className="rounded-[8px] border border-[#d9c9ae] bg-white px-4 py-3 text-sm outline-none">
-                    <option value="">すべてのカテゴリー</option>
-                    {(meta.categories ?? []).map((item) => <option key={item.slug} value={item.slug}>{item.name}</option>)}
-                </select>
-                <select value={tag} onChange={(event) => setParam('tag', event.target.value)} className="rounded-[8px] border border-[#d9c9ae] bg-white px-4 py-3 text-sm outline-none">
-                    <option value="">すべてのタグ</option>
-                    {(meta.tags ?? []).map((item) => <option key={item.slug} value={item.slug}>{item.name}</option>)}
-                </select>
-            </section>
-
-            {error ? <div className="rounded-[8px] bg-[#fff7ed] p-5 text-sm text-[#9a4b35]">{error}</div> : null}
-
-            <section className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
-                {posts.map((post) => (
-                    <article key={post.public_id} className="overflow-hidden rounded-[8px] bg-white shadow-[0_10px_24px_rgba(23,32,43,0.08)]">
-                        <Link to={`/blog/${post.slug}`}>
-                            {post.cover_image_url ? (
-                                <img src={post.cover_image_url} alt={post.cover_image_alt ?? post.title} className="aspect-[16/9] w-full object-cover" loading="lazy" />
-                            ) : (
-                                <div className="aspect-[16/9] bg-[#efe5d4]" />
-                            )}
-                        </Link>
-                        <div className="space-y-4 p-6">
-                            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#8f5c22]">
-                                {post.category ? <span>{post.category.name}</span> : null}
-                                {post.published_at ? <time dateTime={post.published_at}>{formatJstDate(post.published_at)}</time> : null}
-                            </div>
-                            <h2 className="text-xl font-semibold leading-snug">
-                                <Link to={`/blog/${post.slug}`} className="text-[#111827] hover:text-[#8f5c22]">{post.title}</Link>
-                            </h2>
-                            {post.excerpt ? <p className="text-sm leading-7 text-[#5b6470]">{post.excerpt}</p> : null}
-                            <Link to={`/blog/${post.slug}`} className="inline-flex text-sm font-semibold text-[#8f5c22]">続きを読む</Link>
-                        </div>
-                    </article>
-                ))}
-            </section>
-
-            {posts.length === 0 && !error ? <div className="rounded-[8px] bg-[#fffcf7] p-8 text-sm text-[#5b6470]">条件に一致する記事はありません。</div> : null}
-
-            {(meta.last_page ?? 1) > 1 ? (
-                <nav className="flex items-center justify-center gap-3">
-                    <button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)} className="rounded-full border border-[#d9c9ae] px-4 py-2 text-sm font-semibold disabled:opacity-40">
+                {filtered && (
+                    <button
+                        type="button"
+                        onClick={clear}
+                        className="flex min-h-11 items-center gap-1 text-[13px] font-semibold text-[#815721] hover:underline"
+                    >
+                        条件をクリア
+                    </button>
+                )}
+            </div>
+            {loading ? (
+                <div aria-hidden="true" className="h-52 rounded-2xl bg-slate-200 motion-safe:animate-pulse" />
+            ) : failed ? (
+                <ListLoadError retry={() => retry((n) => n + 1)} />
+            ) : result?.posts.length ? (
+                <section aria-label="記事" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    {result.posts.map((post) => (
+                        <BlogCard
+                            key={post.public_id}
+                            post={post}
+                            single={result.posts.length === 1}
+                            from={{ key, search }}
+                        />
+                    ))}
+                </section>
+            ) : (
+                <section className="rounded-2xl border border-slate-200 bg-white px-4 py-8 text-center">
+                    <p className="text-base font-bold">
+                        {filtered ? '条件に一致する記事はありません' : '公開中の記事はありません'}
+                    </p>
+                    {filtered && (
+                        <p className="mt-2 leading-6 text-slate-600">
+                            キーワードを短くするか、カテゴリーやタグを変更してください。
+                        </p>
+                    )}
+                </section>
+            )}
+            {!loading && !failed && last > 1 && (
+                <nav className="mt-6 flex flex-wrap items-center justify-center gap-3" aria-label="記事のページ">
+                    <button className={pageButton} disabled={page <= 1} onClick={() => changePage(page - 1)}>
+                        <BookingIcon name="arrow" className="size-4 rotate-180" />
                         前へ
                     </button>
-                    <span className="text-sm text-[#5b6470]">{page} / {meta.last_page}</span>
-                    <button type="button" disabled={page >= (meta.last_page ?? 1)} onClick={() => setPage(page + 1)} className="rounded-full border border-[#d9c9ae] px-4 py-2 text-sm font-semibold disabled:opacity-40">
+                    <span>
+                        {page} / {last}
+                    </span>
+                    <button className={pageButton} disabled={page >= last} onClick={() => changePage(page + 1)}>
                         次へ
+                        <BookingIcon name="arrow" className="size-4" />
                     </button>
                 </nav>
-            ) : null}
+            )}
         </div>
     );
 }

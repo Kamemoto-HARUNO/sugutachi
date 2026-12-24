@@ -85,12 +85,57 @@
         height: calc(var(--message-viewport-height, 100dvh) - var(--mode-bar-height, 0px));
     }
 
-    .public-layout-nav,
-    .public-layout-nav::before,
-    .public-layout-nav::after {
-        border-top: none !important;
-        box-shadow: none !important;
+    /* On short screens allow the article controls to scroll out of the way. */
+    @media (min-height: 32rem) and (min-width: 18rem) {
+        .blog-actions {
+            position: sticky;
+            top: var(--mode-bar-height, 0px);
+            z-index: 10;
+        }
+        #blog-outline, .blog-reader :is(h2, h3, h4, a, table) {
+            scroll-margin-top: 3.5rem;
+        }
     }
+
+    .blog-reader {
+        color: #263443;
+        overflow-wrap: anywhere;
+    }
+
+    .blog-reader :where(p, div, ul, ol, pre, figure, blockquote, table, hr, iframe) {
+        margin-block: 1em;
+    }
+
+    .blog-reader :is(h2, h3, h4) {
+        margin: 1.6em 0 0.6em;
+        color: #17202b;
+        font-weight: 700;
+        line-height: 1.55;
+
+    }
+
+    .blog-reader h2 {
+        border-left: 4px solid #b58c50;
+        padding-left: 0.65em;
+        font-size: 1.25rem;
+    }
+
+    .blog-reader h3 { font-size: 1.125rem; }
+    .blog-reader a { color: #79521c; text-decoration: underline; text-underline-offset: 0.2em; }
+    .blog-reader ul { padding-left: 1.5em; list-style: disc; }
+    .blog-reader ol { padding-left: 1.5em; list-style: decimal; }
+    .blog-reader li + li { margin-top: 0.4em; }
+    .blog-reader blockquote { background: #faf6ee; border-left: 3px solid #d2b179; padding: 0.75em 1em; }
+    .blog-reader blockquote > :first-child { margin-top: 0; }
+    .blog-reader blockquote > :last-child { margin-bottom: 0; }
+    .blog-reader img { max-width: 100%; height: auto; border-radius: 12px; }
+    .blog-reader iframe { width: 100%; height: auto; aspect-ratio: 16/9; border-radius: 12px; }
+    .blog-reader figcaption { font-size: 0.875rem; line-height: 1.7; color: #475569; }
+    .blog-reader :not(pre) > code { background: #f1f5f9; border-radius: 4px; padding: 0.2em; }
+    .blog-reader pre { background: #17202b; color: white; padding: 1em; border-radius: 12px; white-space: pre-wrap; }
+    .blog-reader table { display: block; max-width: 100%; overflow-x: auto; font-size: 0.875rem; line-height: 1.7; }
+    .blog-reader :is(th, td) { min-width: 7em; border: 1px solid #cbd5e1; padding: 0.65em; }
+    .blog-reader th { background: #f1f5f9; }
 
     @keyframes campaign-offer-float {
         0%,

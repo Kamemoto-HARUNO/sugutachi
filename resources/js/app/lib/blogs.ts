@@ -28,8 +28,9 @@ export async function fetchLatestBlogPosts(limit = 3): Promise<BlogPostRecord[]>
     return unwrapData(payload);
 }
 
-export async function fetchBlogPosts(path: string): Promise<BlogPostListResponse> {
-    const payload = await apiRequest<ApiEnvelope<BlogPostRecord[]>>(path);
+export async function fetchBlogPosts(path: string, signal?: AbortSignal): Promise<BlogPostListResponse> {
+    const payload = await apiRequest<ApiEnvelope<BlogPostRecord[]>>(path, { signal });
+    if (!Array.isArray(payload?.data)) throw new Error('Invalid blog post list');
     const rawMeta = (payload.meta ?? {}) as BlogPostListMeta;
 
     return {
@@ -42,8 +43,10 @@ export async function fetchBlogPosts(path: string): Promise<BlogPostListResponse
     };
 }
 
-export async function fetchBlogPost(slug: string, token?: string | null): Promise<BlogPostRecord> {
-    const payload = await apiRequest<ApiEnvelope<BlogPostRecord>>(`/blog-posts/${slug}`, { token });
+export async function fetchBlogPost(slug: string, token?: string | null, signal?: AbortSignal): Promise<BlogPostRecord> {
+    // The /latest endpoint returns the feed, even if an article has this slug.
+    const path = slug === 'latest' ? '/blog-posts/by-slug/latest' : '/blog-posts/' + encodeURIComponent(slug);
+    const payload = await apiRequest<ApiEnvelope<BlogPostRecord>>(path, { token, signal });
 
     return unwrapData(payload);
 }
