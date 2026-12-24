@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use App\Models\Account;
 use App\Models\IdentityVerification;
 use App\Models\ProfilePhoto;
+use App\Models\RoleRelationship;
+use App\Models\TherapistFavorite;
 use App\Models\TherapistLocation;
 use App\Models\TherapistMenu;
 use App\Models\TherapistProfile;
@@ -37,12 +39,106 @@ class GayMassageAreaSeoTest extends TestCase
         $this->getJson('/api/gay-massage-areas/tokyo')->assertNotFound();
     }
 
+    public function test_area_counts_include_all_pages_and_order_is_stable(): void
+    {
+        for ($i = 1; $i <= 13; $i++) {
+            $this->createPublicTherapistAt("thp_$i", "Test $i", 33.59, 130.40);
+        }
+        $this->createPublicTherapistAt('hidden', 'Hidden', 33.59, 130.40)->update(['is_listed' => false]);
+
+        $this->getJson('/api/gay-massage-areas')->assertJsonPath('data.areas.0.therapist_count', 13);
+        $this->getJson('/api/gay-massage-areas/fukuoka')->assertOk()
+            ->assertJsonCount(12, 'data.therapists')
+            ->assertJsonPath('data.area.therapist_count', 13)
+            ->assertJsonPath('data.last_page', 2)
+            ->assertJsonPath('data.therapists.11.public_id', 'thp_12');
+        $this->getJson('/api/gay-massage-areas/fukuoka?page=2')->assertOk()
+            ->assertJsonPath('data.current_page', 2)
+            ->assertJsonCount(1, 'data.therapists')
+            ->assertJsonPath('data.therapists.0.public_id', 'thp_13');
+        $this->getJson('/api/gay-massage-areas/fukuoka?page=3')->assertOk()
+            ->assertJsonCount(0, 'data.therapists')->assertJsonPath('data.last_page', 2);
+        $this->getJson('/api/gay-massage-areas/fukuoka?page=0')->assertUnprocessable();
+    }
+
+    public function test_counts_and_cards_respect_the_viewer_and_favorites(): void
+    {
+        $viewer = $this->createPublicTherapistAt('self', 'Self', 33.59, 130.40)->account;
+        $visible = $this->createPublicTherapistAt('visible', 'Visible', 33.59, 130.40);
+        TherapistFavorite::create([
+            'user_account_id' => $viewer->id,
+            'therapist_account_id' => $visible->account_id,
+            'therapist_profile_id' => $visible->id,
+        ]);
+        foreach (['user_blocked_at', 'therapist_blocked_at'] as $column) {
+            $other = $this->createPublicTherapistAt($column, 'Other', 35.68, 139.76);
+            RoleRelationship::create([
+                'public_id' => 'rel_'.$column,
+                'user_account_id' => $viewer->id,
+                'therapist_account_id' => $other->account_id,
+                $column => now(),
+            ]);
+        }
+
+        $this->getJson('/api/gay-massage-areas')->assertJsonCount(2, 'data.areas');
+        $this->getJson('/api/gay-massage-areas/fukuoka')->assertJsonPath('data.therapists.1.is_favorited', false);
+        $this->withToken($viewer->createToken('api')->plainTextToken);
+        $this->getJson('/api/gay-massage-areas')->assertOk()
+            ->assertJsonCount(1, 'data.areas')->assertJsonPath('data.areas.0.therapist_count', 1);
+        $this->getJson('/api/gay-massage-areas/tokyo')->assertNotFound();
+        $this->getJson('/api/gay-massage-areas/fukuoka')->assertOk()
+            ->assertJsonCount(1, 'data.therapists')
+            ->assertJsonPath('data.therapists.0.public_id', 'visible')
+            ->assertJsonPath('data.therapists.0.favorite_count', 1)
+            ->assertJsonPath('data.therapists.0.is_favorited', true)
+            ->assertJsonMissingPath('data.therapists.0.location');
+    }
+
+    public function test_expired_token_does_not_fall_back_to_guest_results(): void
+    {
+        $this->createPublicTherapistAt('visible', 'Visible', 33.59, 130.40);
+        $this->withToken('expired-session');
+        $this->getJson('/api/gay-massage-areas')->assertUnauthorized()->assertJsonMissingPath('data');
+        $this->getJson('/api/gay-massage-areas/fukuoka')->assertUnauthorized()->assertJsonMissingPath('data');
+    }
+
+    public function test_only_searchable_locations_and_active_custom_bases_contribute_to_area_counts(): void
+    {
+        $profile = $this->createPublicTherapistAt('offline', 'Offline', 33.59, 130.40);
+        $profile->update(['is_online' => false]);
+        $profile->location()->update(['is_searchable' => false]);
+        $slot = $profile->availabilitySlots()->create([
+            'public_id' => 'test_slot',
+            'start_at' => now()->addDay(),
+            'end_at' => now()->addDay()->addHour(),
+            'dispatch_base_type' => 'default',
+            'custom_dispatch_base_lat' => 35.68,
+            'custom_dispatch_base_lng' => 139.76,
+        ]);
+        $this->getJson('/api/gay-massage-areas')->assertJsonCount(0, 'data.areas');
+        $this->get('/sitemap.xml')->assertDontSee('/gay-massage/fukuoka')->assertDontSee('/gay-massage/tokyo');
+        $slot->update(['dispatch_base_type' => 'custom']);
+        $this->getJson('/api/gay-massage-areas')->assertJsonCount(1, 'data.areas')
+            ->assertJsonPath('data.areas.0.slug', 'tokyo');
+        $this->getJson('/api/gay-massage-areas/tokyo')->assertOk()
+            ->assertJsonPath('data.therapists.0.is_online', false)
+            ->assertJsonMissingPath('data.therapists.0.custom_dispatch_base_lat');
+        $slot->update(['status' => 'hidden']);
+        $this->getJson('/api/gay-massage-areas/tokyo')->assertNotFound();
+        $slot->update(['status' => 'published', 'start_at' => now()->subHours(2), 'end_at' => now()->subHour()]);
+        $this->getJson('/api/gay-massage-areas')->assertJsonCount(0, 'data.areas');
+    }
+
     public function test_empty_area_page_is_not_served_to_crawlers(): void
     {
         $this->createPublicTherapistAt('thp_fukuoka', 'Fukuoka Therapist', 33.5902000, 130.4017000);
 
         $this->get('/gay-massage/fukuoka')->assertOk();
-        $this->get('/gay-massage/tokyo')->assertNotFound();
+        foreach (['tokyo', 'unknown'] as $slug) {
+            $this->get('/gay-massage/'.$slug)->assertNotFound()
+                ->assertViewIs('app')
+                ->assertSee('<meta name="robots" content="noindex,nofollow">', false);
+        }
     }
 
     public function test_area_pages_render_server_side_seo_meta(): void

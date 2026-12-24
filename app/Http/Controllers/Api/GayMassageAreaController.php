@@ -4,25 +4,26 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Http\Resources\PublicTherapistSearchResultResource;
-use App\Models\ProfilePhoto;
+use App\Models\Account;
 use App\Models\TherapistProfile;
 use App\Services\Seo\GayMassageAreaCatalog;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Support\Collection;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 
 class GayMassageAreaController extends Controller
 {
-    public function index(GayMassageAreaCatalog $catalog): JsonResponse
+    public function index(Request $request, GayMassageAreaCatalog $catalog): JsonResponse
     {
         return response()->json([
             'data' => [
-                'areas' => $catalog->activeAreas()->values(),
+                'areas' => $catalog->activeAreas($this->viewer($request)),
             ],
-        ]);
+        ])->header('Cache-Control', 'private, no-store');
     }
 
-    public function show(string $slug, GayMassageAreaCatalog $catalog): JsonResponse
+    public function show(Request $request, string $slug, GayMassageAreaCatalog $catalog): JsonResponse
     {
         $area = $catalog->findArea($slug);
 
@@ -30,9 +31,11 @@ class GayMassageAreaController extends Controller
             abort(404);
         }
 
-        $profiles = $catalog->therapistsForArea($area['slug']);
+        $validated = $request->validate(['page' => ['sometimes', 'integer', 'min:1', 'max:10000']]);
+        $viewer = $this->viewer($request);
+        $profiles = $catalog->therapistsForArea($area['slug'], $viewer, (int) ($validated['page'] ?? 1));
 
-        if ($profiles->isEmpty()) {
+        if ($profiles->total() === 0) {
             abort(404);
         }
 
@@ -40,13 +43,27 @@ class GayMassageAreaController extends Controller
             'data' => [
                 'area' => [
                     ...$area,
-                    'therapist_count' => $profiles->count(),
+                    'therapist_count' => $profiles->total(),
                 ],
+                'current_page' => $profiles->currentPage(),
+                'last_page' => $profiles->lastPage(),
                 'therapists' => PublicTherapistSearchResultResource::collection(
-                    $profiles->map(fn (TherapistProfile $profile): array => $this->profileSummary($profile))
+                    $profiles->getCollection()->map(fn (TherapistProfile $profile): array => $this->profileSummary($profile))
                 )->resolve(),
             ],
-        ]);
+        ])->header('Cache-Control', 'private, no-store');
+    }
+
+    private function viewer(Request $request): ?Account
+    {
+        $viewer = $request->user() ?? Auth::guard('sanctum')->user();
+
+        // An expired session must not silently switch to the unfiltered public list.
+        if ($request->bearerToken() && ! $viewer) {
+            abort(401);
+        }
+
+        return $viewer;
     }
 
     private function profileSummary(TherapistProfile $profile): array
@@ -69,18 +86,9 @@ class GayMassageAreaController extends Controller
             'travel_mode' => $profile->bookingSetting?->travel_mode,
             'walking_time_range' => null,
             'estimated_total_amount' => null,
-            'photos' => $this->publicPhotos(Collection::make($profile->photos)->take(1)),
+            'favorite_count' => (int) $profile->favorites_count,
+            'is_favorited' => (bool) $profile->is_favorited,
+            'photos' => $profile->photos->take(1),
         ];
-    }
-
-    private function publicPhotos(Collection $photos): array
-    {
-        return $photos
-            ->map(fn (ProfilePhoto $photo): array => [
-                'sort_order' => $photo->sort_order,
-                'url' => "/api/profile-photos/{$photo->id}/file",
-            ])
-            ->values()
-            ->all();
     }
 }

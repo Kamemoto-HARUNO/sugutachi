@@ -166,8 +166,6 @@ function AppRoutes() {
             <div className="mode-page-content" key={`${account?.public_id}:${activeRole}`}>
             <Routes>
                 <Route path="/" element={browseProfiles ? <ProfileDiscoveryPage home /> : <PublicHomePage />} />
-                <Route path="/gay-massage" element={<GayMassageIndexPage />} />
-                <Route path="/gay-massage/:slug" element={<GayMassageAreaPage />} />
                 <Route path="/withdrawal/completed" element={<AccountWithdrawalCompletePage />} />
                 <Route
                     path="/therapists"
@@ -188,6 +186,8 @@ function AppRoutes() {
                 <Route path="/commerce" element={<LegalDocumentPage documentType="commerce" title="特定商取引法に基づく表記" />} />
 
                 <Route element={<PublicLayout />}>
+                    <Route path="/gay-massage" element={<GayMassageIndexPage />} />
+                    <Route path="/gay-massage/:slug" element={<GayMassageAreaPage />} />
                     <Route path="/blog" element={<BlogIndexPage />} />
                     <Route path="/blog/:slug" element={<BlogDetailPage />} />
                     <Route element={<ProtectedRoute isAuthenticated={isAuthenticated} />}>
