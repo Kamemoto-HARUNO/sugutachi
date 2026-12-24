@@ -18,7 +18,7 @@ class BlogPostResource extends JsonResource
             'title' => $this->title,
             'slug' => $this->slug,
             'url' => $this->publicUrl(),
-            'body_html' => $this->when(str_starts_with($request->path(), 'api/admin/blog-posts') || $request->routeIs('blog-posts.show'), $this->body_html),
+            'body_html' => $this->when(str_starts_with($request->path(), 'api/admin/blog-posts') || $request->routeIs('blog-posts.show', 'blog-posts.by-slug'), $this->body_html),
             'excerpt' => $this->excerpt,
             'status' => $this->status,
             'status_label' => BlogPost::statusLabel($this->status),

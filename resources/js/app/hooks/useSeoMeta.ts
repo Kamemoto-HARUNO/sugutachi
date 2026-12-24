@@ -4,6 +4,8 @@ interface SeoMetaInput {
     title?: string | null;
     description?: string | null;
     canonicalUrl?: string | null;
+    ogTitle?: string | null;
+    ogDescription?: string | null;
     ogImageUrl?: string | null;
     type?: 'website' | 'article';
     noindex?: boolean;
@@ -28,14 +30,14 @@ export function useSeoMeta(input: SeoMetaInput): void {
         document.title = title;
 
         setMeta('meta[name="description"]', 'content', input.description);
-        setMeta('meta[property="og:title"]', 'content', input.title ?? title);
-        setMeta('meta[property="og:description"]', 'content', input.description);
+        setMeta('meta[property="og:title"]', 'content', input.ogTitle || (input.title ?? title));
+        setMeta('meta[property="og:description"]', 'content', input.ogDescription || input.description);
         setMeta('meta[property="og:type"]', 'content', input.type ?? 'website');
         setMeta('meta[property="og:url"]', 'content', input.canonicalUrl ?? window.location.href);
         setMeta('meta[property="og:image"]', 'content', input.ogImageUrl);
         setMeta('meta[property="og:image:secure_url"]', 'content', input.ogImageUrl);
-        setMeta('meta[name="twitter:title"]', 'content', input.title ?? title);
-        setMeta('meta[name="twitter:description"]', 'content', input.description);
+        setMeta('meta[name="twitter:title"]', 'content', input.ogTitle || (input.title ?? title));
+        setMeta('meta[name="twitter:description"]', 'content', input.ogDescription || input.description);
         setMeta('meta[name="twitter:image"]', 'content', input.ogImageUrl);
 
         let canonical = document.head.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
@@ -72,5 +74,5 @@ export function useSeoMeta(input: SeoMetaInput): void {
             script.text = JSON.stringify(input.jsonLd);
             document.head.appendChild(script);
         }
-    }, [input.canonicalUrl, input.description, input.jsonLd, input.noindex, input.ogImageUrl, input.title, input.type]);
+    }, [input.canonicalUrl, input.description, input.jsonLd, input.noindex, input.ogTitle, input.ogDescription, input.ogImageUrl, input.title, input.type]);
 }

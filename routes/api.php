@@ -95,6 +95,7 @@ Route::get('/banners/{banner:public_id}/image', [BannerController::class, 'showI
     ->name('banners.image');
 Route::get('/blog-posts/latest', [BlogPostController::class, 'latest']);
 Route::get('/blog-posts', [BlogPostController::class, 'index']);
+Route::get('/blog-posts/by-slug/{slug}', [BlogPostController::class, 'show'])->name('blog-posts.by-slug');
 Route::get('/blog-posts/{slug}', [BlogPostController::class, 'show'])->name('blog-posts.show');
 Route::get('/blog-posts/{post:public_id}/cover-image', [BlogPostController::class, 'showCoverImage'])
     ->name('blog-posts.cover-image');

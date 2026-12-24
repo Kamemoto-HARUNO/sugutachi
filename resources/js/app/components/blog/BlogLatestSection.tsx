@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { fetchLatestBlogPosts } from '../../lib/blogs';
-import { formatJstDate } from '../../lib/datetime';
+import { BlogCard } from './BlogCard';
+import { BookingIcon } from '../booking/BookingIcon';
 import type { BlogPostRecord } from '../../lib/types';
 
 export function BlogLatestSection({ className = '' }: { className?: string }) {
@@ -32,38 +33,20 @@ export function BlogLatestSection({ className = '' }: { className?: string }) {
     }
 
     return (
-        <section className={`space-y-6 ${className}`}>
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-                <div>
-                    <p className="text-xs font-semibold tracking-[0.2em] text-[#9a7a49]">BLOG</p>
-                    <h2 className="mt-2 text-[2rem] font-semibold text-[#17202b] md:text-[2.2rem]">最新記事</h2>
-                </div>
-                <Link to="/blog" className="text-sm font-semibold text-[#8f5c22] hover:text-[#6f4718]">
+        <section className={`space-y-3 ${className}`}>
+            <div className="flex flex-wrap items-center justify-between gap-x-3">
+                <h2 className="text-xl font-bold text-[#17202b] sm:text-2xl">最新記事</h2>
+                <Link
+                    to="/blog"
+                    className="inline-flex min-h-11 items-center gap-1 text-sm font-bold text-[#815721] hover:underline"
+                >
                     すべての記事を見る
+                    <BookingIcon name="arrow" className="size-4" />
                 </Link>
             </div>
-
-            <div className="grid gap-5 md:grid-cols-3">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {posts.map((post) => (
-                    <Link
-                        key={post.public_id}
-                        to={`/blog/${post.slug}`}
-                        className="overflow-hidden rounded-[8px] bg-[#fffcf7] shadow-[0_10px_24px_rgba(23,32,43,0.08)] transition hover:-translate-y-0.5 hover:shadow-[0_16px_30px_rgba(23,32,43,0.12)]"
-                    >
-                        {post.cover_image_url ? (
-                            <img src={post.cover_image_url} alt={post.cover_image_alt ?? post.title} className="aspect-[16/9] w-full object-cover" loading="lazy" />
-                        ) : (
-                            <div className="aspect-[16/9] bg-[#efe5d4]" />
-                        )}
-                        <div className="space-y-3 p-5">
-                            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#8f5c22]">
-                                {post.category ? <span>{post.category.name}</span> : null}
-                                {post.published_at ? <time dateTime={post.published_at}>{formatJstDate(post.published_at)}</time> : null}
-                            </div>
-                            <h3 className="line-clamp-2 text-lg font-semibold leading-snug text-[#17202b]">{post.title}</h3>
-                            {post.excerpt ? <p className="line-clamp-3 text-sm leading-6 text-[#5b6470]">{post.excerpt}</p> : null}
-                        </div>
-                    </Link>
+                    <BlogCard key={post.public_id} post={post} single={posts.length === 1} />
                 ))}
             </div>
         </section>
