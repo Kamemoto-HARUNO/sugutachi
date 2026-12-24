@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useModeDestination } from '../../hooks/useModeDestination';
 import { useNotifications } from '../../hooks/useNotifications';
 import { UnreadBadge } from '../navigation/UnreadBadge';
+import { useConfirmPageLeave } from '../../providers/PageLeaveProvider';
 import { useAuth } from '../../hooks/useAuth';
 import {
     formatRoleLabel,
@@ -17,6 +18,7 @@ export function ModeBar() {
     const { unreadByRole, refreshNotificationSummary } = useNotifications();
     const location = useLocation();
     const navigate = useNavigate();
+    const confirmLeave = useConfirmPageLeave();
     const { selecting, requested, destination, continuation } = useModeDestination();
     const bar = useRef<HTMLDivElement>(null);
     const [open, setOpen] = useState(false);
@@ -73,6 +75,7 @@ export function ModeBar() {
             setOpen(false);
             return;
         }
+        if (!confirmLeave()) return;
         const routeRole = inferRoleFromPath(location.pathname);
         const messages = /\/(messages|direct-messages)(\/|$)/.test(location.pathname);
         const support =

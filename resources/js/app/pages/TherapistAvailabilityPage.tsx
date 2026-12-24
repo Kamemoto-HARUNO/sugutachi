@@ -8,7 +8,8 @@ import {
     secondaryButton,
 } from '../components/booking/AvailabilityWeek';
 import { BookingIcon } from '../components/booking/BookingIcon';
-import { Link, useLocation } from 'react-router-dom';
+import { DashboardListLayout, ListLoadError } from '../components/discovery/DashboardListLayout';
+import { Link, Navigate, useLocation } from 'react-router-dom';
 import {
     useCallback,
     useEffect,
@@ -21,6 +22,7 @@ import {
     type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { LoadingScreen } from '../components/LoadingScreen';
+import { usePageLeaveWarning } from '../providers/PageLeaveProvider';
 import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useToast } from '../hooks/useToast';
@@ -58,10 +60,10 @@ interface LocationPreviewEditorProps {
     label: string;
     latValue: string;
     lngValue: string;
-    accuracyValue: string;
-    onLatChange: (value: string) => void;
-    onLngChange: (value: string) => void;
-    onAccuracyChange: (value: string) => void;
+    onPositionChange: (lat: string, lng: string, accuracy: string) => void;
+    onPendingSearch: (pending: boolean) => void;
+    locating: boolean;
+    setLocating: (value: boolean) => void;
     fallbackLatValue?: string;
     fallbackLngValue?: string;
     searchToken?: string | null;
@@ -381,16 +383,19 @@ function LocationPreviewEditor({
     label,
     latValue,
     lngValue,
-    accuracyValue,
-    onLatChange,
-    onLngChange,
-    onAccuracyChange,
+    onPositionChange,
+    onPendingSearch,
+    locating,
+    setLocating,
     fallbackLatValue,
     fallbackLngValue,
     searchToken,
     disabled = false,
 }: LocationPreviewEditorProps) {
-    const { showError } = useToast();
+    const [locationError, setLocationError] = useState('');
+    const [failedTiles, setFailedTiles] = useState<Set<string>>(() => new Set());
+    const [pinNotice, setPinNotice] = useState('');
+    const [tileRevision, setTileRevision] = useState(0);
     const latitude = parseCoordinateValue(latValue);
     const longitude = parseCoordinateValue(lngValue);
     const fallbackLatitude = parseCoordinateValue(fallbackLatValue ?? '');
@@ -422,6 +427,26 @@ function LocationPreviewEditor({
         () => buildMapTiles(viewCenter.lat, viewCenter.lng, mapViewportSize.width, mapViewportSize.height, mapZoom),
         [mapViewportSize.height, mapViewportSize.width, mapZoom, viewCenter.lat, viewCenter.lng],
     );
+    const tileError = mapTiles.some(({ key }) => failedTiles.has(key));
+    const searchRequest = useRef<AbortController | null>(null);
+    const pendingQuery = searchQuery.trim() !== '';
+    useEffect(
+        () => () => {
+            searchRequest.current?.abort();
+            onPendingSearch(false);
+        },
+        [onPendingSearch],
+    );
+
+    const clearSearch = useCallback(() => {
+        searchRequest.current?.abort();
+        setIsSearching(false);
+        setSearchQuery('');
+        onPendingSearch(false);
+        setSearchResults([]);
+        setSearchMessage(null);
+    }, [onPendingSearch]);
+
     const selectedPinPoint = useMemo(
         () =>
             hasCoordinates && latitude !== null && longitude !== null
@@ -478,6 +503,41 @@ function LocationPreviewEditor({
         };
     }, []);
 
+    const placePin = useCallback(
+        (lat: number, lng: number, accuracy = LOCATION_DEFAULT_ACCURACY_METERS) => {
+            setLocationError('');
+            clearSearch();
+            setViewCenter({ lat, lng });
+            onPositionChange(lat.toFixed(6), lng.toFixed(6), String(Math.round(accuracy)));
+        },
+        [clearSearch, onPositionChange],
+    );
+
+    function handleCurrentPosition() {
+        if (!navigator.geolocation) {
+            setLocationError('このブラウザでは現在地取得を利用できません。');
+            return;
+        }
+        setLocationError('');
+        setLocating(true);
+        navigator.geolocation.getCurrentPosition(
+            ({ coords }) => {
+                setLocating(false);
+                if (coords.accuracy > 10000) {
+                    setLocationError('現在地の精度が低いため、住所検索か地図で指定してください。');
+                    return;
+                }
+                setPinNotice('現在地を選択');
+                placePin(coords.latitude, coords.longitude, coords.accuracy);
+            },
+            () => {
+                setLocating(false);
+                setLocationError('現在地を取得できませんでした。住所検索か地図で指定してください。');
+            },
+            { enableHighAccuracy: true, timeout: 10000 },
+        );
+    }
+
     const updatePinFromClientPosition = useCallback(
         (clientX: number, clientY: number) => {
             const mapElement = mapRef.current;
@@ -499,19 +559,24 @@ function LocationPreviewEditor({
                 mapZoom,
             );
 
-            onLatChange(nextPoint.lat.toFixed(6));
-            onLngChange(nextPoint.lng.toFixed(6));
-            setViewCenter(nextPoint);
+            const loaded = Array.from(mapElement.querySelectorAll('img')).some((tile) => {
+                const box = tile.getBoundingClientRect();
+                return (
+                    tile.naturalWidth > 0 &&
+                    clientX >= box.left &&
+                    clientX < box.right &&
+                    clientY >= box.top &&
+                    clientY < box.bottom
+                );
+            });
+            if (!loaded) {
+                setLocationError('地図の表示を確認してから、出発地点を指定してください。');
+                return;
+            }
+            setPinNotice('地図上で位置を指定');
+            placePin(nextPoint.lat, nextPoint.lng);
         },
-        [
-            mapViewportSize.height,
-            mapViewportSize.width,
-            mapZoom,
-            onLatChange,
-            onLngChange,
-            viewCenter.lat,
-            viewCenter.lng,
-        ],
+        [mapViewportSize.height, mapViewportSize.width, mapZoom, placePin, viewCenter.lat, viewCenter.lng],
     );
 
     const adjustMapZoom = useCallback(
@@ -556,7 +621,7 @@ function LocationPreviewEditor({
 
     const handleMapPointerDown = useCallback(
         (event: ReactPointerEvent<HTMLDivElement>) => {
-            if (disabled) {
+            if (disabled || !event.isPrimary || event.button !== 0) {
                 return;
             }
 
@@ -604,14 +669,14 @@ function LocationPreviewEditor({
                 return;
             }
 
-            if (!dragState.hasMoved) {
+            if (!disabled && !dragState.hasMoved) {
                 updatePinFromClientPosition(event.clientX, event.clientY);
             }
 
             mapDragStateRef.current = null;
             event.currentTarget.releasePointerCapture(event.pointerId);
         },
-        [updatePinFromClientPosition],
+        [disabled, updatePinFromClientPosition],
     );
 
     const handleMapPointerCancel = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
@@ -625,17 +690,18 @@ function LocationPreviewEditor({
         event.currentTarget.releasePointerCapture(event.pointerId);
     }, []);
 
-    const handleMapWheel = useCallback(
-        (event: React.WheelEvent<HTMLDivElement>) => {
-            if (disabled) {
-                return;
-            }
-
+    useEffect(() => {
+        const map = mapRef.current;
+        if (!map || disabled) return;
+        const zoom = (event: WheelEvent) => {
+            // Ordinary wheel scrolling must still reach the settings below the map.
+            if (!event.shiftKey || !(event.deltaY || event.deltaX)) return;
             event.preventDefault();
-            adjustMapZoom(mapZoom + (event.deltaY < 0 ? 1 : -1), event.clientX, event.clientY);
-        },
-        [adjustMapZoom, disabled, mapZoom],
-    );
+            adjustMapZoom(mapZoom + ((event.deltaY || event.deltaX) < 0 ? 1 : -1), event.clientX, event.clientY);
+        };
+        map.addEventListener('wheel', zoom, { passive: false });
+        return () => map.removeEventListener('wheel', zoom);
+    }, [adjustMapZoom, disabled, mapZoom]);
 
     const moveToCurrentPin = useCallback(() => {
         if (!hasCoordinates || latitude === null || longitude === null) {
@@ -648,38 +714,27 @@ function LocationPreviewEditor({
         });
     }, [hasCoordinates, latitude, longitude]);
 
-    const applySearchResult = useCallback(
-        (result: MapSearchResult) => {
-            onLatChange(result.lat.toFixed(6));
-            onLngChange(result.lng.toFixed(6));
-
-            if (accuracyValue.trim() === '') {
-                onAccuracyChange(String(LOCATION_DEFAULT_ACCURACY_METERS));
-            }
-
-            setViewCenter({
-                lat: result.lat,
-                lng: result.lng,
-            });
-            setMapZoom((current) => Math.max(current, 16));
-            setSearchResults([]);
-            setSearchMessage(null);
-        },
-        [accuracyValue, onAccuracyChange, onLatChange, onLngChange],
-    );
+    function applySearchResult(result: MapSearchResult) {
+        setPinNotice('検索した地点を選択');
+        placePin(result.lat, result.lng);
+        setMapZoom((current) => Math.max(current, 16));
+    }
 
     const handleSearchRequest = useCallback(async () => {
         const normalizedQuery = searchQuery.trim();
 
-        if (disabled || normalizedQuery === '') {
+        if (disabled || isSearching || normalizedQuery === '') {
             return;
         }
 
         if (!searchToken) {
-            showError('ログイン状態を確認できなかったため、住所検索を実行できませんでした。');
+            setSearchMessage('ログイン状態を確認できなかったため、住所検索を実行できませんでした。');
             return;
         }
 
+        setLocationError('');
+        const controller = new AbortController();
+        searchRequest.current = controller;
         setIsSearching(true);
         setSearchResults([]);
         setSearchMessage(null);
@@ -687,28 +742,30 @@ function LocationPreviewEditor({
         try {
             const payload = await apiRequest<{ data: MapSearchResult[] }>(
                 `/me/location-search?q=${encodeURIComponent(normalizedQuery)}`,
-                { token: searchToken },
+                { token: searchToken, signal: controller.signal },
             );
 
+            if (controller.signal.aborted) return;
             setSearchResults(payload.data);
             setSearchMessage(
                 payload.data.length === 0 ? '候補が見つかりませんでした。別の地名や住所でお試しください。' : null,
             );
         } catch (requestError) {
+            if (controller.signal.aborted) return;
             const message =
-                requestError instanceof ApiError
+                requestError instanceof ApiError && /[ぁ-んァ-ヶ一-龠]/.test(requestError.message)
                     ? requestError.message
                     : '住所検索に失敗しました。しばらくしてからもう一度お試しください。';
 
-            showError(message);
+            setSearchMessage(message);
         } finally {
-            setIsSearching(false);
+            if (!controller.signal.aborted) setIsSearching(false);
         }
-    }, [disabled, searchQuery, searchToken, showError]);
+    }, [disabled, isSearching, searchQuery, searchToken]);
 
     const handleSearchInputKeyDown = useCallback(
         (event: ReactKeyboardEvent<HTMLInputElement>) => {
-            if (event.key !== 'Enter') {
+            if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) {
                 return;
             }
 
@@ -719,160 +776,201 @@ function LocationPreviewEditor({
     );
 
     return (
-        <div className="space-y-4">
-            <div className="overflow-hidden rounded-[22px] border border-white/10 bg-[#0f1720]">
+        <div className="space-y-2 text-sm text-slate-800">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="flex items-center gap-2 text-base font-bold">
+                    <BookingIcon name="pin" className="size-5 text-[#21664e]" />
+                    {label === '基本拠点' ? '出発地点' : '枠専用拠点'}
+                </h3>
+                <button
+                    type="button"
+                    disabled={disabled || isSearching}
+                    onClick={handleCurrentPosition}
+                    className={secondaryButton}
+                >
+                    <BookingIcon name="go" className="size-4 text-[#21664e]" />
+                    {locating ? '取得中…' : '現在地を使う'}
+                </button>
+            </div>
+            {locationError && (
+                <p role="alert" className="text-xs leading-5 text-red-700">
+                    {locationError}
+                </p>
+            )}
+            <div role="search" aria-label={label + 'の検索'} className="flex items-end gap-2">
+                <input
+                    type="search"
+                    enterKeyHint="search"
+                    maxLength={160}
+                    aria-label="地名や住所で検索"
+                    placeholder="地名や住所で検索"
+                    value={searchQuery}
+                    onChange={(event) => {
+                        setLocationError('');
+                        setSearchQuery(event.target.value);
+                        onPendingSearch(event.target.value.trim() !== '');
+                        setSearchResults([]);
+                        setSearchMessage(null);
+                    }}
+                    onKeyDown={handleSearchInputKeyDown}
+                    className={fieldClass + ' flex-1'}
+                    disabled={disabled || isSearching}
+                />
+                <button
+                    type="button"
+                    onClick={() => void handleSearchRequest()}
+                    disabled={disabled || isSearching || !searchQuery.trim()}
+                    className={secondaryButton + ' h-12 shrink-0 text-[#21664e]'}
+                >
+                    <BookingIcon name="search" className="size-4" />
+                    {isSearching ? '検索中' : '検索'}
+                </button>
+            </div>
+            {pendingQuery && (
+                <div className="flex items-center justify-between gap-2 text-xs leading-5">
+                    <span role="status" className="text-slate-600">
+                        {searchMessage ??
+                            (isSearching
+                                ? '住所を検索しています…'
+                                : searchResults.length
+                                  ? '候補を選んで位置を確定してください。'
+                                  : '検索して候補を選んでください。')}
+                    </span>
+                    <button type="button" className="min-h-11 shrink-0 text-[#21664e] underline" onClick={clearSearch}>
+                        検索をやめる
+                    </button>
+                </div>
+            )}
+            {searchResults.length > 0 && (
+                <div className="divide-y divide-slate-200 rounded-xl border border-slate-200">
+                    {searchResults.map((result) => (
+                        <button
+                            key={result.lat + '-' + result.lng + '-' + result.display_name}
+                            type="button"
+                            onClick={() => applySearchResult(result)}
+                            disabled={disabled}
+                            className="flex min-h-12 w-full items-center gap-2 p-3 text-left text-[13px] leading-5 hover:bg-slate-50"
+                        >
+                            <BookingIcon name="pin" className="size-4 text-[#21664e]" />
+                            <span className="grow">{result.display_name}</span>
+                            <BookingIcon name="arrow" className="size-4 text-slate-500" />
+                        </button>
+                    ))}
+                </div>
+            )}
+            <div className="relative isolate overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
                 <div
                     ref={mapRef}
-                    role="application"
-                    aria-label={`${label}の地図`}
+                    role="group"
+                    aria-label={label + 'の地図'}
                     onPointerDown={handleMapPointerDown}
                     onPointerMove={handleMapPointerMove}
                     onPointerUp={handleMapPointerUp}
                     onPointerCancel={handleMapPointerCancel}
-                    onWheel={handleMapWheel}
-                    className={[
-                        'relative h-40 w-full overflow-hidden border-b border-white/10 bg-[#0b1220] sm:h-48',
-                        disabled ? 'cursor-not-allowed opacity-70' : 'cursor-grab active:cursor-grabbing',
-                    ].join(' ')}
-                    style={{ touchAction: 'none' }}
+                    className={
+                        'relative h-52 w-full touch-none overflow-hidden sm:h-64 ' +
+                        (disabled ? 'cursor-not-allowed opacity-70' : 'cursor-grab active:cursor-grabbing')
+                    }
                 >
-                    <div className="absolute inset-0">
-                        {mapTiles.map((tile) => (
-                            <img
-                                key={tile.key}
-                                src={tile.src}
-                                alt=""
-                                draggable={false}
-                                className="pointer-events-none absolute select-none"
-                                style={{
-                                    left: tile.left,
-                                    top: tile.top,
-                                    width: `${MAP_TILE_SIZE}px`,
-                                    height: `${MAP_TILE_SIZE}px`,
-                                }}
+                    {mapTiles.map((tile) => (
+                        <img
+                            key={tileRevision + '-' + tile.key}
+                            src={tile.src}
+                            alt=""
+                            draggable={false}
+                            onError={() => setFailedTiles((current) => new Set(current).add(tile.key))}
+                            onLoad={() =>
+                                setFailedTiles((current) => {
+                                    if (!current.has(tile.key)) return current;
+                                    const next = new Set(current);
+                                    next.delete(tile.key);
+                                    return next;
+                                })
+                            }
+                            className="pointer-events-none absolute max-w-none select-none"
+                            style={{ left: tile.left, top: tile.top, width: MAP_TILE_SIZE, height: MAP_TILE_SIZE }}
+                        />
+                    ))}
+                    {selectedPinPoint && (
+                        <svg
+                            aria-hidden="true"
+                            viewBox="0 0 32 40"
+                            style={{ left: selectedPinPoint.x, top: selectedPinPoint.y }}
+                            className="pointer-events-none absolute h-10 w-8 -translate-x-1/2 -translate-y-full drop-shadow-md"
+                        >
+                            <path
+                                fill="#d6394e"
+                                stroke="white"
+                                strokeWidth="2"
+                                d="M16 38C12 33 2 24 2 15a14 14 0 1 1 28 0c0 9-10 18-14 23Z"
                             />
-                        ))}
-                    </div>
-
-                    <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_bottom,rgba(7,10,16,0.08),rgba(7,10,16,0.32))]" />
-
-                    <div className="pointer-events-none absolute left-3 top-3 rounded-full border border-black/20 bg-slate-950/75 px-3 py-1 text-[11px] font-semibold text-white backdrop-blur">
-                        地図を押してピンを変更
-                    </div>
-
-                    <div className="pointer-events-none absolute bottom-3 left-3 rounded-full border border-black/20 bg-slate-950/75 px-3 py-1 text-[11px] font-medium text-slate-200 backdrop-blur">
-                        ドラッグで地図を移動
-                    </div>
-
-                    <div className="absolute right-3 top-3 z-20 flex flex-col items-end gap-2">
-                        <button
-                            type="button"
-                            onPointerDown={(event) => event.stopPropagation()}
-                            onClick={(event) => {
-                                event.stopPropagation();
-                                moveToCurrentPin();
-                            }}
-                            disabled={disabled || !hasCoordinates}
-                            className="inline-flex items-center rounded-full border border-black/20 bg-slate-950/80 px-3 py-2 text-[11px] font-semibold text-white backdrop-blur transition hover:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
-                            aria-label="現在のピン位置へ移動"
-                        >
-                            現在のピン位置に移動
-                        </button>
-                        <div className="flex flex-col gap-2">
-                            <button
-                                type="button"
-                                onPointerDown={(event) => event.stopPropagation()}
-                                onClick={(event) => {
-                                    event.stopPropagation();
-                                    adjustMapZoom(mapZoom + 1);
-                                }}
-                                disabled={disabled || mapZoom >= MAP_MAX_ZOOM}
-                                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-black/20 bg-slate-950/80 text-lg font-semibold text-white backdrop-blur transition hover:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
-                                aria-label="地図を拡大"
-                            >
-                                +
-                            </button>
-                            <button
-                                type="button"
-                                onPointerDown={(event) => event.stopPropagation()}
-                                onClick={(event) => {
-                                    event.stopPropagation();
-                                    adjustMapZoom(mapZoom - 1);
-                                }}
-                                disabled={disabled || mapZoom <= MAP_MIN_ZOOM}
-                                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-black/20 bg-slate-950/80 text-lg font-semibold text-white backdrop-blur transition hover:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
-                                aria-label="地図を縮小"
-                            >
-                                -
-                            </button>
-                        </div>
-                    </div>
-
-                    {hasCoordinates && selectedPinPoint ? (
-                        <div
-                            className="pointer-events-none absolute z-10"
-                            style={{
-                                left: `${selectedPinPoint.x}px`,
-                                top: `${selectedPinPoint.y}px`,
-                                transform: 'translate(-50%, -100%)',
-                            }}
-                        >
-                            <div className="flex flex-col items-center gap-1">
-                                <div className="relative h-6 w-6 rounded-full border-2 border-white/90 bg-rose-400 shadow-[0_10px_24px_rgba(0,0,0,0.28)]">
-                                    <div className="absolute left-1/2 top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white" />
-                                </div>
-                                <div className="-mt-1 h-3 w-3 rotate-45 rounded-[3px] bg-rose-400 shadow-[0_10px_24px_rgba(0,0,0,0.28)]" />
-                            </div>
-                        </div>
-                    ) : (
-                        <div className="pointer-events-none absolute left-1/2 top-1/2 z-10 h-10 w-10 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-dashed border-white/70 bg-slate-950/20">
-                            <div className="absolute left-1/2 top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/80" />
-                        </div>
+                            <circle cx="16" cy="15" r="5" fill="white" />
+                        </svg>
                     )}
                 </div>
-
-                <div className="space-y-3 px-4 py-4">
-                    <div role="search" className="flex flex-col gap-2 sm:flex-row">
-                        <input
-                            value={searchQuery}
-                            onChange={(event) => setSearchQuery(event.target.value)}
-                            onKeyDown={handleSearchInputKeyDown}
-                            placeholder="地名や住所で検索"
-                            className="min-w-0 flex-1 rounded-[18px] border border-white/10 bg-[#111923] px-4 py-3 text-sm text-white outline-none transition focus:border-rose-300/50"
-                            disabled={disabled || isSearching}
-                        />
+                <div className="absolute top-2 right-2 grid divide-y divide-slate-200 overflow-hidden rounded-xl bg-white text-xl shadow-md">
+                    {[1, -1].map((delta) => (
                         <button
+                            key={delta}
                             type="button"
-                            onClick={() => {
-                                void handleSearchRequest();
-                            }}
-                            disabled={disabled || isSearching || searchQuery.trim() === ''}
-                            className="inline-flex items-center justify-center rounded-[18px] border border-white/10 bg-[#111923] px-4 py-3 text-sm font-semibold text-slate-200 transition hover:bg-[#16212d] disabled:cursor-not-allowed disabled:opacity-50"
+                            aria-label={delta === 1 ? '地図を拡大' : '地図を縮小'}
+                            onClick={() => adjustMapZoom(mapZoom + delta)}
+                            disabled={disabled || (delta === 1 ? mapZoom >= MAP_MAX_ZOOM : mapZoom <= MAP_MIN_ZOOM)}
+                            className="size-11 hover:bg-slate-50 disabled:text-slate-400"
                         >
-                            {isSearching ? '検索中...' : '検索'}
+                            {delta === 1 ? '＋' : '−'}
                         </button>
-                    </div>
-
-                    {searchMessage ? <p className="text-sm text-slate-400">{searchMessage}</p> : null}
-
-                    {searchResults.length > 0 ? (
-                        <div className="space-y-2">
-                            {searchResults.map((result) => (
-                                <button
-                                    key={`${result.lat}-${result.lng}-${result.display_name}`}
-                                    type="button"
-                                    onClick={() => applySearchResult(result)}
-                                    disabled={disabled}
-                                    className="block w-full rounded-[18px] border border-white/10 bg-[#111923] px-4 py-3 text-left transition hover:bg-[#16212d] disabled:cursor-not-allowed disabled:opacity-50"
-                                >
-                                    <p className="text-sm font-semibold text-white">この場所を使う</p>
-                                    <p className="mt-1 text-sm leading-6 text-slate-300">{result.display_name}</p>
-                                </button>
-                            ))}
-                        </div>
-                    ) : null}
+                    ))}
                 </div>
+                <a
+                    href="https://www.openstreetmap.org/copyright"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="absolute right-0 bottom-0 bg-white/90 px-1.5 py-1 text-[10px] font-medium underline"
+                >
+                    © OpenStreetMap contributors
+                </a>
             </div>
+            {tileError && (
+                <div
+                    role="alert"
+                    className="flex items-center justify-between gap-2 rounded-xl bg-amber-50 px-3 text-xs text-amber-950"
+                >
+                    地図を読み込めませんでした。
+                    <button
+                        type="button"
+                        className="min-h-11 shrink-0 underline"
+                        onClick={() => {
+                            setFailedTiles(new Set());
+                            setLocationError('');
+                            setTileRevision((n) => n + 1);
+                        }}
+                    >
+                        再読み込み
+                    </button>
+                </div>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-x-2 text-xs leading-5">
+                <span role="status" className={hasCoordinates ? 'text-[#21664e]' : 'text-amber-900'}>
+                    {hasCoordinates
+                        ? pendingQuery
+                            ? 'ピンは未変更'
+                            : pinNotice || '位置を設定済み'
+                        : '位置を指定してください'}
+                </span>
+                {hasCoordinates && (
+                    <button
+                        type="button"
+                        onClick={moveToCurrentPin}
+                        disabled={disabled}
+                        className="flex min-h-11 items-center gap-1 font-semibold text-slate-700 hover:underline"
+                    >
+                        <BookingIcon name="pin" className="size-4" />
+                        ピンの位置に戻る
+                    </button>
+                )}
+            </div>
+            <p className="text-xs font-normal leading-5 text-slate-600">ドラッグで移動、タップで出発地点を指定。</p>
         </div>
     );
 }
@@ -935,6 +1033,7 @@ function createSlotDraft(slot?: TherapistAvailabilitySlotRecord | null): SlotDra
 
 type Slot = TherapistAvailabilitySlotRecord;
 type Editor = 'edit' | 'copy' | 'base' | null;
+const settingsEndpoint = '/me/therapist/scheduled-booking-settings';
 const endpoint = '/me/therapist/availability-slots';
 const times = Array.from(
     { length: 96 },
@@ -1003,7 +1102,11 @@ function SlotDateTimeFields({
             </label>
             <label className="min-w-0">
                 {label}時刻
-                <AvailabilitySelect aria-label={label + '時刻'} value={value} onChange={(e) => onChange(e.target.value)}>
+                <AvailabilitySelect
+                    aria-label={label + '時刻'}
+                    value={value}
+                    onChange={(e) => onChange(e.target.value)}
+                >
                     {date > nextDay ? (
                         options(date, times)
                     ) : (
@@ -1026,6 +1129,12 @@ function period(draft: SlotDraft) {
         draft.end_at.slice(11)
     );
 }
+function slotArea(d: SlotDraft, baseLabel?: string | null) {
+    return d.dispatch_base_type === 'default'
+        ? normalizeAreaLabel(baseLabel, '基本拠点周辺')
+        : normalizeAreaLabel(d.custom_dispatch_base_label, '枠専用拠点周辺');
+}
+
 function toPayload(d: SlotDraft) {
     return {
         start_at: fromDateTimeLocalValue(d.start_at),
@@ -1044,7 +1153,7 @@ function toPayload(d: SlotDraft) {
             : {}),
     };
 }
-function problem(d: SlotDraft, slots: Slot[], hasBase: boolean) {
+function problem(d: SlotDraft, slots: Slot[], hasBase: boolean, savedLabel?: string | null) {
     const from = parseJstDateTimeLocalInput(d.start_at),
         to = parseJstDateTimeLocalInput(d.end_at);
     if (!from || !to) return '開始と終了の日時を選択してください。';
@@ -1062,6 +1171,8 @@ function problem(d: SlotDraft, slots: Slot[], hasBase: boolean) {
     if (d.dispatch_base_type === 'default' && !hasBase) return '基本拠点を設定するか、この枠の拠点を指定してください。';
     if (d.dispatch_base_type === 'custom' && (!d.custom_dispatch_base_lat || !d.custom_dispatch_base_lng))
         return '地図でこの枠の拠点を指定してください。';
+    if (Array.from(slotArea(d, savedLabel)).length > 120)
+        return '公開エリアが120文字以内になるように拠点の名前を短くしてください。';
     return null;
 }
 function Sheet({
@@ -1085,7 +1196,19 @@ function Sheet({
         const prev = document.body.style.overflow;
         document.body.style.overflow = 'hidden';
         el.showModal();
+        const viewport = window.visualViewport;
+        function resize() {
+            if (!viewport) return;
+            el.style.top = viewport.offsetTop + 'px';
+            el.style.height = viewport.height + 'px';
+            el.style.bottom = 'auto';
+        }
+        resize();
+        viewport?.addEventListener('resize', resize);
+        viewport?.addEventListener('scroll', resize);
         return () => {
+            viewport?.removeEventListener('resize', resize);
+            viewport?.removeEventListener('scroll', resize);
             el.close();
             document.body.style.overflow = prev;
         };
@@ -1100,7 +1223,7 @@ function Sheet({
             }}
             className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none bg-transparent p-0 text-[#17202b] backdrop:bg-slate-950/45 open:flex open:items-end open:justify-center sm:open:items-center sm:p-5"
         >
-            <div className="flex max-h-[94dvh] w-full max-w-[530px] flex-col rounded-t-3xl bg-white sm:rounded-3xl">
+            <div className="flex max-h-[94%] w-full max-w-[530px] flex-col rounded-t-3xl bg-white sm:rounded-3xl">
                 <header className="flex shrink-0 items-center justify-between border-b border-slate-200 px-5 py-2">
                     <h2 className="text-lg font-bold">{title}</h2>
                     <button
@@ -1153,12 +1276,22 @@ function option(active: boolean) {
     return `min-h-11 rounded-xl border px-2 text-sm font-semibold ${active ? 'border-[#21664e] bg-[#e9f6ef] text-[#18533f] ring-1 ring-[#21664e]' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`;
 }
 
+function confirmDiscardBase() {
+    return window.confirm('保存していない拠点と受付条件の変更を破棄しますか？');
+}
+
+function validMinutes(input: string, max: number) {
+    const value = Number(input);
+    return Number.isInteger(value) && value >= 15 && value <= max;
+}
+
 interface TherapistAvailabilityPageProps {
     tab?: 'availability' | 'bases';
 }
 
 export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAvailabilityPageProps) {
-    const travelRequest = useLocation().state?.travelRequest as
+    const location = useLocation();
+    const travelRequest = location.state?.travelRequest as
         | { id: string; prefecture: string; search: string; query?: string }
         | undefined;
     const { token } = useAuth();
@@ -1179,8 +1312,8 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
     const [isLoading, setIsLoading] = useState(true);
     const [isSavingSetting, setIsSavingSetting] = useState(false);
     const [isSavingSlot, setIsSavingSlot] = useState(false);
-    const [isLocatingBase, setIsLocatingBase] = useState(false);
-    const [isLocatingCustom, setIsLocatingCustom] = useState(false);
+    const [locating, setLocating] = useState(false);
+    const [pendingSearch, setPendingSearch] = useState(false);
 
     const [favoriteNotificationSummary, setFavoriteNotificationSummary] = useState<FavoriteNotificationSummary>({
         recipient_count: 0,
@@ -1196,24 +1329,25 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
         }
 
         const [settingPayload, slotsPayload, favoriteSummaryPayload] = await Promise.all([
-            apiRequest<ApiEnvelope<TherapistBookingSettingRecord>>('/me/therapist/scheduled-booking-settings', {
-                token,
-            }),
-            apiRequest<ApiEnvelope<TherapistAvailabilitySlotRecord[]>>('/me/therapist/availability-slots', { token }),
-            apiRequest<ApiEnvelope<FavoriteNotificationSummary>>(
-                '/me/therapist/availability-slots/favorite-notification-summary',
-                { token },
-            ),
+            apiRequest<ApiEnvelope<TherapistBookingSettingRecord>>(settingsEndpoint, { token }),
+            isBaseTab ? null : apiRequest<ApiEnvelope<TherapistAvailabilitySlotRecord[]>>(endpoint, { token }),
+            isBaseTab
+                ? null
+                : apiRequest<ApiEnvelope<FavoriteNotificationSummary>>(endpoint + '/favorite-notification-summary', {
+                      token,
+                  }),
         ]);
 
-        const nextSetting = unwrapData(settingPayload);
-        const nextSlots = unwrapData(slotsPayload);
+        applySettings(unwrapData(settingPayload));
+        if (slotsPayload) setAvailabilitySlots(unwrapData(slotsPayload));
+        if (favoriteSummaryPayload) setFavoriteNotificationSummary(unwrapData(favoriteSummaryPayload));
+    }, [token, isBaseTab]);
 
+    function applySettings(nextSetting: TherapistBookingSettingRecord) {
         setBookingSetting(nextSetting);
-        setAvailabilitySlots(nextSlots);
-        setFavoriteNotificationSummary(unwrapData(favoriteSummaryPayload));
         resetSettings(nextSetting);
-    }, [token]);
+    }
+
     function resetSettings(nextSetting: TherapistBookingSettingRecord) {
         setLeadTimeMinutes(String(nextSetting.booking_request_lead_time_minutes));
         setTravelMode(nextSetting.travel_mode);
@@ -1240,8 +1374,32 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
     const [error, setError] = useState('');
     const [loadError, setLoadError] = useState(false);
     const [published, setPublished] = useState(false);
-    const busy = isSavingSlot || isSavingSetting || isLocatingBase || isLocatingCustom || isNotifyingFavorites;
+    const busy = isSavingSlot || isSavingSetting || locating || isNotifyingFavorites;
     const hasBase = !!bookingSetting?.has_scheduled_base_location;
+    const savedBase = bookingSetting?.scheduled_base_location;
+    const baseDirty =
+        !!bookingSetting &&
+        ((savedBase?.label ?? '').trim() !== baseLabel.trim() ||
+            (savedBase?.lat ?? null) !== parseCoordinateValue(baseLat) ||
+            (savedBase?.lng ?? null) !== parseCoordinateValue(baseLng) ||
+            (savedBase?.accuracy_m ?? null) !== parseCoordinateValue(baseAccuracy) ||
+            bookingSetting.travel_mode !== travelMode ||
+            bookingSetting.max_travel_minutes !== Number(maxTravelMinutes) ||
+            bookingSetting.booking_request_lead_time_minutes !== Number(leadTimeMinutes));
+    usePageLeaveWarning((isBaseTab || editor === 'base') && baseDirty, isSavingSetting, confirmDiscardBase);
+    const invalidTravel = !validMinutes(maxTravelMinutes, 240);
+    const invalidLead = !validMinutes(leadTimeMinutes, 10080);
+    const areaPreview = normalizeAreaLabel(baseLabel, '基本拠点周辺');
+    const areaTooLong = Array.from(areaPreview).length > 120;
+    const baseIssue = pendingSearch
+        ? '検索候補を選ぶか、検索をやめてください。'
+        : !baseLat || !baseLng
+          ? '出発地点を指定してください。'
+          : areaTooLong
+            ? '公開エリアが120文字以内になるように名前を短くしてください。'
+            : invalidTravel || invalidLead
+              ? '移動上限と受付締切の入力を確認してください。'
+              : '';
     async function reload() {
         try {
             await loadData();
@@ -1273,6 +1431,9 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
     const weekSlots = daySlots.filter((s) => dateOf(s.from) < followingWeek && s.to > calendarAnchorDate + 'T00:00');
     const current = byDay(day);
     const existing = availabilitySlots.find((s) => s.public_id === slotDraft.public_id);
+    const nextArea = slotArea(slotDraft, savedBase?.label);
+    const areaChanged = !!existing && nextArea !== existing.dispatch_area_label;
+    const slotProblem = (draft: SlotDraft) => problem(draft, availabilitySlots, hasBase, savedBase?.label);
     const draftDate = dateOf(slotDraft.start_at);
     const minutes = durationMinutesBetweenLocalValues(slotDraft.start_at, slotDraft.end_at);
     const copies = daySlots
@@ -1286,7 +1447,7 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
                 start_at: shiftDate(d.start_at, 7),
                 end_at: shiftDate(d.end_at, 7),
             };
-            return { slot, draft, issue: problem(draft, availabilitySlots, hasBase) };
+            return { slot, draft, issue: slotProblem(draft) };
         });
     const drafts =
         editor === 'copy'
@@ -1301,16 +1462,18 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
                           return { ...slotDraft, start_at, end_at: addMinutesToLocalValue(start_at, minutes) };
                       }),
               ];
-    const invalid = drafts.find((d) => problem(d, availabilitySlots, hasBase));
+    const invalid = drafts.find(slotProblem);
     const clashes = drafts.some((d, i) =>
         drafts.slice(0, i).some((other) => d.start_at < other.end_at && d.end_at > other.start_at),
     );
-    const issue = invalid
-        ? (drafts.length > 1 ? dayLabel(dateOf(invalid.start_at)) + ' ' : '') +
-          problem(invalid, availabilitySlots, hasBase)
-        : clashes
-          ? '選んだ枠どうしが重なっています。'
-          : '';
+    const issue =
+        editor === 'edit' && slotDraft.dispatch_base_type === 'custom' && pendingSearch
+            ? '検索候補を選ぶか、検索をやめてください。'
+            : invalid
+              ? (drafts.length > 1 ? dayLabel(dateOf(invalid.start_at)) + ' ' : '') + slotProblem(invalid)
+              : clashes
+                ? '選んだ枠どうしが重なっています。'
+                : '';
     function changeDay(date: string, start: string) {
         setSelectedCalendarDate(date);
         setCalendarAnchorDate(start);
@@ -1338,6 +1501,10 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
         setEditor('base');
     }
     function close() {
+        if (editor === 'base') {
+            if (baseDirty && !confirmDiscardBase()) return;
+            if (bookingSetting) resetSettings(bookingSetting);
+        }
         setEditor(editor === 'base' ? resume : null);
         setError('');
     }
@@ -1363,7 +1530,13 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
             await apiRequest(endpoint + (id ? '/' + id : batch ? '/batch' : ''), {
                 token,
                 method: id ? 'PATCH' : 'POST',
-                body: batch ? { slots: drafts.map(toPayload) } : toPayload(drafts[0]),
+                // PATCH otherwise keeps the old area when the base name is cleared.
+                body: batch
+                    ? { slots: drafts.map(toPayload) }
+                    : {
+                          ...toPayload(drafts[0]),
+                          ...(id && areaChanged ? { dispatch_area_label: nextArea } : {}),
+                      },
             });
             const first = dateOf(drafts[0].start_at);
             window.scrollTo({ top: 0, behavior: 'instant' });
@@ -1413,14 +1586,12 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
     async function handleSettingsSave(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
 
-        if (!token) {
-            return;
-        }
-
+        if (!token || busy || !baseDirty || baseIssue) return;
+        setError('');
         setIsSavingSetting(true);
 
         try {
-            await apiRequest<ApiEnvelope<TherapistBookingSettingRecord>>('/me/therapist/scheduled-booking-settings', {
+            const saved = await apiRequest<ApiEnvelope<TherapistBookingSettingRecord>>(settingsEndpoint, {
                 method: 'PUT',
                 token,
                 body: {
@@ -1428,22 +1599,23 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
                     travel_mode: travelMode,
                     max_travel_minutes: Number(maxTravelMinutes),
                     scheduled_base_location: {
-                        label: baseLabel || null,
-                        lat: baseLat.trim() === '' ? null : Number(baseLat),
-                        lng: baseLng.trim() === '' ? null : Number(baseLng),
+                        label: baseLabel.trim() || null,
+                        lat: Number(baseLat),
+                        lng: Number(baseLng),
                         accuracy_m: baseAccuracy ? Number(baseAccuracy) : null,
                     },
                 },
             });
 
-            await reload();
-            close();
-            showSuccess('予定予約の基本設定を更新しました。');
+            applySettings(unwrapData(saved));
+            if (!isBaseTab) setEditor(resume);
+            showSuccess('拠点と受付条件を保存しました。');
         } catch (requestError) {
-            const message = requestError instanceof ApiError ? requestError.message : '基本設定の保存に失敗しました。';
-
-            if (isBaseTab) showError(message);
-            else setError(message);
+            setError(
+                requestError instanceof ApiError && /[ぁ-んァ-ヶ一-龠]/.test(requestError.message)
+                    ? requestError.message
+                    : '拠点を保存できませんでした。入力内容を確認して、もう一度お試しください。',
+            );
         } finally {
             setIsSavingSetting(false);
         }
@@ -1489,57 +1661,194 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
         }
     }
 
-    function handleUseCurrentLocation(target: 'base' | 'custom') {
-        if (!navigator.geolocation) {
-            setError('このブラウザでは現在地取得を利用できません。');
-            return;
+    const positionChanged = hasBase && (savedBase?.lat !== Number(baseLat) || savedBase?.lng !== Number(baseLng));
+    const baseSection = isBaseTab ? panelClass + ' space-y-4 p-4 sm:p-5' : 'space-y-4';
+    const baseForm = (
+        <form
+            id="base-form"
+            onSubmit={handleSettingsSave}
+            onChange={() => setError('')}
+            className="text-sm font-semibold [&_input]:scroll-my-32 [&_select]:scroll-my-32"
+        >
+            <fieldset disabled={busy} className="min-w-0 space-y-4 [overflow-wrap:anywhere]">
+                <section className={baseSection}>
+                    <LocationPreviewEditor
+                        label="基本拠点"
+                        latValue={baseLat}
+                        lngValue={baseLng}
+                        locating={locating}
+                        setLocating={setLocating}
+                        onPendingSearch={setPendingSearch}
+                        onPositionChange={(lat, lng, accuracy) => {
+                            setError('');
+                            setBaseLat(lat);
+                            setBaseLng(lng);
+                            setBaseAccuracy(accuracy);
+                        }}
+                        searchToken={token}
+                        disabled={busy}
+                    />
+                    <label className="block border-t border-slate-100 pt-4">
+                        基本拠点の名前
+                        <span className="ml-2 text-xs font-medium text-slate-500">任意</span>
+                        <input
+                            maxLength={120}
+                            className={fieldClass}
+                            value={baseLabel}
+                            onChange={(e) => setBaseLabel(e.target.value)}
+                            placeholder="例　新宿駅"
+                            aria-describedby="area-preview"
+                        />
+                    </label>
+                    <div id="area-preview" className="rounded-xl bg-[#eff7f3] px-3 py-2.5 text-[#184d3c]">
+                        <p className="flex flex-wrap items-baseline gap-x-3">
+                            <span className="text-xs">新しい空き枠の公開エリア</span>
+                            <strong>{areaPreview}</strong>
+                        </p>
+                        {positionChanged && savedBase?.label && baseLabel === savedBase.label && (
+                            <p className="mt-1 text-xs font-bold leading-5 text-amber-900">
+                                位置を変更しました。エリア名もご確認ください。
+                            </p>
+                        )}
+                        <p className="mt-1 text-xs font-normal leading-5">
+                            利用者に表示されます。番地や建物名は含めず、駅名や地名を入力してください。
+                        </p>
+                    </div>
+                    {hasBase && normalizeAreaLabel(savedBase?.label, '基本拠点周辺') !== areaPreview && (
+                        <p className="text-xs font-medium leading-5 text-amber-900">
+                            登録済みの枠はエリア名が変わりません。変更するには空き枠管理で各枠を更新してください。
+                        </p>
+                    )}
+                </section>
+                <section className={baseSection + (isBaseTab ? '' : ' border-t border-slate-200 pt-4')}>
+                    <h2 className="flex items-center gap-2 text-base font-bold">
+                        <BookingIcon name="clock" className="size-5 text-[#21664e]" />
+                        移動と受付条件
+                    </h2>
+                    <div className="grid grid-cols-[minmax(0,1fr)_7.5rem] gap-3 max-[359px]:grid-cols-1 sm:grid-cols-2">
+                        <label className="min-w-0">
+                            移動手段
+                            <AvailabilitySelect
+                                value={travelMode}
+                                onChange={(e) =>
+                                    setTravelMode(e.target.value as TherapistBookingSettingRecord['travel_mode'])
+                                }
+                            >
+                                {TRAVEL_MODE_OPTIONS.map((x) => (
+                                    <option key={x.value} value={x.value}>
+                                        {x.label}
+                                    </option>
+                                ))}
+                            </AvailabilitySelect>
+                        </label>
+                        <label>
+                            移動上限（分）
+                            <input
+                                className={fieldClass}
+                                type="number"
+                                inputMode="numeric"
+                                min={15}
+                                max={240}
+                                required
+                                step={1}
+                                aria-invalid={invalidTravel}
+                                value={maxTravelMinutes}
+                                onChange={(e) => setMaxTravelMinutes(e.target.value)}
+                            />
+                            <span
+                                className={
+                                    'mt-1 block text-xs font-normal ' +
+                                    (invalidTravel ? 'text-red-700' : 'text-slate-600')
+                                }
+                            >
+                                {invalidTravel ? '15〜240の整数を入力' : '15〜240分'}
+                            </span>
+                        </label>
+                    </div>
+                    <label className="block">
+                        予約受付の締切
+                        <span className="mt-1 flex items-center gap-2 font-medium">
+                            開始の
+                            <input
+                                className={fieldClass + ' mt-0! flex-1'}
+                                type="number"
+                                inputMode="numeric"
+                                required
+                                min={15}
+                                max={10080}
+                                step={1}
+                                aria-invalid={invalidLead}
+                                value={leadTimeMinutes}
+                                onChange={(e) => setLeadTimeMinutes(e.target.value)}
+                            />
+                            分前まで
+                        </span>
+                        <span
+                            className={
+                                'mt-1.5 block text-xs font-normal ' + (invalidLead ? 'text-red-700' : 'text-slate-600')
+                            }
+                        >
+                            {invalidLead ? '15〜10,080の整数を入力してください。' : '15〜10,080分（7日前）'}
+                        </span>
+                    </label>
+                </section>
+            </fieldset>
+        </form>
+    );
+    const baseSave = (
+        <div className="space-y-2" aria-live="polite">
+            {(error || baseIssue) && (
+                <p className={'text-[13px] font-medium ' + (error ? 'text-red-700' : 'text-amber-900')}>
+                    {error || baseIssue}
+                </p>
+            )}
+            <button
+                className={primaryButton + ' w-full'}
+                type="submit"
+                form="base-form"
+                disabled={busy || !baseDirty || !!baseIssue}
+            >
+                {isSavingSetting ? '保存中…' : hasBase && !baseDirty ? '保存済み' : '基本拠点を保存'}
+            </button>
+        </div>
+    );
+    if (isBaseTab) {
+        if (new URLSearchParams(location.search).get('support') === 'open') {
+            return <Navigate to="/therapist/messages?tab=support" replace />;
         }
-
-        if (target === 'base') {
-            setIsLocatingBase(true);
-        } else {
-            setIsLocatingCustom(true);
-        }
-
-        navigator.geolocation.getCurrentPosition(
-            (position) => {
-                const latitude = position.coords.latitude.toFixed(6);
-                const longitude = position.coords.longitude.toFixed(6);
-
-                if (target === 'base') {
-                    setBaseLat(latitude);
-                    setBaseLng(longitude);
-                    setBaseAccuracy(String(Math.round(position.coords.accuracy)));
-                    setIsLocatingBase(false);
-                    showSuccess('予定予約の基本拠点に現在地のピン位置を反映しました。');
-                    return;
+        return (
+            <DashboardListLayout
+                role="therapist"
+                title="拠点設定"
+                footer={!isLoading && !loadError ? baseSave : undefined}
+                back={location.state?.fromSettings ? { to: '/therapist/settings', label: '各種設定' } : undefined}
+                action={
+                    <Link
+                        to="/therapist/availability"
+                        className="flex min-h-11 items-center gap-1 justify-self-end text-[#21664e] hover:underline"
+                    >
+                        <BookingIcon name="calendar" className="size-4" />
+                        空き枠管理
+                    </Link>
                 }
-
-                setSlotDraft((current) => ({
-                    ...current,
-                    custom_dispatch_base_lat: latitude,
-                    custom_dispatch_base_lng: longitude,
-                    custom_dispatch_base_accuracy_m: String(Math.round(position.coords.accuracy)),
-                }));
-                setIsLocatingCustom(false);
-                showSuccess('枠専用拠点に現在地のピン位置を反映しました。');
-            },
-            () => {
-                setError('現在地の取得に失敗しました。地図で位置を指定してください。');
-
-                if (target === 'base') {
-                    setIsLocatingBase(false);
-                } else {
-                    setIsLocatingCustom(false);
-                }
-            },
-            {
-                enableHighAccuracy: true,
-                timeout: 10000,
-            },
+            >
+                {isLoading ? (
+                    <p role="status" className="py-8 text-center text-slate-600">
+                        拠点設定を読み込んでいます…
+                    </p>
+                ) : loadError ? (
+                    <ListLoadError
+                        retry={() => {
+                            setIsLoading(true);
+                            void reload();
+                        }}
+                    />
+                ) : (
+                    baseForm
+                )}
+            </DashboardListLayout>
         );
     }
-
     if (isLoading) return <LoadingScreen title="空き枠を読み込み中" message="スケジュールを確認しています。" />;
     if (loadError)
         return (
@@ -1548,109 +1857,6 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
                 <button className={secondaryButton} onClick={() => void reload()}>
                     再読み込み
                 </button>
-            </div>
-        );
-    const baseForm = (
-        <form id="base-form" onSubmit={handleSettingsSave} className="space-y-4 text-sm font-semibold">
-            <label className="block">
-                基本拠点の名前
-                <input
-                    maxLength={120}
-                    className={fieldClass}
-                    value={baseLabel}
-                    onChange={(e) => setBaseLabel(e.target.value)}
-                    placeholder="例　新宿駅"
-                />
-            </label>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                <span>出発する場所</span>
-                <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => handleUseCurrentLocation('base')}
-                    className={secondaryButton}
-                >
-                    {isLocatingBase ? '取得中…' : '現在地を使う'}
-                </button>
-            </div>
-            <div className="rounded-2xl bg-[#172333] p-3 text-white [color-scheme:dark]">
-                <LocationPreviewEditor
-                    label="基本拠点"
-                    latValue={baseLat}
-                    lngValue={baseLng}
-                    accuracyValue={baseAccuracy}
-                    onLatChange={setBaseLat}
-                    onLngChange={setBaseLng}
-                    onAccuracyChange={setBaseAccuracy}
-                    searchToken={token}
-                />
-            </div>
-            <p className="text-xs font-medium text-slate-600">
-                公開エリア　{normalizeAreaLabel(baseLabel, '基本拠点周辺')}
-            </p>
-            <div className="grid grid-cols-2 gap-3">
-                <label>
-                    移動手段
-                    <AvailabilitySelect
-                        value={travelMode}
-                        onChange={(e) => setTravelMode(e.target.value as TherapistBookingSettingRecord['travel_mode'])}
-                    >
-                        {TRAVEL_MODE_OPTIONS.map((x) => (
-                            <option key={x.value} value={x.value}>
-                                {x.label}
-                            </option>
-                        ))}
-                    </AvailabilitySelect>
-                </label>
-                <label>
-                    移動上限（分）
-                    <input
-                        className={fieldClass}
-                        type="number"
-                        min={15}
-                        max={240}
-                        required
-                        step={1}
-                        value={maxTravelMinutes}
-                        onChange={(e) => setMaxTravelMinutes(e.target.value)}
-                    />
-                </label>
-            </div>
-            <label className="block">
-                予約受付の締切（開始の何分前まで）
-                <input
-                    className={fieldClass}
-                    type="number"
-                    required
-                    min={15}
-                    max={10080}
-                    step={1}
-                    value={leadTimeMinutes}
-                    onChange={(e) => setLeadTimeMinutes(e.target.value)}
-                />
-            </label>
-        </form>
-    );
-    const baseSave = (
-        <button
-            className={primaryButton + ' w-full'}
-            type="submit"
-            form="base-form"
-            disabled={busy || !baseLat || !baseLng}
-        >
-            {isSavingSetting ? '保存中…' : '基本拠点を保存'}
-        </button>
-    );
-    if (isBaseTab)
-        return (
-            <div className="mx-auto max-w-xl space-y-4 rounded-2xl bg-white p-5 text-slate-900 [color-scheme:light]">
-                <h1 className="text-xl font-bold">基本拠点・受付設定</h1>
-                {baseForm}
-                {error && <p role="alert">{error}</p>}
-                {baseSave}
-                <Link to="/therapist/availability" className={secondaryButton + ' w-full'}>
-                    空き枠管理へ
-                </Link>
             </div>
         );
     const quick = times.filter((time) => {
@@ -1669,7 +1875,12 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
             type="button"
             className={primaryButton + ' w-full'}
             onClick={() => void save()}
-            disabled={busy || !!issue || !drafts.length || !!(existing && slotDraftMatchesSlot(slotDraft, existing))}
+            disabled={
+                busy ||
+                !!issue ||
+                !drafts.length ||
+                (editor === 'edit' && !!existing && !areaChanged && slotDraftMatchesSlot(slotDraft, existing))
+            }
         >
             {isSavingSlot
                 ? '保存中…'
@@ -1875,7 +2086,7 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
                 </div>
             </div>
             {editor === 'base' && (
-                <Sheet title="基本拠点・受付設定" close={close} busy={busy} error={error} actions={baseSave}>
+                <Sheet title="基本拠点・受付設定" close={close} busy={busy} error="" actions={baseSave}>
                     {baseForm}
                 </Sheet>
             )}
@@ -2062,21 +2273,29 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
                             </button>
                         </div>
                     ) : (
-                        <div className="space-y-4 rounded-[22px] border border-white/10 bg-[#111923] p-3 [color-scheme:dark]">
-                            <div className="flex flex-wrap items-center justify-between gap-3">
-                                <p className="text-sm font-semibold text-white">枠専用の出動拠点</p>
-                                <button
-                                    type="button"
-                                    onClick={() => handleUseCurrentLocation('custom')}
-                                    disabled={isLocatingCustom || busy}
-                                    className="inline-flex items-center rounded-full border border-white/10 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-60"
-                                >
-                                    {isLocatingCustom ? '取得中...' : '現在地を使う'}
-                                </button>
-                            </div>
-
-                            <label className="space-y-2">
-                                <span className="text-sm font-semibold text-white">拠点ラベル</span>
+                        <div className="space-y-3 border-t border-slate-200 pt-3">
+                            <LocationPreviewEditor
+                                label="枠専用拠点"
+                                latValue={slotDraft.custom_dispatch_base_lat}
+                                lngValue={slotDraft.custom_dispatch_base_lng}
+                                locating={locating}
+                                setLocating={setLocating}
+                                onPendingSearch={setPendingSearch}
+                                onPositionChange={(lat, lng, accuracy) =>
+                                    setSlotDraft((current) => ({
+                                        ...current,
+                                        custom_dispatch_base_lat: lat,
+                                        custom_dispatch_base_lng: lng,
+                                        custom_dispatch_base_accuracy_m: accuracy,
+                                    }))
+                                }
+                                fallbackLatValue={savedBase?.lat?.toString()}
+                                fallbackLngValue={savedBase?.lng?.toString()}
+                                searchToken={token}
+                                disabled={busy}
+                            />
+                            <label className="block text-sm font-semibold">
+                                拠点の名前（公開エリアに使用）
                                 <input
                                     value={slotDraft.custom_dispatch_base_label}
                                     onChange={(event) =>
@@ -2085,31 +2304,12 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
                                             custom_dispatch_base_label: event.target.value,
                                         }))
                                     }
-                                    className="min-w-0 w-full rounded-[18px] border border-white/10 bg-transparent px-3 py-3 text-xs text-white outline-none transition focus:border-rose-300/50 sm:px-4 sm:text-sm"
-                                    placeholder="例: 渋谷サテライト / 週末拠点"
+                                    className={fieldClass}
+                                    maxLength={120}
+                                    placeholder="例　渋谷駅"
                                     disabled={busy}
                                 />
                             </label>
-
-                            <LocationPreviewEditor
-                                label="枠専用拠点"
-                                latValue={slotDraft.custom_dispatch_base_lat}
-                                lngValue={slotDraft.custom_dispatch_base_lng}
-                                accuracyValue={slotDraft.custom_dispatch_base_accuracy_m}
-                                onLatChange={(value) =>
-                                    setSlotDraft((current) => ({ ...current, custom_dispatch_base_lat: value }))
-                                }
-                                onLngChange={(value) =>
-                                    setSlotDraft((current) => ({ ...current, custom_dispatch_base_lng: value }))
-                                }
-                                onAccuracyChange={(value) =>
-                                    setSlotDraft((current) => ({ ...current, custom_dispatch_base_accuracy_m: value }))
-                                }
-                                fallbackLatValue={baseLat}
-                                fallbackLngValue={baseLng}
-                                searchToken={token}
-                                disabled={busy}
-                            />
                         </div>
                     )}
                     {!hasBase && slotDraft.dispatch_base_type === 'custom' && (
@@ -2122,10 +2322,9 @@ export function TherapistAvailabilityPage({ tab = 'availability' }: TherapistAva
                     )}
                     <p className="flex flex-wrap gap-x-2 rounded-xl bg-slate-50 p-3 text-xs leading-5 text-slate-600">
                         <span className="font-bold">公開エリア</span>
-                        <span>
-                            {slotDraft.dispatch_base_type === 'default'
-                                ? normalizeAreaLabel(bookingSetting?.scheduled_base_location?.label, '基本拠点周辺')
-                                : normalizeAreaLabel(slotDraft.custom_dispatch_base_label, '枠専用拠点周辺')}
+                        <span className="[overflow-wrap:anywhere]">
+                            {areaChanged && <span>{existing.dispatch_area_label || '未設定'} → </span>}
+                            {nextArea}
                         </span>
                     </p>
                 </Sheet>
