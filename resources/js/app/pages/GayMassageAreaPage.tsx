@@ -3,7 +3,7 @@ import { Link, Navigate, useLocation, useParams, useSearchParams } from 'react-r
 import { BookingIcon } from '../components/booking/BookingIcon';
 import { ListLoadError } from '../components/discovery/DashboardListLayout';
 import { UserSearchCard } from '../components/discovery/UserSearchCard';
-import { useAreaPosition } from '../hooks/useAreaPosition';
+import { useDiscoveryPosition } from '../hooks/useDiscoveryPosition';
 import { useAuth } from '../hooks/useAuth';
 import { useSeoMeta } from '../hooks/useSeoMeta';
 import { ApiError, apiRequest, unwrapData } from '../lib/api';
@@ -18,10 +18,11 @@ const panel = 'rounded-2xl border border-slate-200 bg-white p-5 text-center lead
 const pageLink =
     'inline-flex min-h-11 items-center justify-center gap-1 rounded-xl border border-slate-300 bg-white px-4 font-bold whitespace-nowrap @max-[16rem]:w-full @max-[16rem]:px-[8px]';
 
-function usePreviousSearch(): { account: string; path: string } | undefined {
+function usePreviousSearch(): { account: string | null; path: string } | undefined {
     const { state } = useLocation();
     const { activeRole, account } = useAuth();
     const search = state?.search;
+    if (!account && search?.account === null && typeof search.path === 'string' && search.path.startsWith('/therapists?')) return search;
     if (activeRole !== 'user' || !account || account.public_id !== search?.account) return;
     if (typeof search.path === 'string' && search.path.startsWith('/therapists?')) return search;
 }
@@ -81,7 +82,7 @@ function SearchGuide({ searchPath }: { searchPath: string }) {
 export function GayMassageIndexPage() {
     const { data, loading, retry } = useAreaData<GayMassageAreaPayload>('/gay-massage-areas');
     const search = usePreviousSearch();
-    const content = useAreaPosition(loading ? 'loading' : data ? 'ready' : 'error');
+    const content = useDiscoveryPosition(loading ? 'loading' : data ? 'ready' : 'error');
     useSeoMeta({
         title: indexTitle,
         description: '対応エリアからゲイマッサージを探せます。公開中のタチキャストがいる地域だけを掲載し、写真、口コミ、プロフィールを確認できます。',
@@ -152,7 +153,7 @@ export function GayMassageAreaPage() {
     const base = indexPath + '/' + (area?.slug ?? encodeURIComponent(slug));
     const path = (number: number) => base + (number > 1 ? '?page=' + number : '');
     const outOfRange = data && page > data.last_page;
-    const content = useAreaPosition(loading || outOfRange ? 'loading' : data ? 'ready' : 'error');
+    const content = useDiscoveryPosition(loading || outOfRange ? 'loading' : data ? 'ready' : 'error');
     const title = missing
         ? 'エリアの掲載がありません'
         : areaName

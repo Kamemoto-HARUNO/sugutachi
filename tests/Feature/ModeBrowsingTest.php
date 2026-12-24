@@ -13,6 +13,33 @@ class ModeBrowsingTest extends TestCase
     use CreatesDirectMessageFixtures;
     use RefreshDatabase;
 
+    public function test_guest_directory_search_uses_all_public_profiles_without_an_address(): void
+    {
+        foreach (range(1, 5) as $index) {
+            $this->dual('Preview'.$index)->therapistProfile->update(['is_online' => true, 'rating_average' => 4.8]);
+        }
+        $this->dual('AfterPreview')->therapistProfile->update(['is_online' => true, 'rating_average' => 4.5]);
+        $this->dual('Hidden')->therapistProfile->update(['is_listed' => false, 'is_online' => true, 'rating_average' => 5]);
+        $this->dual('Offline')->therapistProfile->update(['is_online' => false, 'rating_average' => 4.9]);
+
+        $this->getJson('/api/public-therapists?limit=4')->assertOk()
+            ->assertJsonCount(4, 'data')->assertJsonPath('meta.total', 7)->assertJsonPath('meta.has_more', true)
+            ->assertJsonMissing(['public_id' => 'thp_AfterPreview']);
+        $this->getJson('/api/public-therapists?limit=4&page=2')->assertOk()
+            ->assertJsonCount(3, 'data')->assertJsonPath('meta.total', 7)->assertJsonPath('meta.has_more', false);
+        $this->getJson('/api/public-therapists?limit=4&page=9999')->assertOk()
+            ->assertJsonCount(0, 'data')->assertJsonPath('meta.total', 7)->assertJsonPath('meta.has_more', false);
+        $this->getJson('/api/public-therapists?limit=12&q=After&high_rating=1&online_only=1')->assertOk()
+            ->assertJsonCount(1, 'data')->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.public_id', 'thp_AfterPreview')
+            ->assertJsonPath('data.0.estimated_total_amount', null)
+            ->assertJsonMissingPath('data.0.location')->assertJsonMissingPath('data.0.account_id');
+        $this->getJson('/api/public-therapists?sort=rating&limit=12')->assertOk()
+            ->assertJsonCount(7, 'data')->assertJsonPath('data.0.public_id', 'thp_Offline');
+        $this->getJson('/api/public-therapists?online_only=1&limit=12')->assertOk()
+            ->assertJsonCount(6, 'data')->assertJsonPath('meta.total', 6)->assertJsonPath('meta.has_more', false);
+        $this->assertDatabaseCount('location_search_logs', 0);
+    }
+
     public function test_cast_can_browse_and_page_without_a_user_address(): void
     {
         $viewer = $this->dual('Viewer');
@@ -44,7 +71,7 @@ class ModeBrowsingTest extends TestCase
         $this->asAccount($viewer)->getJson('/api/public-therapists?limit=1')
             ->assertOk()->assertJsonPath('data.0.public_id', 'thp_Gamma');
         $this->getJson('/api/public-therapists?sort=rating&high_rating=1&limit=1')
-            ->assertOk()->assertJsonPath('data.0.public_id', 'thp_Beta')->assertJsonPath('meta.has_more', true);
+            ->assertOk()->assertJsonPath('data.0.public_id', 'thp_Beta')->assertJsonPath('meta.total', 2)->assertJsonPath('meta.has_more', true);
         $this->getJson('/api/public-therapists?sort=rating&high_rating=1&limit=1&page=2')
             ->assertOk()->assertJsonPath('data.0.public_id', 'thp_Gamma')->assertJsonPath('meta.has_more', false);
         $this->getJson('/api/public-therapists?online_only=1&high_rating=1')

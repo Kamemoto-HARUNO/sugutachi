@@ -7,23 +7,26 @@ export function useSearchData<T>(path: string | null, token: string | null) {
     const [revision, setRevision] = useState(0);
     const [response, setResponse] = useState<{
         path: string;
-        token: string;
+        token: string | null;
         revision: number;
         data?: T[];
         hasMore?: boolean;
+        total?: number;
         error?: string;
         updated?: Date;
     } | null>(null);
 
     useEffect(() => {
-        if (!path || !token) {
+        // Only the public directory accepts guests. Never fetch addresses without a session.
+        if (!path || (!token && !path.startsWith('/public-therapists?'))) {
             setResponse(null);
             return;
         }
         const controller = new AbortController();
         const { signal } = controller;
-        void apiRequest<ApiEnvelope<T[]> & { meta?: { has_more?: boolean } }>(path, { token, signal })
+        void apiRequest<ApiEnvelope<T[]> & { meta?: { has_more?: boolean; total?: number } }>(path, { token, signal })
             .then((payload) => {
+                if (!Array.isArray(payload?.data)) throw new Error('Invalid search response');
                 if (!signal.aborted)
                     setResponse({
                         path,
@@ -31,6 +34,7 @@ export function useSearchData<T>(path: string | null, token: string | null) {
                         revision,
                         data: payload.data,
                         hasMore: payload.meta?.has_more,
+                        total: payload.meta?.total,
                         updated: new Date(),
                     });
             })
@@ -53,6 +57,7 @@ export function useSearchData<T>(path: string | null, token: string | null) {
             : null;
     return {
         data: current?.data,
+        total: current?.total,
         hasMore: current?.hasMore ?? false,
         error: current?.error,
         updated: current?.updated,

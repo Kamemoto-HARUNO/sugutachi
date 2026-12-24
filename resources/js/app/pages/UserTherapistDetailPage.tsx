@@ -24,7 +24,7 @@ import {
 } from '../components/discovery/ProfileSections';
 import { LoadingScreen } from '../components/LoadingScreen';
 import { accountVerificationPath, userVerificationPath, verificationState } from '../lib/userVerification';
-import { useAreaReturn } from '../hooks/useAreaPosition';
+import { useDiscoveryReturn } from '../hooks/useDiscoveryPosition';
 import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useToast } from '../hooks/useToast';
@@ -301,7 +301,7 @@ export function UserTherapistDetailPage() {
     const queryString = searchParams.toString();
     const detailReturnPath = publicId ? `/therapists/${publicId}${queryString ? `?${queryString}` : ''}` : '/';
     const myPagePath = getMyPageEntryPath(account, activeRole);
-    const listLink = useAreaReturn(`/therapists${queryString ? `?${queryString}` : ''}`);
+    const listLink = useDiscoveryReturn(`/therapists${queryString ? `?${queryString}` : ''}`);
     const intendedAvailabilityPath = useMemo(() => {
         if (!therapistDetail) {
             return null;
@@ -1024,7 +1024,7 @@ export function UserTherapistDetailPage() {
             <div className={container + ' grid min-h-14 grid-cols-[1fr_auto_1fr] items-center text-[13px] font-bold'}>
                 <Link {...listLink} className="inline-flex min-h-11 items-center gap-1 justify-self-start">
                     <BookingIcon name="back" />
-                    一覧へ
+                    {listLink.to === '/' ? 'ホームへ' : '一覧へ'}
                 </Link>
                 <BrandMark compact domain={serviceMeta?.domain} />
                 <Link
@@ -1045,7 +1045,7 @@ export function UserTherapistDetailPage() {
                         {error || 'プロフィールを確認しています。'}
                     </p>
                     <Link {...listLink} className={secondaryButton}>
-                        一覧へ戻る
+                        {listLink.to === '/' ? 'ホームへ戻る' : '一覧へ戻る'}
                     </Link>
                 </div>
             </div>
