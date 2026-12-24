@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { useLocation, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigationType, useSearchParams } from 'react-router-dom';
 import { BlogCard } from '../components/blog/BlogCard';
 import { BookingIcon } from '../components/booking/BookingIcon';
 import { ListLoadError } from '../components/discovery/DashboardListLayout';
@@ -36,6 +36,7 @@ export function BlogIndexPage() {
     useSeoMeta(seo);
     const [params, setParams] = useSearchParams();
     const { key, search } = useLocation();
+    const navigation = useNavigationType();
     const query = (params.get('q') ?? '').trim().slice(0, 120);
     const category = (params.get('category') ?? '').slice(0, 120);
     const tag = (params.get('tag') ?? '').slice(0, 120);
@@ -63,7 +64,10 @@ export function BlogIndexPage() {
         { field: 'tag', label: 'タグ', text: tag && tagOptions[tag] },
     ].filter((item) => item.text);
 
-    useLayoutEffect(() => setDraft(query), [query]);
+    // A pending search must not overwrite text entered for the next search.
+    useLayoutEffect(() => {
+        if (navigation === 'POP') setDraft(query);
+    }, [navigation, query, key]);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -98,21 +102,26 @@ export function BlogIndexPage() {
     }, [loading]);
 
     function removeFilter(field: string) {
-        const next = new URLSearchParams(params);
+        const next = new URLSearchParams(window.location.search);
+        if (field === 'q') setDraft('');
         next.delete(field);
         next.delete('page');
         setParams(next);
         results.current?.focus({ preventScroll: true });
     }
 
-    function apply(nextCategory = category, nextTag = tag) {
+    function apply(field?: 'category' | 'tag', value = '') {
+        // BrowserRouter updates history before React commits the new filter controls.
+        const current = new URLSearchParams(window.location.search);
         const next = new URLSearchParams();
         const term = draft.trim();
         if (term) next.set('q', term);
-        if (nextCategory) next.set('category', nextCategory);
-        if (nextTag) next.set('tag', nextTag);
+        for (const name of ['category', 'tag']) {
+            const selection = field === name ? value : current.get(name);
+            if (selection) next.set(name, selection);
+        }
         setDraft(term);
-        if (next.toString() === params.toString()) {
+        if (next.toString() === current.toString()) {
             if (failed) retry((n) => n + 1);
             return;
         }
@@ -126,7 +135,7 @@ export function BlogIndexPage() {
     }
 
     function changePage(n: number) {
-        const next = new URLSearchParams(params);
+        const next = new URLSearchParams(window.location.search);
         if (n === 1) next.delete('page');
         else next.set('page', String(n));
         paging.current = true;
@@ -183,13 +192,13 @@ export function BlogIndexPage() {
                         <FormSelect
                             label="カテゴリー"
                             value={category}
-                            onChange={(value) => apply(value, tag)}
+                            onChange={(value) => apply('category', value)}
                             options={categoryOptions}
                         />
                         <FormSelect
                             label="タグ"
                             value={tag}
-                            onChange={(value) => apply(category, value)}
+                            onChange={(value) => apply('tag', value)}
                             options={tagOptions}
                         />
                     </div>
