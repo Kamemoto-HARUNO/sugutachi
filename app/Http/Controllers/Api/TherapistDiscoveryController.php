@@ -72,12 +72,9 @@ class TherapistDiscoveryController extends Controller
             ->orderByDesc('rating_average')
             ->orderByDesc('review_count')
             ->orderBy('id')
-            ->offset((($validated['page'] ?? 1) - 1) * $limit)
-            ->limit($limit + 1)
-            ->get();
+            ->paginate((int) $limit, ['*'], 'page', (int) ($validated['page'] ?? 1));
 
-        $hasMore = $profiles->count() > $limit;
-        $results = $profiles->take($limit)->map(function (TherapistProfile $profile): array {
+        $results = $profiles->getCollection()->map(function (TherapistProfile $profile): array {
             $identityVerification = $profile->account?->latestIdentityVerification;
 
             return [
@@ -103,7 +100,12 @@ class TherapistDiscoveryController extends Controller
             ];
         });
 
-        return PublicTherapistSearchResultResource::collection($results)->additional(['meta' => ['has_more' => $hasMore]]);
+        return PublicTherapistSearchResultResource::collection($results)->additional([
+            'meta' => [
+                'has_more' => $profiles->hasMorePages(),
+                'total' => $profiles->total(),
+            ],
+        ]);
     }
 
     public function availability(
