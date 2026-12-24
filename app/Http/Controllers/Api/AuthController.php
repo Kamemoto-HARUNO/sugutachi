@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\AccountResource;
 use App\Models\Account;
 use App\Models\LegalDocument;
+use App\Services\Blogs\BlogMetrics;
 use App\Services\Legal\DefaultLegalDocumentService;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
@@ -25,7 +26,7 @@ class AuthController extends Controller
         private readonly DefaultLegalDocumentService $defaultLegalDocumentService,
     ) {}
 
-    public function register(Request $request): JsonResponse
+    public function register(Request $request, BlogMetrics $metrics): JsonResponse
     {
         $validated = $request->validate([
             'email' => ['required', 'email:rfc', 'max:255', 'unique:accounts,email'],
@@ -74,7 +75,10 @@ class AuthController extends Controller
             return $account;
         });
 
-        return $this->tokenResponse($account, 201);
+        $response = $this->tokenResponse($account, 201);
+        $metrics->registered($request, $role);
+
+        return $response;
     }
 
     public function login(Request $request): JsonResponse

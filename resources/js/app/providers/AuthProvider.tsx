@@ -1,3 +1,4 @@
+import { clearBlogVisits } from '../lib/blogMetrics';
 import { clearGuestInquiry } from '../lib/guestInquiry';
 import { clearSupportDrafts } from '../lib/supportDrafts';
 import {clearDirectMessageDrafts} from '../lib/directMessageDrafts';
@@ -91,6 +92,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
     const finishExpiry = useCallback(() => setExpiredFor(null), []);
 
     const clearSession = useCallback((expectedToken?: string) => {
+        if (activeSession.current || expectedToken) clearBlogVisits();
         activeSession.current = null;
         setAddingRole(null);
         clearDirectMessageDrafts();

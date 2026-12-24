@@ -99,7 +99,8 @@ Route::get('/blog-posts/by-slug/{slug}', [BlogPostController::class, 'show'])->n
 Route::get('/blog-posts/{slug}', [BlogPostController::class, 'show'])->name('blog-posts.show');
 Route::get('/blog-posts/{post:public_id}/cover-image', [BlogPostController::class, 'showCoverImage'])
     ->name('blog-posts.cover-image');
-Route::post('/blog-posts/{post:public_id}/views', [BlogPostController::class, 'trackView']);
+Route::post('/blog-posts/{post:public_id}/views', [BlogPostController::class, 'trackView'])->middleware('throttle:90,1,blog-views');
+Route::post('/blog-posts/{post:public_id}/clicks', [BlogPostController::class, 'trackView'])->middleware('throttle:90,1,blog-clicks')->name('blog-posts.click');
 Route::get('/blog-images/{image}', [AdminBlogImageController::class, 'show'])
     ->name('blog-images.show');
 Route::post('/banners/{banner:public_id}/impressions', [BannerController::class, 'trackImpression']);

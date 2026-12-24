@@ -13,6 +13,7 @@ use App\Models\BlogPost;
 use App\Models\BlogSlugRedirect;
 use App\Models\BlogTag;
 use App\Services\Blogs\BlogContentSanitizer;
+use App\Services\Blogs\BlogMetrics;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -28,7 +29,7 @@ class AdminBlogPostController extends Controller
     use AuthorizesAdminRequests;
     use RecordsAdminAuditLogs;
 
-    public function index(Request $request): AnonymousResourceCollection
+    public function index(Request $request, BlogMetrics $metrics): AnonymousResourceCollection
     {
         $this->authorizeAdmin($request->user());
 
@@ -41,28 +42,39 @@ class AdminBlogPostController extends Controller
             'published_to' => ['nullable', 'date'],
         ]);
 
-        return BlogPostResource::collection(
-            BlogPost::query()
-                ->with(['category', 'tags', 'createdBy', 'updatedBy'])
-                ->when(filled($validated['q'] ?? null), function ($query) use ($validated): void {
-                    $term = trim((string) $validated['q']);
-                    $query->where(function ($builder) use ($term): void {
-                        $builder
-                            ->where('title', 'like', "%{$term}%")
-                            ->orWhere('slug', 'like', "%{$term}%")
-                            ->orWhere('public_id', $term);
-                    });
-                })
-                ->when($validated['status'] ?? null, fn ($query, string $status) => $query->where('status', $status))
-                ->when($validated['category'] ?? null, fn ($query, string $category) => $query->whereHas('category', fn ($builder) => $builder->where('slug', $category)))
-                ->when($validated['tag'] ?? null, fn ($query, string $tag) => $query->whereHas('tags', fn ($builder) => $builder->where('slug', $tag)))
-                ->when($validated['published_from'] ?? null, fn ($query, string $from) => $query->where('published_at', '>=', CarbonImmutable::parse($from)->startOfDay()))
-                ->when($validated['published_to'] ?? null, fn ($query, string $to) => $query->where('published_at', '<=', CarbonImmutable::parse($to)->endOfDay()))
-                ->orderByRaw('published_at IS NULL')
-                ->orderByDesc('published_at')
-                ->orderByDesc('updated_at')
-                ->paginate(20)
-        );
+        $at = now();
+        $posts = BlogPost::query()
+            ->with(['category', 'tags', 'createdBy', 'updatedBy'])
+            ->when(filled($validated['q'] ?? null), function ($query) use ($validated): void {
+                $term = trim((string) $validated['q']);
+                $pattern = '%'.strtr($term, ['!' => '!!', '%' => '!%', '_' => '!_']).'%';
+                $query->where(function ($builder) use ($term, $pattern): void {
+                    $builder
+                        ->whereRaw("title LIKE ? ESCAPE '!'", [$pattern])
+                        ->orWhereRaw("slug LIKE ? ESCAPE '!'", [$pattern])
+                        ->orWhere('public_id', $term);
+                });
+            })
+            ->when($validated['status'] ?? null, fn ($query, string $status) => match ($status) {
+                BlogPost::STATUS_PUBLISHED => $query->visibleToPublic($at),
+                BlogPost::STATUS_SCHEDULED => $query
+                    ->whereIn('status', [BlogPost::STATUS_PUBLISHED, BlogPost::STATUS_SCHEDULED])
+                    ->where(fn ($dates) => $dates->whereNull('published_at')->orWhere('published_at', '>', $at)),
+                default => $query->where('status', $status),
+            })
+            ->when(filled($validated['category'] ?? null), fn ($query) => $query->whereHas('category', fn ($builder) => $builder->where('slug', $validated['category'])))
+            ->when(filled($validated['tag'] ?? null), fn ($query) => $query->whereHas('tags', fn ($builder) => $builder->where('slug', $validated['tag'])))
+            ->when($validated['published_from'] ?? null, fn ($query, string $from) => $query->where('published_at', '>=', CarbonImmutable::parse($from)->startOfDay()))
+            ->when($validated['published_to'] ?? null, fn ($query, string $to) => $query->where('published_at', '<=', CarbonImmutable::parse($to)->endOfDay()))
+            ->orderByRaw('published_at IS NULL')
+            ->orderByDesc('published_at')
+            ->orderByDesc('updated_at')
+            ->orderByDesc('id')
+            ->paginate(20);
+        // A reporting outage must not prevent access to the editor.
+        rescue(fn () => $metrics->attachSummary($posts->getCollection()));
+
+        return BlogPostResource::collection($posts);
     }
 
     public function meta(Request $request): JsonResponse
@@ -215,7 +227,10 @@ class AdminBlogPostController extends Controller
             'body_html' => ['required', 'string'],
             'excerpt' => ['nullable', 'string', 'max:220'],
             'status' => ['required', Rule::in(BlogPost::statusOptions())],
-            'published_at' => ['nullable', 'date'],
+            'published_at' => [
+                'nullable', 'date',
+                Rule::when($request->input('status') === BlogPost::STATUS_SCHEDULED, ['required', 'after:now']),
+            ],
             'category_name' => ['nullable', 'string', 'max:80'],
             'category_slug' => ['nullable', 'string', 'max:100', 'regex:/^[a-z0-9]+(?:-[a-z0-9]+)*$/'],
             'tags' => ['nullable', 'array', 'max:5'],
@@ -228,6 +243,9 @@ class AdminBlogPostController extends Controller
             'og_description' => ['nullable', 'string', 'max:220'],
             'canonical_url' => ['nullable', 'url', 'max:2048'],
             'noindex' => ['nullable', 'boolean'],
+        ], [
+            'published_at.required' => '予約公開には公開日時が必要です。',
+            'published_at.after' => '予約公開には、現在より後の日時を指定してください。',
         ]);
     }
 
@@ -235,12 +253,6 @@ class AdminBlogPostController extends Controller
     {
         if ($validated['status'] === BlogPost::STATUS_DRAFT || $validated['status'] === BlogPost::STATUS_HIDDEN) {
             return filled($validated['published_at'] ?? null) ? CarbonImmutable::parse($validated['published_at']) : null;
-        }
-
-        if ($validated['status'] === BlogPost::STATUS_SCHEDULED && blank($validated['published_at'] ?? null)) {
-            throw ValidationException::withMessages([
-                'published_at' => ['予約公開には公開日時が必要です。'],
-            ]);
         }
 
         return filled($validated['published_at'] ?? null) ? CarbonImmutable::parse($validated['published_at']) : now()->toImmutable();

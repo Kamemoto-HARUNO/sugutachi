@@ -54,6 +54,8 @@ class BlogPostResource extends JsonResource
                 'email' => $this->updatedBy->email,
             ] : null),
             'created_at' => $this->created_at,
+            'editorial_date' => $this->editorialDate(),
+            'blog_metrics' => $this->whenHas('blog_metrics'),
             'updated_at' => $this->updated_at,
         ];
     }

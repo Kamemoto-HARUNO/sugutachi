@@ -103,6 +103,19 @@ export interface BlogPostRecord {
     canonical_url: string | null;
     noindex: boolean;
     view_count: number;
+    editorial_date?: string | null;
+    blog_metrics?: {
+        visits: number;
+        clicks: number;
+        user_signups: number;
+        therapist_signups: number;
+        requests: number;
+        search_visits: number;
+        search_clicks: number;
+        search_signups: number;
+        search_requests: number;
+        first_clicks: Record<string, number>;
+    };
     search_view_count: number;
     internal_view_count: number;
     external_view_count: number;

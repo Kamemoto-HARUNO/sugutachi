@@ -12,10 +12,12 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Stripe\ApiRequestor;
 use Stripe\HttpClient\ClientInterface;
 use Stripe\HttpClient\CurlClient;
+use Tests\Concerns\CreatesBlogReferral;
 use Tests\TestCase;
 
 class PaymentSyncTest extends TestCase
 {
+    use CreatesBlogReferral;
     use RefreshDatabase;
 
     public function test_user_can_sync_booking_and_current_payment_intent_status(): void
@@ -78,6 +80,7 @@ class PaymentSyncTest extends TestCase
     public function test_stripe_sync_returns_fresh_requested_state_and_only_transitions_once(): void
     {
         [$user, , $booking, $payment] = $this->createAuthorizingFixture();
+        $this->blogReferral($booking);
         $this->stubStripeStatus(fn () => null);
         $this->withToken($user->createToken('api')->plainTextToken)
             ->postJson("/api/bookings/{$booking->public_id}/payment-sync")->assertOk()
@@ -85,6 +88,7 @@ class PaymentSyncTest extends TestCase
         $this->postJson("/api/bookings/{$booking->public_id}/payment-sync")->assertOk();
         $this->assertSame(1, $booking->statusLogs()->where('to_status', 'requested')->count());
         $this->assertNotNull($payment->fresh()->authorized_at);
+        $this->assertDatabaseHas('blog_daily_metrics', ['event' => 'requests', 'hits' => 1]);
     }
 
     private function createAuthorizingFixture(): array

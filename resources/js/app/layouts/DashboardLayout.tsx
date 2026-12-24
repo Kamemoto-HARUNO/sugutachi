@@ -133,6 +133,17 @@ export function DashboardLayout({ role, navItems }: DashboardLayoutProps) {
         setIsMobileMenuOpen(false);
     }, [location.pathname, location.search]);
 
+    useEffect(() => {
+        const tabs = navScrollRef.current;
+        const active = tabs?.querySelector<HTMLElement>('[aria-current="page"]');
+        if (role !== 'admin' || !tabs || !active) return;
+        const bounds = tabs.getBoundingClientRect();
+        const item = active.getBoundingClientRect();
+        if (item.left < bounds.left + 40 || item.right > bounds.right - 40) {
+            tabs.scrollLeft += item.left - bounds.left + (item.width - bounds.width) / 2;
+        }
+    }, [role, location.pathname]);
+
     if (role !== 'admin' && new URLSearchParams(location.search).get('support') === 'open') {
         return <Navigate to={'/' + role + '/messages?tab=support'} replace />;
     }
@@ -270,7 +281,7 @@ export function DashboardLayout({ role, navItems }: DashboardLayoutProps) {
                                 ref={navScrollRef}
                                 className="overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                             >
-                                <nav className="flex min-w-max gap-2 pr-2 xl:min-w-0">
+                                <nav className={`flex min-w-max gap-2 pr-2 ${role === 'admin' ? 'whitespace-nowrap xl:gap-1 xl:[&_a]:px-2' : 'xl:min-w-0'}`}>
                                     {navItems.map((item) => (
                                         <NavLink key={item.to} to={item.to} end={item.exact} className={({ isActive }) => navLinkClass(isActive)}>
                                             {item.label}
@@ -308,10 +319,10 @@ export function DashboardLayout({ role, navItems }: DashboardLayoutProps) {
                                     </button>
                                 </>
                             ) : null}
-                            <p className="mt-2 text-xs text-slate-400 sm:hidden">
-                                左右にスワイプすると、ほかのタブも表示できます。
-                            </p>
                         </div>
+                        {(canScrollLeft || canScrollRight) && (
+                            <p className="text-xs text-slate-300 sm:hidden">左右にスワイプしてタブを移動できます。</p>
+                        )}
                     </div>
                 </header>
 
