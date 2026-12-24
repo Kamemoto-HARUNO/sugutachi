@@ -78,11 +78,15 @@ class BlogPost extends Model
             return $this->status;
         }
 
-        if ($this->status === self::STATUS_SCHEDULED || $this->published_at?->isAfter($at)) {
-            return self::STATUS_SCHEDULED;
-        }
+        return $this->isVisibleToPublic($at) ? self::STATUS_PUBLISHED : self::STATUS_SCHEDULED;
+    }
 
-        return self::STATUS_PUBLISHED;
+    public function editorialDate(): ?CarbonInterface
+    {
+        // A scheduled post may have been saved long before its first publication.
+        return $this->published_at && (! $this->updated_at || $this->published_at->gt($this->updated_at))
+            ? $this->published_at
+            : $this->updated_at;
     }
 
     public function publicUrl(): string

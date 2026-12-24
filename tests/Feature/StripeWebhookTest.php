@@ -18,10 +18,12 @@ use App\Models\TherapistProfile;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
+use Tests\Concerns\CreatesBlogReferral;
 use Tests\TestCase;
 
 class StripeWebhookTest extends TestCase
 {
+    use CreatesBlogReferral;
     use RefreshDatabase;
 
     public function test_payment_intent_authorization_webhook_marks_booking_requested(): void
@@ -29,6 +31,7 @@ class StripeWebhookTest extends TestCase
         config()->set('services.stripe.webhook_secret', 'whsec_test');
 
         [$booking, $paymentIntent] = $this->createPaymentIntentFixture();
+        $this->blogReferral($booking);
         $payload = $this->paymentIntentPayload(
             eventId: 'evt_authorized',
             type: 'payment_intent.amount_capturable_updated',
@@ -73,6 +76,7 @@ class StripeWebhookTest extends TestCase
         $this->assertDatabaseCount('stripe_webhook_events', 1);
         $this->assertDatabaseCount('booking_status_logs', 1);
         $this->assertDatabaseCount('notifications', 1);
+        $this->assertDatabaseHas('blog_daily_metrics', ['event' => 'requests', 'hits' => 1]);
     }
 
     public function test_scheduled_payment_intent_authorization_uses_scheduled_request_expiry(): void

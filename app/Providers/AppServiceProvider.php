@@ -8,7 +8,10 @@ use App\Contracts\Payments\PaymentStateGateway;
 use App\Contracts\Payments\PayoutGateway;
 use App\Contracts\Payments\RefundGateway;
 use App\Models\AppNotification;
+use App\Models\Booking;
+use App\Models\BookingStatusLog;
 use App\Observers\AppNotificationObserver;
+use App\Services\Blogs\BlogMetrics;
 use App\Services\Payments\LocalPaymentIntentGateway;
 use App\Services\Payments\LocalPaymentSimulation;
 use App\Services\Payments\LocalRefundGateway;
@@ -19,6 +22,7 @@ use App\Services\Payments\StripePayoutGateway;
 use App\Services\Payments\StripeRefundGateway;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 
@@ -48,6 +52,12 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         AppNotification::observe(AppNotificationObserver::class);
+
+        BookingStatusLog::created(function (BookingStatusLog $log): void {
+            if ($log->from_status === Booking::STATUS_PAYMENT_AUTHORIZING && $log->to_status === Booking::STATUS_REQUESTED) {
+                DB::afterCommit(fn () => app(BlogMetrics::class)->authorized($log->booking_id));
+            }
+        });
 
         RateLimiter::for('therapist-search', function (Request $request): Limit {
             return Limit::perMinutes(10, 30)->by((string) ($request->user()?->id ?? $request->ip()));

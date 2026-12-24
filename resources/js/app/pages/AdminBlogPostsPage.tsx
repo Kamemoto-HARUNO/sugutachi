@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { AdminBlogList } from '../components/blog/AdminBlogList';
 import { LoadingScreen } from '../components/LoadingScreen';
 import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useToastOnMessage } from '../hooks/useToastOnMessage';
 import { ApiError, apiRequest, unwrapData } from '../lib/api';
-import { BLOG_STATUS_OPTIONS, buildBlogExcerpt, buildBlogFormData, fetchAdminBlogMeta, normalizeSlugDraft, normalizeSlugInput, uploadBlogBodyImage } from '../lib/blogs';
+import { BLOG_STATUS_OPTIONS, type BlogPostListMeta, buildBlogExcerpt, buildBlogFormData, fetchAdminBlogMeta, normalizeSlugDraft, normalizeSlugInput, uploadBlogBodyImage } from '../lib/blogs';
 import { buildCurrentJstDateTimeLocalValue, formatJstDateTime, formatJstDateTimeLocalValue, parseJstDateTimeLocalInput } from '../lib/datetime';
 import type { ApiEnvelope, BlogCategoryRecord, BlogPostRecord, BlogPostStatus, BlogTagRecord } from '../lib/types';
 
@@ -56,7 +57,7 @@ function formFromPost(post: BlogPostRecord): BlogFormState {
         category_name: post.category?.name ?? '',
         category_slug: post.category?.slug ?? '',
         tags_text: post.tags.map((tag) => tag.name).join(', '),
-        status: post.status,
+        status: post.publication_state ?? post.status,
         published_at: formatJstDateTimeLocalValue(post.published_at),
         excerpt: post.excerpt ?? '',
         body_html: post.body_html ?? '<p></p>',
@@ -68,19 +69,6 @@ function formFromPost(post: BlogPostRecord): BlogFormState {
         canonical_url: post.canonical_url ?? '',
         noindex: post.noindex,
     };
-}
-
-function statusTone(status: BlogPostStatus): string {
-    switch (status) {
-        case 'published':
-            return 'bg-[#e8f4ea] text-[#24553a]';
-        case 'scheduled':
-            return 'bg-[#edf4ff] text-[#34557f]';
-        case 'hidden':
-            return 'bg-[#f1efe8] text-[#48505a]';
-        case 'draft':
-            return 'bg-[#f4e9ff] text-[#6f4688]';
-    }
 }
 
 const adminPageShellClass = 'rounded-[8px] bg-[#fffaf2] p-5 text-[#17202b] shadow-[0_10px_24px_rgba(23,32,43,0.08)] md:p-6';
@@ -119,7 +107,11 @@ export function AdminBlogPostsPage() {
     const { publicId } = useParams();
     const { token } = useAuth();
     const navigate = useNavigate();
-    const [searchParams, setSearchParams] = useSearchParams();
+    const location = useLocation();
+    const listSearch = typeof location.state?.listSearch === 'string' ? location.state.listSearch : '';
+    const listPath = '/admin/blog-posts' + (listSearch ? '?' + listSearch : '');
+    const [meta, setMeta] = useState<BlogPostListMeta>({});
+    const [attempt, retry] = useState(0);
     const [posts, setPosts] = useState<BlogPostRecord[]>([]);
     const [categories, setCategories] = useState<BlogCategoryRecord[]>([]);
     const [tags, setTags] = useState<BlogTagRecord[]>([]);
@@ -147,7 +139,7 @@ export function AdminBlogPostsPage() {
         ogDescription: true,
     });
 
-    const isCreateRoute = location.pathname.endsWith('/new');
+    const isCreateRoute = location.pathname.replace(/\/$/, '').endsWith('/new');
     const isCreateMode = isCreateRoute && !editingPost;
     const isEditor = isCreateRoute || Boolean(publicId);
 
@@ -177,16 +169,17 @@ export function AdminBlogPostsPage() {
 
         async function bootstrap() {
             setIsLoading(true);
+            if (isEditor) setEditingPost(null);
 
             try {
-                const meta = await fetchAdminBlogMeta(authToken);
+                const filters = await fetchAdminBlogMeta(authToken);
 
                 if (!isMounted) {
                     return;
                 }
 
-                setCategories(meta.categories);
-                setTags(meta.tags);
+                setCategories(filters.categories);
+                setTags(filters.tags);
 
                 if (isEditor) {
                     if (isCreateRoute) {
@@ -221,13 +214,14 @@ export function AdminBlogPostsPage() {
                         };
                     }
                 } else {
-                    const payload = await apiRequest<ApiEnvelope<BlogPostRecord[]>>(`/admin/blog-posts?${searchParams.toString()}`, { token: authToken });
+                    const payload = await apiRequest<ApiEnvelope<BlogPostRecord[]>>(`/admin/blog-posts${location.search}`, { token: authToken });
 
                     if (!isMounted) {
                         return;
                     }
 
                     setPosts(unwrapData(payload));
+                    setMeta(payload.meta ?? {});
                 }
 
                 setError(null);
@@ -249,7 +243,7 @@ export function AdminBlogPostsPage() {
         return () => {
             isMounted = false;
         };
-    }, [isCreateMode, isEditor, publicId, searchParams, token]);
+    }, [isCreateRoute, isEditor, publicId, location.search, token, attempt]);
 
     const coverUrl = coverPreviewUrl ?? editingPost?.cover_image_url ?? null;
     const selectedTags = useMemo(
@@ -468,8 +462,13 @@ export function AdminBlogPostsPage() {
     };
 
     const openDraftPreview = async () => {
-        const previewWindow = window.open('', '_blank', 'noopener,noreferrer');
-        const draftKey = `blog-preview-${Date.now()}`;
+        const previewWindow = window.open('about:blank', '_blank');
+        if (!previewWindow) {
+            setError('プレビューを開けませんでした。ポップアップの許可を確認してください。');
+            return;
+        }
+        previewWindow.opener = null;
+        const draftKey = 'blog-preview-' + crypto.randomUUID();
         const bodyHtml = stripEditorOnlyHtml(editorRef.current?.innerHTML ?? form.body_html);
         let coverImageUrl = coverUrl;
 
@@ -482,27 +481,26 @@ export function AdminBlogPostsPage() {
             });
         }
 
-        localStorage.setItem(draftKey, JSON.stringify({
-            title: form.title,
-            slug: form.slug,
-            body_html: bodyHtml,
-            category_name: form.category_name,
-            tags: selectedTags,
-            published_at: form.status === 'scheduled' && form.published_at
-                ? parseJstDateTimeLocalInput(form.published_at)?.toISOString() ?? null
-                : editingPost?.published_at ?? null,
-            cover_image_url: coverImageUrl,
-            cover_image_alt: form.cover_image_alt,
-        }));
-
-        const previewUrl = `/admin/blog-posts/preview?draft=${encodeURIComponent(draftKey)}`;
-
-        if (previewWindow) {
-            previewWindow.location.href = previewUrl;
-            return;
+        if (previewWindow.closed) return;
+        try {
+            previewWindow.sessionStorage.setItem(draftKey, JSON.stringify({
+                title: form.title,
+                slug: form.slug,
+                body_html: bodyHtml,
+                category_name: form.category_name,
+                tags: selectedTags,
+                published_at: form.status === 'scheduled' && form.published_at
+                    ? parseJstDateTimeLocalInput(form.published_at)?.toISOString() ?? null
+                    : editingPost?.published_at ?? null,
+                cover_image_url: coverImageUrl,
+                cover_image_alt: form.cover_image_alt,
+            }));
+            previewWindow.location.replace('/admin/blog-posts/preview?draft=' + draftKey);
+            setError(null);
+        } catch {
+            previewWindow.close();
+            setError('プレビューを作成できませんでした。画像の容量とブラウザの保存設定を確認してください。');
         }
-
-        window.open(previewUrl, '_blank', 'noopener,noreferrer');
     };
 
     const insertEmbed = () => {
@@ -557,11 +555,14 @@ export function AdminBlogPostsPage() {
 
         try {
             const bodyHtml = stripEditorOnlyHtml(editorRef.current?.innerHTML ?? form.body_html);
-            const publishedAt = form.status === 'scheduled' && form.published_at
-                ? parseJstDateTimeLocalInput(form.published_at)?.toISOString()
-                : form.status === 'published'
-                    ? editingPost?.published_at ?? ''
-                    : '';
+            const scheduledAt = parseJstDateTimeLocalInput(form.published_at);
+            if (form.status === 'scheduled' && (!scheduledAt || scheduledAt.getTime() <= Date.now())) {
+                setError('予約公開には、現在より後の日時を指定してください。');
+                return;
+            }
+            const publishedAt = form.status === 'scheduled'
+                ? scheduledAt?.toISOString()
+                : form.status === 'published' && editingPost?.is_public ? editingPost.published_at : '';
             const payload = buildBlogFormData({
                 title: form.title,
                 slug: normalizeSlugInput(form.slug),
@@ -591,7 +592,7 @@ export function AdminBlogPostsPage() {
                 setEditingPost(savedPost);
                 setForm(formFromPost(savedPost));
                 setCoverImage(null);
-                navigate(`/admin/blog-posts/${savedPost.public_id}/edit`, { replace: true });
+                navigate(`/admin/blog-posts/${savedPost.public_id}/edit`, { replace: true, state: { listSearch } });
                 setSuccessMessage('ブログ記事を保存しました。');
             } else if (editingPost) {
                 payload.append('_method', 'PATCH');
@@ -619,20 +620,7 @@ export function AdminBlogPostsPage() {
         }
 
         await apiRequest(`/admin/blog-posts/${editingPost.public_id}`, { method: 'DELETE', token });
-        navigate('/admin/blog-posts');
-    };
-
-    const filterValue = (key: string) => searchParams.get(key) ?? '';
-    const setFilter = (key: string, value: string) => {
-        setSearchParams((previous) => {
-            const next = new URLSearchParams(previous);
-            if (value) {
-                next.set(key, value);
-            } else {
-                next.delete(key);
-            }
-            return next;
-        });
+        navigate(listPath);
     };
 
     if (isLoading) {
@@ -640,69 +628,14 @@ export function AdminBlogPostsPage() {
     }
 
     if (!isEditor) {
-        return (
-            <div className="space-y-6 text-[#17202b]">
-                <div className={`flex flex-col gap-4 md:flex-row md:items-end md:justify-between ${adminPageShellClass}`}>
-                    <div>
-                        <p className="text-xs font-semibold tracking-[0.2em] text-[#9a7a49]">BLOG</p>
-                        <h1 className="mt-2 text-3xl font-semibold">ブログ管理</h1>
-                    </div>
-                    <Link to="/admin/blog-posts/new" className="inline-flex rounded-full bg-[#17202b] px-5 py-3 text-sm font-semibold text-white">新規作成</Link>
-                </div>
+        return <AdminBlogList {...{ posts, categories, tags, meta, error }} retry={() => retry(n => n + 1)} />;
+    }
 
-                {error ? <div className="rounded-[8px] bg-[#fff7ed] p-4 text-sm text-[#9a4b35]">{error}</div> : null}
-
-                <section className="grid gap-3 rounded-[8px] bg-[#fffcf7] p-4 shadow-[0_10px_24px_rgba(23,32,43,0.08)] md:grid-cols-4">
-                    <input value={filterValue('q')} onChange={(event) => setFilter('q', event.target.value)} placeholder="タイトル/スラッグ検索" className="rounded-[8px] border border-[#d9c9ae] px-3 py-2 text-sm" />
-                    <select value={filterValue('status')} onChange={(event) => setFilter('status', event.target.value)} className="rounded-[8px] border border-[#d9c9ae] px-3 py-2 text-sm">
-                        <option value="">すべてのステータス</option>
-                        {BLOG_STATUS_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-                    </select>
-                    <select value={filterValue('category')} onChange={(event) => setFilter('category', event.target.value)} className="rounded-[8px] border border-[#d9c9ae] px-3 py-2 text-sm">
-                        <option value="">すべてのカテゴリー</option>
-                        {categories.map((item) => <option key={item.slug} value={item.slug}>{item.name}</option>)}
-                    </select>
-                    <select value={filterValue('tag')} onChange={(event) => setFilter('tag', event.target.value)} className="rounded-[8px] border border-[#d9c9ae] px-3 py-2 text-sm">
-                        <option value="">すべてのタグ</option>
-                        {tags.map((item) => <option key={item.slug} value={item.slug}>{item.name}</option>)}
-                    </select>
-                </section>
-
-                <section className="overflow-hidden rounded-[8px] bg-[#fffcf7] shadow-[0_10px_24px_rgba(23,32,43,0.08)]">
-                    <div className="grid grid-cols-[minmax(0,1fr)_110px_180px_150px_150px_70px] gap-4 border-b border-[#eadfce] px-5 py-3 text-xs font-semibold text-[#68707a]">
-                        <span>記事</span>
-                        <span>ステータス</span>
-                        <span>ビュー</span>
-                        <span>公開日</span>
-                        <span>最終更新者</span>
-                        <span />
-                    </div>
-                    {posts.map((post) => (
-                        <div key={post.public_id} className="grid grid-cols-[minmax(0,1fr)_110px_180px_150px_150px_70px] items-center gap-4 border-b border-[#f1e8d9] px-5 py-4 last:border-b-0">
-                            <div>
-                                <p className="font-semibold">{post.title}</p>
-                                <p className="mt-1 text-xs text-[#68707a]">/blog/{post.slug} {post.category ? `・${post.category.name}` : ''}</p>
-                            </div>
-                            <span className={`w-fit rounded-full px-3 py-1 text-xs font-semibold ${statusTone(post.status)}`}>{post.status_label}</span>
-                            <div className="text-xs leading-5 text-[#5b6470]">
-                                <p className="font-semibold text-[#17202b]">合計 {post.view_count.toLocaleString()} PV</p>
-                                <p>検索 {post.search_view_count.toLocaleString()} / 回遊 {post.internal_view_count.toLocaleString()}</p>
-                                <p>外部 {post.external_view_count.toLocaleString()} / 直接 {post.direct_view_count.toLocaleString()}</p>
-                            </div>
-                            <span className="text-sm text-[#5b6470]">{formatJstDateTime(post.published_at) ?? '未設定'}</span>
-                            <div className="text-xs leading-5 text-[#5b6470]">
-                                <p className="font-semibold text-[#17202b]">
-                                    {post.updated_by_account?.display_name ?? post.updated_by_account?.email ?? '未記録'}
-                                </p>
-                                <p>{formatJstDateTime(post.updated_at) ?? '-'}</p>
-                            </div>
-                            <Link to={`/admin/blog-posts/${post.public_id}/edit`} className="text-sm font-semibold text-[#8f5c22]">編集</Link>
-                        </div>
-                    ))}
-                    {posts.length === 0 ? <div className="p-6 text-sm text-[#5b6470]">記事はまだありません。</div> : null}
-                </section>
-            </div>
-        );
+    if (publicId && editingPost?.public_id !== publicId) {
+        return <div role="alert" className={adminPageShellClass}>
+            <p>{error ?? '記事を取得できませんでした。'}</p>
+            <Link to={listPath} className="mt-3 inline-flex min-h-11 items-center font-bold underline">一覧へ</Link>
+        </div>;
     }
 
     return (
@@ -720,7 +653,7 @@ export function AdminBlogPostsPage() {
                     ) : null}
                 </div>
                 <div className="flex flex-wrap gap-3">
-                    <Link to="/admin/blog-posts" className="rounded-full border border-[#d9c9ae] px-5 py-3 text-sm font-semibold">一覧へ</Link>
+                    <Link to={listPath} className="rounded-full border border-[#d9c9ae] px-5 py-3 text-sm font-semibold">一覧へ</Link>
                     <button type="button" onClick={() => void openDraftPreview()} className="rounded-full border border-[#d9c9ae] bg-white px-5 py-3 text-sm font-semibold">
                         プレビュー
                     </button>
@@ -807,10 +740,13 @@ export function AdminBlogPostsPage() {
                                 {BLOG_STATUS_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                             </select>
                         </label>
+                        {form.status === 'published' && !editingPost?.is_public && (
+                            <p className="text-sm font-semibold text-[#9a4b35]">保存するとすぐに公開されます。</p>
+                        )}
                         {form.status === 'scheduled' ? (
                             <label className="block text-sm font-semibold">
-                                公開日時
-                                <input type="datetime-local" value={form.published_at} onChange={(event) => updateForm('published_at', event.target.value)} className="mt-2 w-full rounded-[8px] border border-[#d9c9ae] px-4 py-3 text-sm" />
+                                公開予定日時（日本時間）
+                                <input required type="datetime-local" value={form.published_at} onChange={(event) => updateForm('published_at', event.target.value)} className="mt-2 w-full rounded-[8px] border border-[#d9c9ae] px-4 py-3 text-sm" />
                             </label>
                         ) : null}
                         <label className="block text-sm font-semibold">

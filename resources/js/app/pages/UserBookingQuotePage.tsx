@@ -543,13 +543,15 @@ export function UserBookingQuotePage() {
                 token,
             });
             const synced = unwrapData(syncPayload);
-            trackBookingRequestComplete({
-                booking_id: synced.booking.public_id,
-                therapist_id: therapistId,
-                menu_duration_minutes: durationMinutes,
-                start_type: startType,
-                is_free_booking: synced.booking.is_free_booking,
-            });
+            if (synced.booking.status === 'requested') {
+                trackBookingRequestComplete({
+                    booking_id: synced.booking.public_id,
+                    therapist_id: therapistId,
+                    menu_duration_minutes: durationMinutes,
+                    start_type: startType,
+                    is_free_booking: synced.booking.is_free_booking,
+                });
+            }
             navigate(`/user/booking-request/waiting?booking_id=${encodeURIComponent(synced.booking.public_id)}`, {
                 replace: true,
             });

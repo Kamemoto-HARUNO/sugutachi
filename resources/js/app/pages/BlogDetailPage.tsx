@@ -7,7 +7,8 @@ import { useAuth } from '../hooks/useAuth';
 import { useSeoMeta } from '../hooks/useSeoMeta';
 import { useBlogPosition, type BlogPositions } from '../hooks/useBlogPosition';
 import { ApiError } from '../lib/api';
-import { fetchBlogPost, resolveBlogViewSource, trackBlogPostView } from '../lib/blogs';
+import { fetchBlogPost } from '../lib/blogs';
+import { blogDestination, recordBlogVisit } from '../lib/blogMetrics';
 import { formatJstDate } from '../lib/datetime';
 import type { BlogPostRecord } from '../lib/types';
 
@@ -47,9 +48,9 @@ export function BlogDetailPage() {
 }
 
 function BlogReader({ slug }: { slug: string }) {
-    const { token } = useAuth();
+    const { token, hasRole } = useAuth();
     const navigate = useNavigate();
-    const { state, search, hash } = useLocation();
+    const { state, search, hash, key } = useLocation();
     const [sections, setSections] = useState<HTMLElement[] | null>(null);
     const content = useBlogPosition(sections !== null);
     const outline = useRef<HTMLDetailsElement>(null);
@@ -78,7 +79,7 @@ function BlogReader({ slug }: { slug: string }) {
                   description,
                   image: [imageUrl],
                   datePublished: post.published_at ?? undefined,
-                  dateModified: post.updated_at,
+                  dateModified: post.editorial_date ?? post.updated_at,
                   mainEntityOfPage: canonicalUrl,
                   publisher: { '@type': 'Organization', name: 'すぐタチ' },
               }
@@ -129,18 +130,10 @@ function BlogReader({ slug }: { slug: string }) {
         }
     }, [post, content]);
 
+    const publicPost = post?.is_public && !hasRole('admin') ? post.public_id : undefined;
     useEffect(() => {
-        if (!post?.is_public) return;
-        const key = 'blog-viewed:' + post.public_id;
-        try {
-            if (sessionStorage.getItem(key)) return;
-            sessionStorage.setItem(key, '1');
-        } catch {
-            // Reading the article does not depend on storage permissions.
-            return;
-        }
-        trackBlogPostView(post.public_id, resolveBlogViewSource(document.referrer));
-    }, [post]);
+        if (publicPost) recordBlogVisit(publicPost, key !== 'default');
+    }, [publicPost, key]);
 
     return (
         <div ref={content} className="mx-auto max-w-[720px]">
@@ -229,7 +222,7 @@ function BlogReader({ slug }: { slug: string }) {
                         )}
                     </header>
                     {sections && sections.length >= 2 && <BlogOutline sections={sections} outline={outline} />}
-                    <ArticleMarkup html={post.body_html ?? ''} />
+                    <ArticleMarkup html={post.body_html ?? ''} post={publicPost} internal={key !== 'default'} />
                     {post.tags.length > 0 && (
                         <nav
                             aria-label="記事のタグ"
@@ -268,8 +261,34 @@ function BlogReader({ slug }: { slug: string }) {
 }
 
 // Leave the editor's sanitized markup intact. Build the outline from the rendered headings.
-const ArticleMarkup = memo(function ArticleMarkup({ html }: { html: string }) {
-    return <div className="blog-reader mt-5 text-base leading-8" dangerouslySetInnerHTML={{ __html: html }} />;
+const ArticleMarkup = memo(function ArticleMarkup({ html, post, internal }: { html: string; post?: string; internal: boolean }) {
+    const navigate = useNavigate();
+    const { activeRole } = useAuth();
+    return (
+        <div
+            className="blog-reader mt-5 text-base leading-8"
+            dangerouslySetInnerHTML={{ __html: html }}
+            onClick={(event) => {
+                if (event.button !== 0 || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+                const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href]') : null;
+                if (!link) return;
+                const destination = blogDestination(link);
+                if (!destination) return;
+                if (post) recordBlogVisit(post, internal, link);
+                if (link.target && link.target !== '_self') return;
+                event.preventDefault();
+                // Existing members can add or select the other mode before continuing.
+                if ((activeRole === 'user' && destination === 'register_therapist') ||
+                    (activeRole === 'therapist' && destination === 'register_user')) {
+                    const params = new URLSearchParams(link.search);
+                    params.set('add_role', activeRole === 'user' ? 'therapist' : 'user');
+                    navigate('/role-select?' + params.toString());
+                    return;
+                }
+                navigate(link.pathname + link.search + link.hash);
+            }}
+        />
+    );
 });
 
 function BlogOutline({

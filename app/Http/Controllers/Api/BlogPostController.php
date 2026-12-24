@@ -11,10 +11,10 @@ use App\Models\BlogCategory;
 use App\Models\BlogPost;
 use App\Models\BlogSlugRedirect;
 use App\Models\BlogTag;
+use App\Services\Blogs\BlogMetrics;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 
@@ -113,27 +113,18 @@ class BlogPostController extends Controller
         return Storage::disk('public')->response($post->cover_image_path, $post->cover_image_original_name);
     }
 
-    public function trackView(Request $request, BlogPost $post): JsonResponse
+    public function trackView(Request $request, BlogPost $post, BlogMetrics $metrics): JsonResponse
     {
         abort_unless($post->isVisibleToPublic(), 404);
-
+        $click = $request->routeIs('blog-posts.click');
         $validated = $request->validate([
             'source' => ['required', Rule::in(['search', 'internal', 'external', 'direct'])],
+            'visit' => [$click ? 'required' : 'nullable', 'uuid'],
+            'destination' => [$click ? 'required' : 'prohibited', Rule::in(BlogMetrics::DESTINATIONS)],
+            'placement' => [$click ? 'required' : 'prohibited', Rule::in(['first', 'later'])],
         ]);
-
-        $sourceColumn = match ($validated['source']) {
-            'search' => 'search_view_count',
-            'internal' => 'internal_view_count',
-            'external' => 'external_view_count',
-            'direct' => 'direct_view_count',
-        };
-
-        BlogPost::query()
-            ->whereKey($post->id)
-            ->update([
-                'view_count' => DB::raw('view_count + 1'),
-                $sourceColumn => DB::raw($sourceColumn.' + 1'),
-            ]);
+        $metrics->visit($post, $validated['source'], $validated['visit'] ?? null,
+            $validated['destination'] ?? null, $validated['placement'] ?? null);
 
         return response()->json(null, 204);
     }

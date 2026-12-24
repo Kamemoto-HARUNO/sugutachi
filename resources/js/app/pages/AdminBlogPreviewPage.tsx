@@ -13,11 +13,19 @@ interface BlogPreviewDraft {
     cover_image_alt: string;
 }
 
+function previewDraft(key: string): BlogPreviewDraft | null {
+    if (!/^blog-preview-[a-f0-9-]{36}$/.test(key)) return null;
+    try {
+        const raw = sessionStorage.getItem(key);
+        return raw ? JSON.parse(raw) as BlogPreviewDraft : null;
+    } catch {
+        return null;
+    }
+}
+
 export function AdminBlogPreviewPage() {
     const [searchParams] = useSearchParams();
-    const draftKey = searchParams.get('draft') ?? '';
-    const rawDraft = draftKey ? localStorage.getItem(draftKey) : null;
-    const draft = rawDraft ? JSON.parse(rawDraft) as BlogPreviewDraft : null;
+    const draft = previewDraft(searchParams.get('draft') ?? '');
 
     usePageTitle('ブログプレビュー');
 

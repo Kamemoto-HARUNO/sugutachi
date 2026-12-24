@@ -5,7 +5,7 @@ export const BLOG_STATUS_OPTIONS: Array<{ value: BlogPostRecord['status']; label
     { value: 'draft', label: '下書き' },
     { value: 'published', label: '公開' },
     { value: 'hidden', label: '非公開' },
-    { value: 'scheduled', label: '予約' },
+    { value: 'scheduled', label: '予約公開' },
 ];
 
 export interface BlogPostListMeta {
@@ -49,60 +49,6 @@ export async function fetchBlogPost(slug: string, token?: string | null, signal?
     const payload = await apiRequest<ApiEnvelope<BlogPostRecord>>(path, { token, signal });
 
     return unwrapData(payload);
-}
-
-export type BlogViewSource = 'search' | 'internal' | 'external' | 'direct';
-
-export function resolveBlogViewSource(referrer: string): BlogViewSource {
-    if (!referrer) {
-        return 'direct';
-    }
-
-    try {
-        const referrerUrl = new URL(referrer);
-
-        if (referrerUrl.origin === window.location.origin) {
-            return 'internal';
-        }
-
-        const host = referrerUrl.hostname.toLowerCase();
-
-        if (
-            host.includes('google.')
-            || host.includes('bing.')
-            || host.includes('yahoo.')
-            || host.includes('duckduckgo.')
-            || host.includes('baidu.')
-            || host.includes('yandex.')
-        ) {
-            return 'search';
-        }
-
-        return 'external';
-    } catch {
-        return 'direct';
-    }
-}
-
-export function trackBlogPostView(publicId: string, source: BlogViewSource): void {
-    const body = JSON.stringify({ source });
-
-    if (navigator.sendBeacon) {
-        const blob = new Blob([body], { type: 'application/json' });
-        navigator.sendBeacon(`/api/blog-posts/${publicId}/views`, blob);
-        return;
-    }
-
-    void fetch(`/api/blog-posts/${publicId}/views`, {
-        method: 'POST',
-        headers: {
-            Accept: 'application/json',
-            'Content-Type': 'application/json',
-        },
-        body,
-        credentials: 'same-origin',
-        keepalive: true,
-    });
 }
 
 export async function fetchAdminBlogMeta(token: string): Promise<{ categories: BlogCategoryRecord[]; tags: BlogTagRecord[] }> {
