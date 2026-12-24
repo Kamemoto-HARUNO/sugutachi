@@ -35,16 +35,17 @@ class BlogPostController extends Controller
                 ->with(['category', 'tags'])
                 ->visibleToPublic()
                 ->when(filled($validated['q'] ?? null), function ($query) use ($validated): void {
-                    $term = trim((string) $validated['q']);
+                    $term = strtr(trim($validated['q']), ['!' => '!!', '%' => '!%', '_' => '!_']);
                     $query->where(function ($builder) use ($term): void {
                         $builder
-                            ->where('title', 'like', "%{$term}%")
-                            ->orWhere('excerpt', 'like', "%{$term}%");
+                            ->whereRaw("title LIKE ? ESCAPE '!'", ["%{$term}%"])
+                            ->orWhereRaw("excerpt LIKE ? ESCAPE '!'", ["%{$term}%"]);
                     });
                 })
-                ->when($validated['category'] ?? null, fn ($query, string $category) => $query->whereHas('category', fn ($builder) => $builder->where('slug', $category)))
-                ->when($validated['tag'] ?? null, fn ($query, string $tag) => $query->whereHas('tags', fn ($builder) => $builder->where('slug', $tag)))
+                ->when(filled($validated['category'] ?? null), fn ($query) => $query->whereHas('category', fn ($builder) => $builder->where('slug', $validated['category'])))
+                ->when(filled($validated['tag'] ?? null), fn ($query) => $query->whereHas('tags', fn ($builder) => $builder->where('slug', $validated['tag'])))
                 ->orderByDesc('published_at')
+                ->orderByDesc('id')
                 ->paginate(12)
         )->additional([
             'meta' => [
@@ -63,6 +64,7 @@ class BlogPostController extends Controller
                 ->with(['category', 'tags'])
                 ->visibleToPublic()
                 ->orderByDesc('published_at')
+                ->orderByDesc('id')
                 ->limit($limit)
                 ->get()
         );
@@ -76,12 +78,12 @@ class BlogPostController extends Controller
             ->first();
 
         if (! $post) {
-            $redirect = BlogSlugRedirect::query()->where('old_slug', $slug)->first();
+            $redirect = BlogSlugRedirect::publicTarget($slug);
 
             if ($redirect) {
                 return response()->json([
                     'data' => [
-                        'redirect_to' => '/blog/'.$redirect->new_slug,
+                        'redirect_to' => $redirect,
                     ],
                 ], 301);
             }

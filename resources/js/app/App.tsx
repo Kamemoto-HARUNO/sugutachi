@@ -601,7 +601,7 @@ function AnalyticsPageViewTracker() {
     useEffect(() => {
         if (legacyTravelSearch(location.pathname, location.search)) return;
         trackVirtualPageView({
-            page_path: location.pathname === '/reset-password' ? location.pathname : location.pathname + location.search,
+            page_path: location.pathname === '/reset-password' || location.pathname === '/blog' ? location.pathname : location.pathname + location.search,
             page_title: document.title,
             user_type: activeRole,
             is_logged_in: isAuthenticated,

@@ -86,13 +86,16 @@ Route::get('/blog/{slug}', function (string $slug, PageMetaFactory $meta) {
         return view('app', ['seoMeta' => $meta->blogPost($post)]);
     }
 
-    $redirect = BlogSlugRedirect::query()->where('old_slug', $slug)->first();
+    $redirect = $post ? null : BlogSlugRedirect::publicTarget($slug);
 
     if ($redirect) {
-        return redirect('/blog/'.$redirect->new_slug, 301);
+        return redirect($redirect, 301);
     }
 
-    abort(404);
+    return response()->view('app', ['seoMeta' => [
+        'title' => '記事が見つかりません | すぐタチ',
+        'robots' => 'noindex,nofollow',
+    ]], 404);
 });
 
 Route::view('/{path?}', 'app')
