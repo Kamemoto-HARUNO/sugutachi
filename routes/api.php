@@ -29,6 +29,7 @@ use App\Http\Controllers\Api\AdminTherapistProfileController;
 use App\Http\Controllers\Api\AdminTravelRequestController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BannerController;
+use App\Http\Controllers\Api\BlogOperationsController;
 use App\Http\Controllers\Api\BlogPostController;
 use App\Http\Controllers\Api\BookingCancellationController;
 use App\Http\Controllers\Api\BookingController;
@@ -93,6 +94,9 @@ Route::get('/service-meta', [ServiceMetaController::class, 'show']);
 Route::get('/banners', [BannerController::class, 'index']);
 Route::get('/banners/{banner:public_id}/image', [BannerController::class, 'showImage'])
     ->name('banners.image');
+Route::post('/blog-operations/{operation}', BlogOperationsController::class)
+    ->whereIn('operation', ['snapshot', 'preview', 'publish'])
+    ->middleware('throttle:30,1,blog-operations');
 Route::get('/blog-posts/latest', [BlogPostController::class, 'latest']);
 Route::get('/blog-posts', [BlogPostController::class, 'index']);
 Route::get('/blog-posts/by-slug/{slug}', [BlogPostController::class, 'show'])->name('blog-posts.by-slug');
